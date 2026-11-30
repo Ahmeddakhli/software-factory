@@ -1,0 +1,43 @@
+# Illustrative only. Replace values and obtain project-owner approval.
+schema_version: 1
+project:
+  id: example-project
+  name: Example Project
+  repository: OWNER/REPOSITORY
+  owner: PROJECT_OWNER
+  status: proposed
+
+product:
+  primary_users: []
+  goals: []
+  non_goals: []
+  locales: []
+  timezone_default: null
+
+technical:
+  languages: []
+  frameworks: []
+  data_stores: []
+  integrations: []
+  environments: []
+
+quality:
+  checks: []
+  test_commands: []
+  build_command: null
+
+governance:
+  require_human_approval_before:
+    - merge
+    - production_deployment
+    - destructive_data_operations
+    - sensitive_business_rule_changes
+    - security_or_authorization_changes
+  secrets_location: external_secret_store
+  production_access: explicit_approval_only
+
+execution:
+  default_mode: local
+  allowed_agents: []
+  allowed_paths: []
+  forbidden_paths: []
