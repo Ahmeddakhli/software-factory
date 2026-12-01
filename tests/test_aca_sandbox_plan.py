@@ -93,7 +93,7 @@ def test_plan_refuses_estimated_cost_above_explicit_ceiling():
 
 
 def test_plan_estimate_uses_decimal_arithmetic_and_storage_retention():
-    result = plan(image_storage_gib=Decimal("5"), image_retention_hours=24)
+    result = plan(image_storage_gib=Decimal("5"), image_retention_hours=24, max_cost_usd=Decimal("0.02"))
     compute = Decimal(result["cost_estimate_usd"]["compute"])
     storage = Decimal(result["cost_estimate_usd"]["storage"])
     total = Decimal(result["cost_estimate_usd"]["total"])
