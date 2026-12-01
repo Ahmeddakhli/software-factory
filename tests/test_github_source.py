@@ -1,0 +1,202 @@
+import base64
+import io
+import subprocess
+import tarfile
+from pathlib import Path
+
+import pytest
+
+from software_factory.artifacts import ArtifactStore
+from software_factory.github_source import (
+    GitHubRepositorySourceProvider,
+    GitHubSourceError,
+    normalize_github_repository,
+)
+from software_factory.workspace import WorkspaceSnapshotBuilder, verify_workspace_artifact
+from software_factory.workspace_extract import safe_extract_workspace_archive
+
+
+COMMIT = "a" * 40
+TOKEN = "ghs_example_installation_token_123456789"
+
+
+class FakeTokenProvider:
+    def __init__(self, token=TOKEN):
+        self.token = token
+        self.calls = []
+
+    def get_token(self, repository):
+        self.calls.append(repository)
+        return self.token
+
+
+def add_file(archive, name, content, mode=0o644):
+    info = tarfile.TarInfo(name)
+    info.size = len(content)
+    info.mode = mode
+    info.mtime = 0
+    archive.addfile(info, io.BytesIO(content))
+
+
+def create_git_archive(path, *, unsafe_symlink=False):
+    with tarfile.open(path, mode="w", format=tarfile.PAX_FORMAT) as archive:
+        for name in ("public/", "vendor/"):
+            info = tarfile.TarInfo(name)
+            info.type = tarfile.DIRTYPE
+            info.mode = 0o755
+            archive.addfile(info)
+        add_file(archive, "README.md", b"# TransitX\n")
+        add_file(archive, "app.py", b"print('safe')\n", mode=0o755)
+        add_file(archive, ".env", b"SECRET=should-not-be-snapshotted\n")
+        add_file(archive, "private.pem", b"PRIVATE KEY")
+        add_file(archive, "vendor/autoload.php", b"<?php // generated")
+        link = tarfile.TarInfo("public/storage" if not unsafe_symlink else "outside-link")
+        link.type = tarfile.SYMTYPE
+        link.linkname = "../../outside"
+        link.mode = 0o777
+        archive.addfile(link)
+
+
+def setup_provider(tmp_path, monkeypatch, *, unsafe_symlink=False, resolved=COMMIT):
+    allowed_root = tmp_path / "workspaces"
+    allowed_root.mkdir()
+    artifact_store = ArtifactStore(tmp_path / "artifacts")
+    builder = WorkspaceSnapshotBuilder(artifact_store, allowed_root=allowed_root)
+    tokens = FakeTokenProvider()
+    provider = GitHubRepositorySourceProvider(
+        tokens,
+        allowed_repositories={"Ahmeddakhli/TransitX"},
+    )
+    commands = []
+
+    def fake_run(command, **kwargs):
+        commands.append((command, kwargs))
+        if "clone" in command:
+            Path(command[-1]).mkdir()
+        elif "rev-parse" in command:
+            return subprocess.CompletedProcess(command, 0, stdout=(resolved + "\n").encode())
+        elif "archive" in command:
+            output = next(arg.split("=", 1)[1] for arg in command if arg.startswith("--output="))
+            create_git_archive(Path(output), unsafe_symlink=unsafe_symlink)
+        return subprocess.CompletedProcess(command, 0, stdout=b"")
+
+    monkeypatch.setattr("software_factory.github_source.subprocess.run", fake_run)
+    return provider, builder, artifact_store, tokens, commands
+
+
+def test_normalize_github_repository_accepts_only_canonical_github_references():
+    assert normalize_github_repository("Ahmeddakhli/TransitX") == "Ahmeddakhli/TransitX"
+    assert normalize_github_repository("https://github.com/Ahmeddakhli/TransitX.git") == "Ahmeddakhli/TransitX"
+    for invalid in (
+        "http://github.com/owner/repo",
+        "https://github.com.evil.test/owner/repo",
+        "https://user:password@github.com/owner/repo",
+        "owner/repo/extra",
+        "git@github.com:owner/repo.git",
+    ):
+        with pytest.raises(GitHubSourceError):
+            normalize_github_repository(invalid)
+
+
+def test_github_source_provider_fetches_commit_and_filters_secrets_before_snapshot(
+    tmp_path, monkeypatch
+):
+    provider, builder, store, tokens, commands = setup_provider(tmp_path, monkeypatch)
+
+    result = provider.fetch_snapshot(
+        "https://github.com/Ahmeddakhli/TransitX.git",
+        COMMIT,
+        builder,
+    )
+
+    assert result.repository == "Ahmeddakhli/TransitX"
+    assert result.commit_sha == COMMIT
+    assert result.workspace.source_revision == COMMIT
+    assert result.workspace.file_count == 2
+    assert result.workspace.excluded_count >= 3
+    descriptor = result.to_dispatch_descriptor()
+    assert descriptor["source_revision"] == COMMIT
+    archive_bytes = verify_workspace_artifact(store, descriptor)
+    extracted = tmp_path / "verified-workspace"
+    extraction = safe_extract_workspace_archive(
+        archive_bytes,
+        extracted,
+        expected_archive_digest=descriptor["artifact_digest"],
+        expected_manifest_digest=descriptor["manifest_digest"],
+        expected_source_revision=COMMIT,
+    )
+    assert extraction.source_revision == COMMIT
+    assert (extracted / "README.md").is_file()
+    assert (extracted / "app.py").is_file()
+    assert not (extracted / ".env").exists()
+    assert not (extracted / "private.pem").exists()
+    assert not (extracted / "vendor").exists()
+
+    assert tokens.calls == ["Ahmeddakhli/TransitX"]
+    assert len(commands) == 4
+    clone_command, clone_kwargs = commands[0]
+    assert "https://github.com/Ahmeddakhli/TransitX.git" in clone_command
+    assert TOKEN not in " ".join(clone_command)
+    assert clone_kwargs["shell"] is False
+    env = clone_kwargs["env"]
+    assert env["GIT_CONFIG_KEY_0"] == "http.https://github.com/.extraheader"
+    assert TOKEN not in env["GIT_CONFIG_VALUE_0"]
+    decoded = base64.b64decode(env["GIT_CONFIG_VALUE_0"].split()[-1]).decode()
+    assert decoded == f"x-access-token:{TOKEN}"
+    assert env["GIT_TERMINAL_PROMPT"] == "0"
+    assert env["GIT_LFS_SKIP_SMUDGE"] == "1"
+
+
+def test_github_source_provider_rejects_unapproved_repo_before_token_request(tmp_path, monkeypatch):
+    provider, builder, _, tokens, _ = setup_provider(tmp_path, monkeypatch)
+    with pytest.raises(GitHubSourceError, match="allowlist"):
+        provider.fetch_snapshot("another-owner/private-repo", COMMIT, builder)
+    assert tokens.calls == []
+
+
+def test_github_source_provider_requires_full_immutable_commit_sha(tmp_path, monkeypatch):
+    provider, builder, _, tokens, _ = setup_provider(tmp_path, monkeypatch)
+    with pytest.raises(GitHubSourceError, match="immutable"):
+        provider.fetch_snapshot("Ahmeddakhli/TransitX", "main", builder)
+    assert tokens.calls == []
+
+
+def test_github_source_provider_rejects_commit_resolution_mismatch(tmp_path, monkeypatch):
+    provider, builder, _, _, _ = setup_provider(tmp_path, monkeypatch, resolved="b" * 40)
+    with pytest.raises(GitHubSourceError, match="different source commit"):
+        provider.fetch_snapshot("Ahmeddakhli/TransitX", COMMIT, builder)
+
+
+def test_github_source_provider_rejects_unexcluded_symlink(tmp_path, monkeypatch):
+    provider, builder, _, _, _ = setup_provider(
+        tmp_path, monkeypatch, unsafe_symlink=True
+    )
+    with pytest.raises(GitHubSourceError, match="symlink outside"):
+        provider.fetch_snapshot("Ahmeddakhli/TransitX", COMMIT, builder)
+
+
+def test_github_source_provider_rejects_repository_archive_over_limit(tmp_path, monkeypatch):
+    allowed_root = tmp_path / "workspaces"
+    allowed_root.mkdir()
+    store = ArtifactStore(tmp_path / "artifacts")
+    builder = WorkspaceSnapshotBuilder(store, allowed_root=allowed_root)
+    tokens = FakeTokenProvider()
+    provider = GitHubRepositorySourceProvider(
+        tokens,
+        allowed_repositories={"Ahmeddakhli/TransitX"},
+        max_source_archive_bytes=1,
+    )
+
+    def fake_run(command, **kwargs):
+        if "clone" in command:
+            Path(command[-1]).mkdir()
+        elif "rev-parse" in command:
+            return subprocess.CompletedProcess(command, 0, stdout=(COMMIT + "\n").encode())
+        elif "archive" in command:
+            output = next(arg.split("=", 1)[1] for arg in command if arg.startswith("--output="))
+            create_git_archive(Path(output))
+        return subprocess.CompletedProcess(command, 0, stdout=b"")
+
+    monkeypatch.setattr("software_factory.github_source.subprocess.run", fake_run)
+    with pytest.raises(GitHubSourceError, match="archive exceeds"):
+        provider.fetch_snapshot("Ahmeddakhli/TransitX", COMMIT, builder)
