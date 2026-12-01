@@ -15,6 +15,7 @@ import platform
 import re
 import shutil
 import stat
+import tempfile
 from pathlib import Path
 from typing import Any, Callable
 
@@ -290,7 +291,7 @@ def sandbox_status() -> dict[str, Any]:
         "worker_execution_enabled": False,
         "required_checks": list(REQUIRED_CHECKS),
         "proof_suite_version": PROOF_SUITE_VERSION,
-        "trusted_attestation": "ed25519_verifier_available_requires_out_of_band_pinned_trust_store",
+        "trusted_attestation": "ed25519_verifier_and_explicit_owner_attestor_cli_available_no_key_auto_created",
         "current_codespaces_namespace_preflight": "not_qualified",
         "untrusted_project_code_executed": False,
     }
@@ -337,6 +338,9 @@ class TrustedEd25519AttestationVerifier:
                 raise ValueError(f"trusted signer {signer_id} must have a 32-byte Ed25519 public key")
             normalized[signer_id] = public_key
         self._trusted_public_keys = normalized
+
+    def public_key_for(self, signer_id: str) -> bytes | None:
+        return self._trusted_public_keys.get(signer_id)
 
     def __call__(self, report: dict[str, Any]) -> bool:
         attestation = report.get("attestation")
@@ -432,3 +436,282 @@ def _unique_object_pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
             raise ValueError(f"duplicate JSON key: {key}")
         result[key] = value
     return result
+
+
+
+def _ensure_private_directory(path: Path) -> None:
+    if path.is_symlink():
+        raise SandboxProofError("attestor directory must not be a symlink")
+    path.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if path.resolve() != path:
+        raise SandboxProofError("attestor directory path must not traverse symlinks")
+    info = path.stat()
+    if stat.S_IMODE(info.st_mode) & 0o077:
+        raise SandboxProofError("attestor directories must be private (mode 0700)")
+    if hasattr(os, "geteuid") and info.st_uid != os.geteuid():
+        raise SandboxProofError("attestor directories must be owned by the current user")
+
+
+def _assert_outside_git_workspace(path: Path) -> None:
+    resolved = path.resolve()
+    if any((parent / ".git").exists() for parent in resolved.parents):
+        raise SandboxProofError("attestor keys and trust stores must be outside every Git workspace")
+
+
+def _atomic_private_write(path: Path, content: bytes) -> None:
+    descriptor, temporary_name = tempfile.mkstemp(prefix=".sf-attestor-", dir=path.parent)
+    temporary = Path(temporary_name)
+    try:
+        os.fchmod(descriptor, 0o600)
+        with os.fdopen(descriptor, "wb") as stream:
+            stream.write(content)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, path)
+        os.chmod(path, 0o600)
+    except Exception:
+        try:
+            os.close(descriptor)
+        except OSError:
+            pass
+        temporary.unlink(missing_ok=True)
+        raise
+
+
+def create_owner_attestor(
+    *,
+    signer_id: str,
+    private_key_path: str | Path,
+    trust_store_path: str | Path,
+    passphrase: str,
+) -> dict[str, str]:
+    """Create an owner-held Ed25519 keypair and pin its public key out of workspace."""
+    if not isinstance(signer_id, str) or not re.fullmatch(r"[A-Za-z0-9._:-]{1,128}", signer_id):
+        raise SandboxProofError("signer_id must be 1-128 safe identifier characters")
+    if not isinstance(passphrase, str) or len(passphrase) < 12:
+        raise SandboxProofError("attestor passphrase must contain at least 12 characters")
+    private_path = Path(private_key_path).expanduser().absolute()
+    trust_path = Path(trust_store_path).expanduser().absolute()
+    if private_path == trust_path:
+        raise SandboxProofError("private key and trust store paths must be different")
+    _assert_outside_git_workspace(private_path)
+    _assert_outside_git_workspace(trust_path)
+    _ensure_private_directory(private_path.parent)
+    _ensure_private_directory(trust_path.parent)
+    if private_path.exists() or private_path.is_symlink():
+        raise SandboxProofError("refusing to overwrite an existing private key")
+    if trust_path.is_symlink():
+        raise SandboxProofError("trust store must not be a symlink")
+
+    try:
+        from cryptography.hazmat.primitives import serialization
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    except ImportError as error:
+        raise SandboxProofError(
+            "attestor key generation requires the optional 'security' dependency: cryptography"
+        ) from error
+
+    if trust_path.exists():
+        load_attestation_trust_store(trust_path)
+        store = json.loads(trust_path.read_text(encoding="utf-8"))
+        if signer_id in store["trusted_signers"]:
+            raise SandboxProofError("signer_id already exists in the trust store")
+    else:
+        store = {"schema_version": 1, "trusted_signers": {}}
+
+    private_key = Ed25519PrivateKey.generate()
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    if not isinstance(private_key, Ed25519PrivateKey):
+        raise SandboxProofError("private key must use Ed25519")
+    if not isinstance(private_key, Ed25519PrivateKey):
+        raise SandboxProofError("private key must use Ed25519")
+    public_key = private_key.public_key().public_bytes(
+        serialization.Encoding.Raw,
+        serialization.PublicFormat.Raw,
+    )
+    private_pem = private_key.private_bytes(
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.PKCS8,
+        serialization.BestAvailableEncryption(passphrase.encode("utf-8")),
+    )
+    trust_store_content = dict(store)
+    trust_store_content["trusted_signers"] = dict(store["trusted_signers"])
+    trust_store_content["trusted_signers"][signer_id] = {
+        "algorithm": "Ed25519",
+        "public_key": base64.b64encode(public_key).decode("ascii"),
+    }
+
+    descriptor = os.open(
+        private_path,
+        os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0),
+        0o600,
+    )
+    try:
+        with os.fdopen(descriptor, "wb") as stream:
+            stream.write(private_pem)
+            stream.flush()
+            os.fsync(stream.fileno())
+        _atomic_private_write(
+            trust_path,
+            json.dumps(trust_store_content, ensure_ascii=False, sort_keys=True, indent=2).encode("utf-8"),
+        )
+    except Exception:
+        private_path.unlink(missing_ok=True)
+        raise
+
+    return {
+        "signer_id": signer_id,
+        "private_key_path": str(private_path),
+        "trust_store_path": str(trust_path),
+        "algorithm": "Ed25519",
+    }
+
+
+def sign_proof_report(
+    report: dict[str, Any],
+    *,
+    signer_id: str,
+    private_key: Any,
+    expected_host_fingerprint: str,
+) -> dict[str, Any]:
+    """Owner/reviewer signs only a complete, all-passed proof report."""
+    if not isinstance(report, dict):
+        raise SandboxProofError("proof report must be an object")
+    initial = validate_proof_report(
+        report,
+        expected_host_fingerprint=expected_host_fingerprint,
+        attestation_verifier=None,
+    )
+    if not initial.get("valid"):
+        raise SandboxProofError("cannot attest an invalid proof report")
+    if report.get("untrusted_code_executed") is not False:
+        raise SandboxProofError("proof report records untrusted code execution")
+    checks = report.get("checks")
+    if not isinstance(checks, dict) or any(
+        not isinstance(checks.get(name), dict)
+        or checks[name].get("status") != "Passed"
+        for name in REQUIRED_CHECKS
+    ):
+        raise SandboxProofError("cannot attest until every required proof check has Passed")
+    current_attestation = report.get("attestation")
+    if not isinstance(current_attestation, dict) or current_attestation.get("status") != "missing":
+        raise SandboxProofError("proof report already has an attestation")
+    if not isinstance(signer_id, str) or not re.fullmatch(r"[A-Za-z0-9._:-]{1,128}", signer_id):
+        raise SandboxProofError("signer_id must be 1-128 safe identifier characters")
+
+    try:
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    except ImportError as error:
+        raise SandboxProofError(
+            "attestation signing requires the optional 'security' dependency: cryptography"
+        ) from error
+    if not isinstance(private_key, Ed25519PrivateKey):
+        raise SandboxProofError("private_key must be an Ed25519 private key")
+
+    signed = json.loads(json.dumps(report))
+    signed["qualification_status"] = "qualified"
+    signed["attestation"] = {
+        "status": "Verified",
+        "signer_id": signer_id,
+        "algorithm": "Ed25519",
+        "signature": None,
+        "signature_digest": None,
+    }
+    signature = private_key.sign(attestation_signing_payload(signed))
+    signed["attestation"]["signature"] = base64.b64encode(signature).decode("ascii")
+    signed["attestation"]["signature_digest"] = hashlib.sha256(signature).hexdigest()
+    digest_payload = dict(signed)
+    digest_payload.pop("report_digest", None)
+    signed["report_digest"] = hashlib.sha256(_canonical(digest_payload)).hexdigest()
+
+    from cryptography.hazmat.primitives import serialization
+
+    public_key = private_key.public_key().public_bytes(
+        serialization.Encoding.Raw,
+        serialization.PublicFormat.Raw,
+    )
+    verifier = TrustedEd25519AttestationVerifier({signer_id: public_key})
+    final = validate_proof_report(
+        signed,
+        expected_host_fingerprint=expected_host_fingerprint,
+        attestation_verifier=verifier,
+    )
+    if not final.get("qualified"):
+        raise SandboxProofError("new proof attestation did not validate")
+    return signed
+
+
+def attest_report_file(
+    report_path: str | Path,
+    *,
+    signer_id: str,
+    private_key_path: str | Path,
+    trust_store_path: str | Path,
+    passphrase: str,
+    expected_host_fingerprint: str | None = None,
+) -> dict[str, Any]:
+    """Sign a report only when the encrypted private key matches the pinned trust store."""
+    report_file = Path(report_path).expanduser()
+    private_file = Path(private_key_path).expanduser()
+    _assert_outside_git_workspace(private_file)
+    if report_file.is_symlink() or not report_file.is_file() or report_file.stat().st_size > 1024 * 1024:
+        raise SandboxProofError("proof report must be a regular file no larger than 1 MiB")
+    if private_file.is_symlink() or private_file.parent.resolve() != private_file.parent or not private_file.is_file() or private_file.stat().st_size > 16 * 1024:
+        raise SandboxProofError("private key must be a regular file no larger than 16 KiB")
+    private_info = private_file.stat()
+    private_parent_info = private_file.parent.stat()
+    if stat.S_IMODE(private_parent_info.st_mode) & 0o022:
+        raise SandboxProofError("private key parent directory must not be group/world writable")
+    if stat.S_IMODE(private_info.st_mode) & 0o077:
+        raise SandboxProofError("private key file permissions must be 0600 or stricter")
+    if hasattr(os, "geteuid") and private_info.st_uid != os.geteuid():
+        raise SandboxProofError("private key file must be owned by the current user")
+
+    verifier = load_attestation_trust_store(trust_store_path)
+    trusted_public_key = verifier.public_key_for(signer_id)
+    if trusted_public_key is None:
+        raise SandboxProofError("signer_id is not present in the pinned trust store")
+    try:
+        from cryptography.hazmat.primitives import serialization
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        from cryptography.hazmat.primitives.serialization import load_pem_private_key
+
+        private_key = load_pem_private_key(
+            private_file.read_bytes(),
+            password=passphrase.encode("utf-8"),
+        )
+    except (ValueError, TypeError) as error:
+        raise SandboxProofError("private key could not be decrypted with the supplied passphrase") from error
+    except ImportError as error:
+        raise SandboxProofError(
+            "attestation signing requires the optional 'security' dependency: cryptography"
+        ) from error
+    if not isinstance(private_key, Ed25519PrivateKey):
+        raise SandboxProofError("private key must use Ed25519")
+    public_key = private_key.public_key().public_bytes(
+        serialization.Encoding.Raw,
+        serialization.PublicFormat.Raw,
+    )
+    if public_key != trusted_public_key:
+        raise SandboxProofError("private key does not match the pinned public key for this signer")
+
+    try:
+        report = json.loads(report_file.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise SandboxProofError("proof report file is unreadable or invalid JSON") from error
+    expected = expected_host_fingerprint or collect_host_fingerprint()["fingerprint"]
+    signed = sign_proof_report(
+        report,
+        signer_id=signer_id,
+        private_key=private_key,
+        expected_host_fingerprint=expected,
+    )
+    _atomic_private_write(
+        report_file,
+        json.dumps(signed, ensure_ascii=False, sort_keys=True, indent=2).encode("utf-8"),
+    )
+    return validate_proof_report(
+        signed,
+        expected_host_fingerprint=expected,
+        attestation_verifier=verifier,
+    )
