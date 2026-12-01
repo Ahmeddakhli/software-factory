@@ -304,3 +304,34 @@ def test_concurrent_approval_consumption_is_one_time(tmp_path):
     assert len(successes) == 1
     assert len(failures) == 1
     assert "Consumed" in str(failures[0])
+
+
+
+def test_approved_request_can_be_revoked_before_consumption(tmp_path):
+    database = tmp_path / "factory.sqlite3"
+    item = _setup(database)
+    approval = _request(database, item)
+    service.decide_approval(
+        database,
+        approval_id=approval["approval_id"],
+        decision="Approved",
+        expected_version=0,
+    )
+
+    revoked = service.decide_approval(
+        database,
+        approval_id=approval["approval_id"],
+        decision="Revoked",
+        expected_version=1,
+    )
+    assert revoked["status"] == "Revoked"
+    assert revoked["version"] == 2
+
+    with pytest.raises(ValueError, match="Revoked"):
+        service.consume_approval(
+            database,
+            approval_id=approval["approval_id"],
+            action="worker.execute",
+            subject_digest="a" * 64,
+            scope=_scope(item),
+        )
