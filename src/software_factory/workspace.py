@@ -521,6 +521,11 @@ def verify_workspace_artifact(
         or manifest["file_count"] != file_count
         or type(manifest.get("uncompressed_size_bytes")) is not int
         or manifest["uncompressed_size_bytes"] != uncompressed_size
+        or type(manifest.get("excluded_count")) is not int
+        or manifest["excluded_count"] < 0
+        or not isinstance(manifest.get("excluded_reason_counts"), dict)
+        or any(not isinstance(key, str) or type(value) is not int or value < 0 for key, value in manifest["excluded_reason_counts"].items())
+        or sum(manifest["excluded_reason_counts"].values()) != manifest["excluded_count"]
     ):
         raise WorkspaceSnapshotError("workspace manifest metadata does not match the dispatch descriptor")
     return archive_bytes
