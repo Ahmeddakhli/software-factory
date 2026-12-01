@@ -7,11 +7,25 @@ from threading import Barrier
 import pytest
 
 from software_factory import service
+from software_factory.artifacts import ArtifactStore
+from software_factory.workspace import WorkspaceSnapshotBuilder
 from software_factory import dispatch_store
 from software_factory.cli import main
 
 
-def build_dispatch(database, *, ready=True, scope_override=None):
+
+def create_workspace_snapshot(tmp_path, name, content, source_revision=None):
+    root = tmp_path / name
+    root.mkdir()
+    (root / "app.py").write_text(content, encoding="utf-8")
+    store = ArtifactStore(tmp_path / "workspace-artifacts")
+    snapshot = WorkspaceSnapshotBuilder(store, allowed_root=tmp_path).build(
+        root, source_revision=source_revision
+    )
+    return store, snapshot.to_dispatch_descriptor()
+
+
+def build_dispatch(database, *, ready=True, scope_override=None, workspace=None):
     service.initialize(database)
     service.register_project(
         database,
@@ -46,6 +60,13 @@ def build_dispatch(database, *, ready=True, scope_override=None):
         "attempt_id": attempt_id,
         "policy_digest": policy_digest,
     }
+    if workspace is not None:
+        scope.update({
+            "workspace_artifact_digest": workspace["artifact_digest"],
+            "workspace_manifest_digest": workspace["manifest_digest"],
+        })
+        if "source_revision" in workspace:
+            scope["workspace_source_revision"] = workspace["source_revision"]
     if scope_override:
         scope.update(scope_override)
 
@@ -94,6 +115,8 @@ def build_dispatch(database, *, ready=True, scope_override=None):
             "max_output_bytes": 1048576,
         },
     }
+    if workspace is not None:
+        contract["workspace"] = workspace
     return item, approval, contract
 
 
@@ -449,3 +472,100 @@ def test_claim_after_contract_expiry_marks_attempt_expired(tmp_path, monkeypatch
     stored = dispatch_store.get_dispatch_attempt(database, attempt_id=created["attempt_id"])
     assert stored["status"] == "Expired"
     assert stored["fencing_token"] == 1
+
+
+def test_dispatch_approval_scope_binds_exact_workspace_snapshot(tmp_path):
+    database = tmp_path / "factory.sqlite3"
+    artifact_store, workspace = create_workspace_snapshot(
+        tmp_path, "source", "print('approved')", source_revision="a" * 40
+    )
+    item, approval, contract = build_dispatch(database, workspace=workspace)
+
+    created = dispatch_store.create_dispatch_attempt(
+        database, contract, artifact_store=artifact_store
+    )
+    assert created["contract"]["workspace"] == workspace
+    stored_approval = service.list_approvals(database, work_item_id=item["work_item_id"])[0]
+    assert stored_approval["status"] == "Consumed"
+    assert stored_approval["scope"]["workspace_artifact_digest"] == workspace["artifact_digest"]
+    assert stored_approval["scope"]["workspace_manifest_digest"] == workspace["manifest_digest"]
+    assert stored_approval["scope"]["workspace_source_revision"] == workspace["source_revision"]
+
+
+def test_dispatch_rejects_workspace_approval_scope_mismatch_without_consuming_approval(tmp_path):
+    database = tmp_path / "factory.sqlite3"
+    artifact_store, workspace = create_workspace_snapshot(tmp_path, "source", "print('approved')")
+    item, approval, contract = build_dispatch(
+        database,
+        workspace=workspace,
+        scope_override={"workspace_artifact_digest": "e" * 64},
+    )
+
+    with pytest.raises(ValueError, match="scope does not match"):
+        dispatch_store.create_dispatch_attempt(
+            database, contract, artifact_store=artifact_store
+        )
+    record = service.list_approvals(database, work_item_id=item["work_item_id"])[0]
+    assert record["approval_id"] == approval["approval_id"]
+    assert record["status"] == "Approved"
+
+
+def test_workspace_change_conflicts_with_existing_dispatch_idempotency(tmp_path):
+    database = tmp_path / "factory.sqlite3"
+    artifact_store, workspace = create_workspace_snapshot(tmp_path, "source-one", "print('first')")
+    _, _, contract = build_dispatch(database, workspace=workspace)
+    first = dispatch_store.create_dispatch_attempt(
+        database, contract, artifact_store=artifact_store
+    )
+
+    _, changed_workspace = create_workspace_snapshot(
+        tmp_path, "source-two", "print('different source')"
+    )
+    changed = dict(contract)
+    changed["workspace"] = changed_workspace
+    with pytest.raises(ValueError, match="idempotency conflict"):
+        dispatch_store.create_dispatch_attempt(
+            database, changed, artifact_store=artifact_store
+        )
+    assert first["contract"]["workspace"]["artifact_digest"] == workspace["artifact_digest"]
+
+
+def test_dispatch_cli_requires_artifact_store_for_workspace_contract(tmp_path, capsys):
+    database = tmp_path / "factory.sqlite3"
+    artifact_store, workspace = create_workspace_snapshot(tmp_path, "source", "print('cli')")
+    item, approval, contract = build_dispatch(database, workspace=workspace)
+    contract_file = tmp_path / "dispatch-with-workspace.json"
+    contract_file.write_text(json.dumps(contract), encoding="utf-8")
+
+    assert main([
+        "--db", str(database), "dispatch", "create",
+        "--file", str(contract_file),
+    ]) == 2
+    assert "verified ArtifactStore" in capsys.readouterr().err
+    assert service.list_approvals(database, work_item_id=item["work_item_id"])[0]["status"] == "Approved"
+
+    assert main([
+        "--db", str(database), "dispatch", "create",
+        "--file", str(contract_file),
+        "--artifact-store", str(artifact_store.root),
+    ]) == 0
+    created = json.loads(capsys.readouterr().out)
+    assert created["status"] == "Created"
+    stored = dispatch_store.get_dispatch_attempt(database, attempt_id=created["attempt_id"])
+    assert stored["contract"]["workspace"] == workspace
+
+
+def test_dispatch_rejects_missing_workspace_blob_before_consuming_approval(tmp_path):
+    database = tmp_path / "factory.sqlite3"
+    artifact_store, workspace = create_workspace_snapshot(tmp_path, "source", "print('artifact')")
+    item, approval, contract = build_dispatch(database, workspace=workspace)
+    empty_store = ArtifactStore(tmp_path / "empty-artifacts")
+
+    with pytest.raises(ValueError, match="workspace archive is missing"):
+        dispatch_store.create_dispatch_attempt(
+            database, contract, artifact_store=empty_store
+        )
+    record = service.list_approvals(database, work_item_id=item["work_item_id"])[0]
+    assert record["approval_id"] == approval["approval_id"]
+    assert record["status"] == "Approved"
+    assert artifact_store.get_bytes(workspace["artifact_digest"])
