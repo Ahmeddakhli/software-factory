@@ -83,7 +83,7 @@ def main() -> int:
         "created_at": now.isoformat(),
         "expires_at": (now + timedelta(minutes=10)).isoformat(),
         "capabilities": {
-            "filesystem": {"read_paths": ["."], "write_paths": []},
+            "filesystem": {"read_paths": ["src", "tests", "scripts"], "write_paths": []},
             "process": {"allowed_argv": [["python", "-m", "pytest"]], "max_processes": 1},
             "network": "deny",
             "model": "none",
