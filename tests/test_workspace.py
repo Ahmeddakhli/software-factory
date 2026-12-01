@@ -1,0 +1,140 @@
+import hashlib
+import os
+import tarfile
+from pathlib import Path
+
+import pytest
+
+from software_factory.artifacts import ArtifactStore
+from software_factory.workspace import WorkspaceSnapshotBuilder, WorkspaceSnapshotError
+
+
+def builder(tmp_path, **kwargs):
+    store = ArtifactStore(tmp_path / "artifacts", max_artifact_bytes=1024 * 1024)
+    return WorkspaceSnapshotBuilder(store, **kwargs), store
+
+
+def test_snapshot_is_deterministic_and_contains_manifest(tmp_path):
+    root = tmp_path / "project"
+    root.mkdir()
+    (root / "README.md").write_text("hello", encoding="utf-8")
+    (root / "run.sh").write_text("#!/bin/sh\necho hi\n", encoding="utf-8")
+    (root / "run.sh").chmod(0o755)
+
+    snapshot_builder, store = builder(tmp_path)
+    first = snapshot_builder.build(root)
+    os.utime(root / "README.md", (100, 100))
+    second = snapshot_builder.build(root)
+
+    assert first.artifact_digest == second.artifact_digest
+    assert first.manifest_digest == second.manifest_digest
+    assert first.file_count == 2
+    assert first.excluded_count == 0
+
+    archive = store.get_bytes(first.artifact_digest)
+    with tarfile.open(fileobj=__import__("io").BytesIO(archive), mode="r:") as tar:
+        assert tar.getnames() == [
+            "README.md",
+            "run.sh",
+            "__software_factory__/manifest.json",
+        ]
+        manifest = tar.extractfile("__software_factory__/manifest.json").read()
+        assert hashlib.sha256(manifest).hexdigest() == first.manifest_digest
+
+
+def test_snapshot_excludes_git_dependencies_env_and_secret_files(tmp_path):
+    root = tmp_path / "project"
+    root.mkdir()
+    (root / "app.py").write_text("print('safe')", encoding="utf-8")
+    for directory in (".git", "vendor", "node_modules", ".venv", ".aws", "secrets"):
+        (root / directory).mkdir()
+        (root / directory / "hidden.txt").write_text("not included", encoding="utf-8")
+    (root / ".env").write_text("TOKEN=secret", encoding="utf-8")
+    (root / ".env.production").write_text("TOKEN=secret", encoding="utf-8")
+    (root / "private.pem").write_text("private key", encoding="utf-8")
+    (root / "local.sqlite3").write_bytes(b"database")
+    (root / "app.log").write_text("log", encoding="utf-8")
+
+    snapshot_builder, store = builder(tmp_path)
+    snapshot = snapshot_builder.build(root)
+    archive = store.get_bytes(snapshot.artifact_digest)
+
+    with tarfile.open(fileobj=__import__("io").BytesIO(archive), mode="r:") as tar:
+        names = tar.getnames()
+    assert names == ["app.py", "__software_factory__/manifest.json"]
+    assert snapshot.excluded_count >= 10
+
+
+def test_snapshot_rejects_symlinks_and_hardlinks(tmp_path):
+    root = tmp_path / "project"
+    root.mkdir()
+    outside = tmp_path / "outside.txt"
+    outside.write_text("secret", encoding="utf-8")
+    (root / "escape").symlink_to(outside)
+
+    snapshot_builder, _ = builder(tmp_path)
+    with pytest.raises(WorkspaceSnapshotError, match="symlink"):
+        snapshot_builder.build(root)
+
+    (root / "escape").unlink()
+    source = root / "source.txt"
+    source.write_text("same inode", encoding="utf-8")
+    hardlink = root / "hardlink.txt"
+    os.link(source, hardlink)
+    with pytest.raises(WorkspaceSnapshotError, match="hardlink"):
+        snapshot_builder.build(root)
+
+
+def test_snapshot_rejects_special_files(tmp_path):
+    root = tmp_path / "project"
+    root.mkdir()
+    fifo = root / "pipe"
+    os.mkfifo(fifo)
+    snapshot_builder, _ = builder(tmp_path)
+    with pytest.raises(WorkspaceSnapshotError, match="non-regular"):
+        snapshot_builder.build(root)
+
+
+def test_snapshot_enforces_file_total_and_archive_limits(tmp_path):
+    root = tmp_path / "project"
+    root.mkdir()
+    (root / "a.txt").write_text("12345", encoding="utf-8")
+    (root / "b.txt").write_text("67890", encoding="utf-8")
+
+    snapshot_builder, _ = builder(tmp_path, max_total_bytes=8, max_file_bytes=8)
+    with pytest.raises(WorkspaceSnapshotError, match="total uncompressed"):
+        snapshot_builder.build(root)
+
+    snapshot_builder, _ = builder(tmp_path, max_total_bytes=100, max_file_bytes=8, max_archive_bytes=100)
+    with pytest.raises(WorkspaceSnapshotError, match="archive exceeds"):
+        snapshot_builder.build(root)
+
+
+def test_snapshot_rejects_reserved_paths_and_unsafe_excludes(tmp_path):
+    root = tmp_path / "project"
+    root.mkdir()
+    (root / "__software_factory__").mkdir()
+    (root / "__software_factory__" / "manifest.json").write_text("forged", encoding="utf-8")
+    snapshot_builder, _ = builder(tmp_path)
+    with pytest.raises(WorkspaceSnapshotError, match="reserved"):
+        snapshot_builder.build(root)
+
+    with pytest.raises(WorkspaceSnapshotError, match="unsafe additional exclude"):
+        WorkspaceSnapshotBuilder(
+            ArtifactStore(tmp_path / "other"),
+            additional_excludes=["../outside"],
+        )
+
+
+def test_snapshot_supports_additional_project_policy_excludes(tmp_path):
+    root = tmp_path / "project"
+    root.mkdir()
+    (root / "README.md").write_text("docs", encoding="utf-8")
+    (root / "customer-data.csv").write_text("private", encoding="utf-8")
+
+    snapshot_builder, store = builder(tmp_path, additional_excludes=["customer-data.csv"])
+    snapshot = snapshot_builder.build(root)
+    archive = store.get_bytes(snapshot.artifact_digest)
+    with tarfile.open(fileobj=__import__("io").BytesIO(archive), mode="r:") as tar:
+        assert tar.getnames() == ["README.md", "__software_factory__/manifest.json"]
+    assert snapshot.excluded_count == 1
