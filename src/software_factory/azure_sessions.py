@@ -496,7 +496,7 @@ def azure_session_status() -> dict[str, Any]:
         "provider": "Azure Container Apps Code Interpreter Dynamic Sessions",
         "client": "available",
         "session_pool": "not_configured",
-        "pool_policy_verifier": "required_external_trusted_implementation",
+        "pool_policy_verifier": "azure_arm_verifier_available_requires_credentials",
         "network_requirement": "EgressDisabled",
         "managed_identity_in_session": "denied",
         "max_concurrent_sessions": 1,
