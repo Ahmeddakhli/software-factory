@@ -15,6 +15,7 @@ The test suite covers:
 - Schema migration applied once and rejection of a newer unsupported schema.
 - Concurrent project + WorkItem writes from independent threads, with corresponding event records.
 - A committed project registration remains readable after the writing subprocess exits immediately after the service call.
+- A writer can complete intake after a short-lived competing SQLite writer lock is released.
 
 The latest test run is GitHub Actions on Python 3.12. It passed the package-install and pytest steps.
 
