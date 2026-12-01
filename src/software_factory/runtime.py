@@ -6,6 +6,7 @@ No project source code is executed by this module.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Protocol
 
 from software_factory import dispatch_store
@@ -22,6 +23,16 @@ class ExecutionResult:
     stderr: str = ""
     artifacts: tuple[str, ...] = ()
 
+    def __post_init__(self) -> None:
+        if type(self.exit_code) is not int:
+            raise ValueError("exit_code must be an integer")
+        if not isinstance(self.stdout, str) or not isinstance(self.stderr, str):
+            raise ValueError("stdout and stderr must be strings")
+        if not isinstance(self.artifacts, tuple) or any(
+            not isinstance(item, str) or not item for item in self.artifacts
+        ):
+            raise ValueError("artifacts must be a tuple of non-empty strings")
+
 
 class RuntimeAdapter(Protocol):
     runtime_name: str
@@ -37,6 +48,14 @@ class FixtureRuntime:
 
     fixtures: dict[str, ExecutionResult]
     runtime_name: str = field(default="fixture", init=False)
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.fixtures, dict) or any(
+            not isinstance(key, str) or not key
+            or not isinstance(value, ExecutionResult)
+            for key, value in self.fixtures.items()
+        ):
+            raise ValueError("fixtures must map non-empty IDs to ExecutionResult values")
 
     def assert_qualified(self) -> None:
         return None
@@ -79,7 +98,7 @@ class LocalSandboxRuntime:
 class RuntimeSupervisor:
     """Coordinates one persisted attempt with a runtime adapter."""
 
-    def __init__(self, database_path: str, runtime: RuntimeAdapter):
+    def __init__(self, database_path: str | Path, runtime: RuntimeAdapter):
         self.database_path = database_path
         self.runtime = runtime
 
