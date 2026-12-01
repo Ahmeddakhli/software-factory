@@ -335,3 +335,28 @@ def test_approved_request_can_be_revoked_before_consumption(tmp_path):
             subject_digest="a" * 64,
             scope=_scope(item),
         )
+
+
+
+def test_approval_rejects_invalid_ttl_and_terminal_work_items(tmp_path):
+    database = tmp_path / "factory.sqlite3"
+    item = _setup(database)
+
+    with pytest.raises(ValueError, match="TTL must be between"):
+        service.request_approval(
+            database,
+            work_item_id=item["work_item_id"],
+            action="worker.execute",
+            subject_digest="a" * 64,
+            scope=_scope(item),
+            ttl_seconds=10,
+        )
+
+    service.transition_work_item(
+        database,
+        work_item_id=item["work_item_id"],
+        target_status="Cancelled",
+        expected_version=0,
+    )
+    with pytest.raises(ValueError, match="terminal WorkItem"):
+        _request(database, item)
