@@ -93,7 +93,7 @@ def _validate_manifest(
         "excluded_reason_counts",
     }
     allowed_manifest_keys = required_manifest_keys | {"source_revision"}
-    if not isinstance(manifest, dict) or set(manifest) not in {
+    if not isinstance(manifest, dict) or frozenset(manifest) not in {
         frozenset(required_manifest_keys),
         frozenset(allowed_manifest_keys),
     }:
