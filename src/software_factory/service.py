@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from software_factory.db import connect
+from software_factory.db import session
 
 
 def _now() -> str:
@@ -24,7 +25,7 @@ def _required(value: str, field: str) -> str:
 
 def initialize(database_path: str | Path) -> Path:
     path = Path(database_path).expanduser().resolve()
-    with connect(path):
+    with session(path):
         pass
     return path
 
@@ -41,7 +42,7 @@ def register_project(
     repository = _required(repository, "repository")
     created_at = _now()
 
-    with connect(database_path) as connection:
+    with session(database_path) as connection:
         try:
             connection.execute(
                 """
@@ -50,7 +51,7 @@ def register_project(
                 """,
                 (project_id, name, repository, created_at),
             )
-        except Exception as error:
+        except sqlite3.IntegrityError as error:
             if "UNIQUE constraint failed" in str(error):
                 raise ValueError(f"Project already exists: {project_id}") from error
             raise
@@ -73,7 +74,7 @@ def register_project(
 
 
 def list_projects(database_path: str | Path) -> list[dict[str, Any]]:
-    with connect(database_path) as connection:
+    with session(database_path) as connection:
         rows = connection.execute(
             "SELECT project_id, name, repository, created_at "
             "FROM projects ORDER BY created_at, project_id"
@@ -100,7 +101,7 @@ def create_work_item(
     created_at = _now()
     criteria_json = json.dumps(criteria, ensure_ascii=False)
 
-    with connect(database_path) as connection:
+    with session(database_path) as connection:
         project = connection.execute(
             "SELECT project_id FROM projects WHERE project_id = ?",
             (project_id,),
@@ -146,7 +147,7 @@ def list_work_items(
     *,
     project_id: str | None = None,
 ) -> list[dict[str, Any]]:
-    with connect(database_path) as connection:
+    with session(database_path) as connection:
         if project_id:
             rows = connection.execute(
                 """
@@ -177,7 +178,7 @@ def list_work_items(
 
 
 def _append_event(
-    connection,
+    connection: sqlite3.Connection,
     *,
     aggregate_type: str,
     aggregate_id: str,
