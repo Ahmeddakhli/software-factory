@@ -51,7 +51,18 @@ def prepare_delivery(
     if ".." in base_branch or "//" in base_branch or base_branch.endswith("/"):
         raise ValueError("base_branch contains an unsafe path segment")
 
-    delivery_id = str(uuid.uuid4())
+    identity_material = {
+        "work_item_id": work_item_id.strip(),
+        "attempt_id": attempt_id.strip(),
+        "verification_id": verification_id.strip(),
+        "review_id": review_id.strip(),
+        "artifact_digest": artifact_digest,
+        "base_branch": base_branch,
+    }
+    identity_json = json.dumps(
+        identity_material, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+    )
+    delivery_id = str(uuid.uuid5(uuid.NAMESPACE_URL, identity_json))
     now = _now()
     with session(database_path) as connection:
         connection.execute("BEGIN IMMEDIATE")
@@ -146,106 +157,111 @@ def prepare_delivery(
         ):
             raise ValueError("delivery requires a trusted Accepted review of the exact patch artifact")
 
-        proposed_branch = (
-            f"factory/delivery/{item['work_item_id']}/{artifact_digest[:12]}"
-        )
-        package_material = {
-            "schema_version": 1,
-            "delivery_id": delivery_id,
-            "work_item_id": item["work_item_id"],
-            "attempt_id": attempt["attempt_id"],
-            "verification_id": verification["verification_id"],
-            "review_id": review["review_id"],
-            "contract_digest": attempt["contract_digest"],
-            "artifact_digest": artifact_digest,
-            "artifact_size_bytes": artifact["size_bytes"],
-            "repository": repository,
-            "base_branch": base_branch,
-            "proposed_branch": proposed_branch,
-        }
-        package_digest = hashlib.sha256(
-            json.dumps(
-                package_material, ensure_ascii=False, sort_keys=True,
-                separators=(",", ":"),
-            ).encode("utf-8")
-        ).hexdigest()
-        scope = {
-            "project_id": item["project_id"],
-            "work_item_id": item["work_item_id"],
-            "delivery_id": delivery_id,
-            "operation": "draft_pr",
-            "artifact_digest": artifact_digest,
-            "repository": repository,
-            "base_branch": base_branch,
-            "proposed_branch": proposed_branch,
-        }
-        scope_json = _approval_scope(
-            scope, project_id=item["project_id"], work_item_id=item["work_item_id"]
-        )
-        if "git.push" not in APPROVAL_ACTIONS:
-            raise ValueError("git.push is not a registered approval action")
-        approval_id = str(uuid.uuid4())
-        expires_at = (
-            datetime.fromisoformat(now) + timedelta(seconds=approval_ttl_seconds)
-        ).isoformat()
-        connection.execute(
-            """
-            INSERT INTO approvals(
-                approval_id, work_item_id, action, subject_digest, scope_json,
-                status, expires_at, created_at, updated_at, version
-            ) VALUES (?, ?, 'git.push', ?, ?, 'Pending', ?, ?, ?, 0)
-            """,
-            (
-                approval_id, item["work_item_id"], package_digest,
-                scope_json, expires_at, now, now,
-            ),
-        )
-        connection.execute(
-            """
-            INSERT INTO delivery_packages(
-                delivery_id, work_item_id, attempt_id, verification_id, review_id,
-                approval_id, artifact_digest, artifact_size_bytes, package_digest,
-                repository, base_branch, proposed_branch, status, created_at,
-                updated_at, version
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Prepared', ?, ?, 0)
-            """,
-            (
-                delivery_id, item["work_item_id"], attempt["attempt_id"],
-                verification["verification_id"], review["review_id"], approval_id,
-                artifact_digest, artifact["size_bytes"], package_digest, repository,
-                base_branch, proposed_branch, now, now,
-            ),
-        )
-        _append_event(
-            connection,
-            aggregate_type="Approval",
-            aggregate_id=approval_id,
-            event_type="ApprovalRequested",
-            payload={
-                "work_item_id": item["work_item_id"],
-                "action": "git.push",
-                "subject_digest": package_digest,
-                "scope": json.loads(scope_json),
-                "expires_at": expires_at,
-            },
-            created_at=now,
-        )
-        _append_event(
-            connection,
-            aggregate_type="DeliveryPackage",
-            aggregate_id=delivery_id,
-            event_type="DeliveryPackagePrepared",
-            payload={
+        existing = connection.execute(
+            "SELECT delivery_id FROM delivery_packages WHERE delivery_id = ?",
+            (delivery_id,),
+        ).fetchone()
+        if existing is None:
+            proposed_branch = (
+                f"factory/delivery/{item['work_item_id']}/{artifact_digest[:12]}"
+            )
+            package_material = {
+                "schema_version": 1,
+                "delivery_id": delivery_id,
                 "work_item_id": item["work_item_id"],
                 "attempt_id": attempt["attempt_id"],
+                "verification_id": verification["verification_id"],
+                "review_id": review["review_id"],
+                "contract_digest": attempt["contract_digest"],
                 "artifact_digest": artifact_digest,
-                "package_digest": package_digest,
-                "approval_id": approval_id,
-                "status": "Prepared",
-            },
-            created_at=now,
-        )
-
+                "artifact_size_bytes": artifact["size_bytes"],
+                "repository": repository,
+                "base_branch": base_branch,
+                "proposed_branch": proposed_branch,
+            }
+            package_digest = hashlib.sha256(
+                json.dumps(
+                    package_material, ensure_ascii=False, sort_keys=True,
+                    separators=(",", ":"),
+                ).encode("utf-8")
+            ).hexdigest()
+            scope = {
+                "project_id": item["project_id"],
+                "work_item_id": item["work_item_id"],
+                "delivery_id": delivery_id,
+                "operation": "draft_pr",
+                "artifact_digest": artifact_digest,
+                "repository": repository,
+                "base_branch": base_branch,
+                "proposed_branch": proposed_branch,
+            }
+            scope_json = _approval_scope(
+                scope, project_id=item["project_id"], work_item_id=item["work_item_id"]
+            )
+            if "git.push" not in APPROVAL_ACTIONS:
+                raise ValueError("git.push is not a registered approval action")
+            approval_id = str(uuid.uuid4())
+            expires_at = (
+                datetime.fromisoformat(now) + timedelta(seconds=approval_ttl_seconds)
+            ).isoformat()
+            connection.execute(
+                """
+                INSERT INTO approvals(
+                    approval_id, work_item_id, action, subject_digest, scope_json,
+                    status, expires_at, created_at, updated_at, version
+                ) VALUES (?, ?, 'git.push', ?, ?, 'Pending', ?, ?, ?, 0)
+                """,
+                (
+                    approval_id, item["work_item_id"], package_digest,
+                    scope_json, expires_at, now, now,
+                ),
+            )
+            connection.execute(
+                """
+                INSERT INTO delivery_packages(
+                    delivery_id, work_item_id, attempt_id, verification_id, review_id,
+                    approval_id, artifact_digest, artifact_size_bytes, package_digest,
+                    repository, base_branch, proposed_branch, status, created_at,
+                    updated_at, version
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Prepared', ?, ?, 0)
+                """,
+                (
+                    delivery_id, item["work_item_id"], attempt["attempt_id"],
+                    verification["verification_id"], review["review_id"], approval_id,
+                    artifact_digest, artifact["size_bytes"], package_digest, repository,
+                    base_branch, proposed_branch, now, now,
+                ),
+            )
+            _append_event(
+                connection,
+                aggregate_type="Approval",
+                aggregate_id=approval_id,
+                event_type="ApprovalRequested",
+                payload={
+                    "work_item_id": item["work_item_id"],
+                    "action": "git.push",
+                    "subject_digest": package_digest,
+                    "scope": json.loads(scope_json),
+                    "expires_at": expires_at,
+                },
+                created_at=now,
+            )
+            _append_event(
+                connection,
+                aggregate_type="DeliveryPackage",
+                aggregate_id=delivery_id,
+                event_type="DeliveryPackagePrepared",
+                payload={
+                    "work_item_id": item["work_item_id"],
+                    "attempt_id": attempt["attempt_id"],
+                    "artifact_digest": artifact_digest,
+                    "package_digest": package_digest,
+                    "approval_id": approval_id,
+                    "status": "Prepared",
+                },
+                created_at=now,
+            )
+    
     return get_delivery_package(database_path, delivery_id=delivery_id)
 
 
