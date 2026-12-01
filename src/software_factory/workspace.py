@@ -433,3 +433,99 @@ class WorkspaceSnapshotBuilder:
             file_count=len(manifest_files),
             excluded_count=sum(excluded_reasons.values()),
         )
+
+
+def verify_workspace_artifact(
+    artifact_store: ArtifactStore,
+    descriptor: dict[str, object],
+) -> bytes:
+    """Load a snapshot only when its stored bytes and embedded manifest match the dispatch descriptor."""
+    expected_keys = {
+        "artifact_digest",
+        "manifest_digest",
+        "archive_size_bytes",
+        "file_count",
+        "uncompressed_size_bytes",
+    }
+    if not isinstance(artifact_store, ArtifactStore):
+        raise WorkspaceSnapshotError("artifact_store must be an ArtifactStore")
+    if not isinstance(descriptor, dict) or set(descriptor) != expected_keys:
+        raise WorkspaceSnapshotError("workspace artifact descriptor has an invalid schema")
+
+    artifact_digest = descriptor["artifact_digest"]
+    manifest_digest = descriptor["manifest_digest"]
+    archive_size = descriptor["archive_size_bytes"]
+    file_count = descriptor["file_count"]
+    uncompressed_size = descriptor["uncompressed_size_bytes"]
+    if not isinstance(artifact_digest, str) or not re.fullmatch(r"[0-9a-f]{64}", artifact_digest):
+        raise WorkspaceSnapshotError("workspace artifact digest is invalid")
+    if not isinstance(manifest_digest, str) or not re.fullmatch(r"[0-9a-f]{64}", manifest_digest):
+        raise WorkspaceSnapshotError("workspace manifest digest is invalid")
+    if type(archive_size) is not int or not 1 <= archive_size <= _MAX_DISPATCH_ARCHIVE_BYTES:
+        raise WorkspaceSnapshotError("workspace archive size is invalid")
+    if type(file_count) is not int or not 0 <= file_count <= _MAX_DISPATCH_FILES:
+        raise WorkspaceSnapshotError("workspace file count is invalid")
+    if type(uncompressed_size) is not int or not 0 <= uncompressed_size <= _MAX_DISPATCH_TOTAL_BYTES:
+        raise WorkspaceSnapshotError("workspace uncompressed size is invalid")
+
+    try:
+        archive_bytes = artifact_store.get_bytes(artifact_digest)
+    except ArtifactError as error:
+        raise WorkspaceSnapshotError("workspace archive is missing or failed its content digest") from error
+    if len(archive_bytes) != archive_size:
+        raise WorkspaceSnapshotError("workspace archive size does not match the dispatch descriptor")
+
+    try:
+        with tarfile.open(fileobj=io.BytesIO(archive_bytes), mode="r:") as archive:
+            members = list(archive)
+            if (
+                not members
+                or members[-1].name != "__software_factory__/manifest.json"
+                or sum(member.name == "__software_factory__/manifest.json" for member in members) != 1
+                or len(members) != file_count + 1
+            ):
+                raise WorkspaceSnapshotError("workspace archive member list does not match its descriptor")
+            manifest_member = members[-1]
+            if not manifest_member.isfile() or manifest_member.mode != 0o644 or manifest_member.size > 4 * 1024 * 1024:
+                raise WorkspaceSnapshotError("workspace archive manifest member is invalid")
+            stream = archive.extractfile(manifest_member)
+            if stream is None:
+                raise WorkspaceSnapshotError("workspace archive manifest cannot be read")
+            with stream:
+                manifest_bytes = stream.read(4 * 1024 * 1024 + 1)
+            if len(manifest_bytes) != manifest_member.size or len(manifest_bytes) > 4 * 1024 * 1024:
+                raise WorkspaceSnapshotError("workspace archive manifest exceeds its size limit")
+    except WorkspaceSnapshotError:
+        raise
+    except (OSError, tarfile.TarError, EOFError) as error:
+        raise WorkspaceSnapshotError("workspace archive is malformed") from error
+
+    if hashlib.sha256(manifest_bytes).hexdigest() != manifest_digest:
+        raise WorkspaceSnapshotError("workspace manifest digest does not match the dispatch descriptor")
+    try:
+        manifest = json.loads(
+            manifest_bytes.decode("utf-8"),
+            object_pairs_hook=lambda pairs: _unique_workspace_json_pairs(pairs),
+        )
+    except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as error:
+        raise WorkspaceSnapshotError("workspace archive manifest is invalid JSON") from error
+    if (
+        not isinstance(manifest, dict)
+        or manifest.get("schema_version") != 1
+        or manifest.get("format") != "software-factory-workspace"
+        or type(manifest.get("file_count")) is not int
+        or manifest["file_count"] != file_count
+        or type(manifest.get("uncompressed_size_bytes")) is not int
+        or manifest["uncompressed_size_bytes"] != uncompressed_size
+    ):
+        raise WorkspaceSnapshotError("workspace manifest metadata does not match the dispatch descriptor")
+    return archive_bytes
+
+
+def _unique_workspace_json_pairs(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    result: dict[str, object] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"duplicate workspace manifest key: {key}")
+        result[key] = value
+    return result
