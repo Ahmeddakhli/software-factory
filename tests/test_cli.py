@@ -1,6 +1,6 @@
 from datetime import date
 
-from software_factory.cli import main
+from software_factory.cli import build_parser, main
 
 
 def test_init_creates_factory_database(tmp_path, capsys):
