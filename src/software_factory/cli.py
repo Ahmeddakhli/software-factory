@@ -770,7 +770,7 @@ def main(argv: list[str] | None = None) -> int:
             return 1 if result["status"] == "Failed" else 0
 
         parser.error("Unsupported command")
-    except ValueError as error:
+    except (ValueError, OSError) as error:
         print(f"Error: {error}", file=sys.stderr)
         return 2
 
