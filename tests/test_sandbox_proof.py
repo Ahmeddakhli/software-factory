@@ -146,7 +146,9 @@ def test_verified_attestation_requires_a_trusted_verifier_callback():
     report["attestation"] = {
         "status": "Verified",
         "signer_id": "trusted-runner",
-        "signature_digest": "c" * 64,
+        "algorithm": "Ed25519",
+        "signature": "c2lnbmF0dXJl",
+        "signature_digest": hashlib.sha256(b"signature").hexdigest(),
     }
     report["qualification_status"] = "qualified"
     resign(report)
@@ -181,7 +183,7 @@ def test_sandbox_status_and_cli_keep_worker_execution_disabled(capsys):
     status = sandbox_status()
     assert status["qualification_status"] == "not_qualified"
     assert status["worker_execution_enabled"] is False
-    assert status["trusted_attestation"] == "not_implemented"
+    assert status["trusted_attestation"] == "ed25519_verifier_available_requires_out_of_band_pinned_trust_store"
 
     assert main(["sandbox", "status"]) == 0
     cli_status = json.loads(capsys.readouterr().out)
