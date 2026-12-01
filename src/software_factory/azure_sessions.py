@@ -378,3 +378,19 @@ def _json_response(
     if not isinstance(payload, dict):
         raise AzureSessionError(f"Azure {operation} returned an unexpected response shape")
     return payload
+
+
+
+def azure_session_status() -> dict[str, Any]:
+    return {
+        "provider": "Azure Container Apps Code Interpreter Dynamic Sessions",
+        "client": "available",
+        "session_pool": "not_provisioned",
+        "pool_policy_verifier": "required_external_trusted_implementation",
+        "network_requirement": "EgressDisabled",
+        "managed_identity_in_session": "denied",
+        "max_concurrent_sessions": 1,
+        "runtime_supervisor_integration": "disabled",
+        "worker_execution_enabled": False,
+        "cloud_resources_created": False,
+    }
