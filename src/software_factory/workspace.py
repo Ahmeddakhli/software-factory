@@ -60,6 +60,16 @@ class WorkspaceSnapshot:
     file_count: int
     excluded_count: int
 
+    def to_dispatch_descriptor(self) -> dict[str, int | str]:
+        """Return the bounded immutable snapshot reference for a dispatch contract."""
+        return {
+            "artifact_digest": self.artifact_digest,
+            "manifest_digest": self.manifest_digest,
+            "archive_size_bytes": self.archive_size_bytes,
+            "file_count": self.file_count,
+            "uncompressed_size_bytes": self.uncompressed_size_bytes,
+        }
+
 
 class WorkspaceSnapshotBuilder:
     """Build a deterministic source archive and store it in ArtifactStore."""
