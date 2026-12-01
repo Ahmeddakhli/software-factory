@@ -118,3 +118,36 @@ def test_safe_extractor_enforces_archive_and_manifest_limits(tmp_path):
             expected_manifest_digest=snapshot.manifest_digest,
             max_archive_bytes=10,
         )
+
+
+def test_safe_extractor_rejects_symlink_members_even_with_matching_manifest(tmp_path):
+    archive_bytes, snapshot = create_snapshot(tmp_path)
+    with tarfile.open(fileobj=io.BytesIO(archive_bytes), mode="r:") as original:
+        manifest_bytes = original.extractfile("__software_factory__/manifest.json").read()
+        run_script = original.extractfile("bin/run.sh").read()
+
+    malicious = io.BytesIO()
+    with tarfile.open(fileobj=malicious, mode="w") as archive:
+        symlink = tarfile.TarInfo("app.py")
+        symlink.type = tarfile.SYMTYPE
+        symlink.linkname = "/etc/passwd"
+        archive.addfile(symlink)
+
+        regular = tarfile.TarInfo("bin/run.sh")
+        regular.size = len(run_script)
+        regular.mode = 0o755
+        archive.addfile(regular, io.BytesIO(run_script))
+
+        manifest = tarfile.TarInfo("__software_factory__/manifest.json")
+        manifest.size = len(manifest_bytes)
+        manifest.mode = 0o644
+        archive.addfile(manifest, io.BytesIO(manifest_bytes))
+
+    raw = malicious.getvalue()
+    with pytest.raises(WorkspaceExtractionError, match="archive member does not match"):
+        safe_extract_workspace_archive(
+            raw,
+            tmp_path / "workspace",
+            expected_archive_digest=hashlib.sha256(raw).hexdigest(),
+            expected_manifest_digest=snapshot.manifest_digest,
+        )
