@@ -76,3 +76,5 @@ See [Codespaces development guide](docs/implementation/CODESPACES.md) for cost c
 - Workers are not permitted to execute against real project repositories until the local sandbox proof suite passes.
 
 See [Secure workspace snapshots](docs/implementation/WORKSPACE-SNAPSHOTS.md) for source packaging and secret-filtering boundaries.
+
+See [GitHub App Source Integration](docs/implementation/GITHUB-APP-SOURCE.md) for read-only repository acquisition and credential boundaries.
