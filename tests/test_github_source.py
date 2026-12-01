@@ -345,3 +345,51 @@ def test_github_source_provider_rejects_unmaterialized_source_features(
     provider, builder, _, _, _ = setup_provider(tmp_path, monkeypatch, **flags)
     with pytest.raises(GitHubSourceError, match=message):
         provider.fetch_snapshot("Ahmeddakhli/TransitX", COMMIT, builder)
+
+
+def test_source_snapshot_cli_uses_explicit_allowlist_and_emits_dispatch_descriptor(
+    tmp_path, monkeypatch, capsys
+):
+    from software_factory import cli
+    from software_factory.github_source import GitHubSourceSnapshot
+
+    workspace_root = tmp_path / "workspaces"
+    workspace_root.mkdir()
+    artifact_root = tmp_path / "artifacts"
+    seen = {}
+
+    monkeypatch.setattr(
+        cli.GitHubAppInstallationTokenProvider,
+        "from_environment",
+        classmethod(lambda cls: object()),
+    )
+
+    class FakeSourceProvider:
+        def __init__(self, token_provider, *, allowed_repositories):
+            seen["allowlist"] = allowed_repositories
+
+        def fetch_snapshot(self, repository, commit_sha, builder):
+            source = builder.allowed_root / "checked-out-source"
+            source.mkdir()
+            (source / "main.py").write_text("print('cli')", encoding="utf-8")
+            snapshot = builder.build(source, source_revision=commit_sha)
+            return GitHubSourceSnapshot(repository, commit_sha, snapshot)
+
+    monkeypatch.setattr(cli, "GitHubRepositorySourceProvider", FakeSourceProvider)
+    result = cli.main([
+        "--db", str(tmp_path / "factory.sqlite3"),
+        "source", "snapshot",
+        "--repository", "Ahmeddakhli/TransitX",
+        "--commit", COMMIT,
+        "--artifact-store", str(artifact_root),
+        "--workspace-root", str(workspace_root),
+        "--allowed-repository", "Ahmeddakhli/TransitX",
+    ])
+
+    assert result == 0
+    output = json.loads(capsys.readouterr().out)
+    assert output["source_acquisition_only"] is True
+    assert output["execution_performed"] is False
+    assert output["commit_sha"] == COMMIT
+    assert output["workspace"]["source_revision"] == COMMIT
+    assert seen["allowlist"] == {"Ahmeddakhli/TransitX"}
