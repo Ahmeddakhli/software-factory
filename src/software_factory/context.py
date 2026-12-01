@@ -77,9 +77,10 @@ def build_context(
         "role": role,
         "sources": [],
     }
-    if len(_canonical(base_context)) > budget_bytes:
+    base_size = len(_canonical(base_context))
+    if base_size > budget_bytes:
         raise ContextBuildError(
-            f"mandatory WorkItem context requires {used_bytes} bytes, exceeding budget {budget_bytes}"
+            f"mandatory WorkItem context requires {base_size} bytes, exceeding budget {budget_bytes}"
         )
 
     normalized_sources = []
