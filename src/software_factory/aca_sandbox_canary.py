@@ -135,12 +135,13 @@ def _canonical(value: Any) -> bytes:
 
 
 def _validate_public_evidence(value: dict[str, Any], label: str) -> dict[str, Any]:
-    forbidden = {"token", "secret", "password", "authorization", "private_key", "credential"}
+    forbidden = {"token", "access_token", "refresh_token", "secret", "client_secret", "password", "authorization", "authorization_header", "private_key", "credential", "credentials"}
 
     def walk(item: Any) -> None:
         if isinstance(item, dict):
             for key, child in item.items():
-                if isinstance(key, str) and any(part in key.casefold() for part in forbidden):
+                normalized_key = key.casefold() if isinstance(key, str) else ""
+                if normalized_key in forbidden or normalized_key.endswith(("_token", "_secret", "_password", "_credential", "_authorization")):
                     raise AcaSandboxCanaryError(f"{label} contains a sensitive field")
                 walk(child)
         elif isinstance(item, list):
