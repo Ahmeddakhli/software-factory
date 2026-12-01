@@ -680,6 +680,8 @@ def attest_report_file(
         raise SandboxProofError(
             "attestation signing requires the optional 'security' dependency: cryptography"
         ) from error
+    if not isinstance(private_key, Ed25519PrivateKey):
+        raise SandboxProofError("private key must use Ed25519")
     public_key = private_key.public_key().public_bytes(
         serialization.Encoding.Raw,
         serialization.PublicFormat.Raw,
