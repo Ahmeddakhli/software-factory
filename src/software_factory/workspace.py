@@ -275,7 +275,13 @@ class WorkspaceSnapshotBuilder:
         """Expose the immutable default/project exclusion policy to source importers."""
         return self._exclude_reason(relative_path, is_directory=is_directory)
 
-    def build(self, root: str | Path, *, source_revision: str | None = None) -> WorkspaceSnapshot:
+    def build(
+        self,
+        root: str | Path,
+        *,
+        source_revision: str | None = None,
+        pre_excluded_counts: dict[str, int] | None = None,
+    ) -> WorkspaceSnapshot:
         if source_revision is not None and (
             not isinstance(source_revision, str)
             or not re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", source_revision)
@@ -304,7 +310,12 @@ class WorkspaceSnapshotBuilder:
             ) from error
 
         entries: list[tuple[str, bytes, int]] = []
-        excluded_reasons: Counter[str] = Counter()
+        if pre_excluded_counts is not None and (
+            not isinstance(pre_excluded_counts, dict)
+            or any(not isinstance(key, str) or type(value) is not int or value < 0 for key, value in pre_excluded_counts.items())
+        ):
+            raise WorkspaceSnapshotError("pre_excluded_counts must contain non-negative integer counts")
+        excluded_reasons: Counter[str] = Counter(pre_excluded_counts or {})
         total_bytes = 0
 
         def walk(directory_fd: int, prefix: str = "") -> None:
