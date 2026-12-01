@@ -184,7 +184,7 @@ class GitHubAppInstallationTokenProvider:
             request_body = json.dumps(
                 {
                     "repositories": [repository_name],
-                    "permissions": {"contents": "read", "metadata": "read"},
+                    "permissions": {"contents": "read"},
                 },
                 separators=(",", ":"),
             ).encode("utf-8")
