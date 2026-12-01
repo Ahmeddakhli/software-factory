@@ -31,10 +31,16 @@ class AzureArmPoolPolicyVerifier:
         self.timeout_seconds = timeout_seconds
 
     def verify_pool(self, pool_endpoint: str) -> dict[str, object]:
-        parsed = urlsplit(pool_endpoint)
+        if not isinstance(pool_endpoint, str) or not pool_endpoint:
+            raise AzureSessionError("pool endpoint must be a non-empty string")
+        try:
+            parsed = urlsplit(pool_endpoint)
+            parsed_port = parsed.port
+        except ValueError as error:
+            raise AzureSessionError("pool endpoint is malformed") from error
         if (
             parsed.scheme != "https" or not parsed.hostname
-            or not parsed.hostname.endswith(_HOST_SUFFIX) or parsed.port is not None
+            or not parsed.hostname.endswith(_HOST_SUFFIX) or parsed_port is not None
             or parsed.username is not None or parsed.password is not None
             or parsed.query or parsed.fragment
         ):
@@ -85,11 +91,15 @@ class AzureArmPoolPolicyVerifier:
         endpoint = properties.get("poolManagementEndpoint")
         if not isinstance(endpoint, str):
             raise AzureSessionError("Azure pool management endpoint is missing")
-        actual_endpoint = urlsplit(endpoint)
+        try:
+            actual_endpoint = urlsplit(endpoint)
+            actual_port = actual_endpoint.port
+        except ValueError as error:
+            raise AzureSessionError("Azure pool management endpoint is malformed") from error
         if (
             actual_endpoint.scheme != "https"
             or actual_endpoint.hostname != parsed.hostname
-            or actual_endpoint.port is not None
+            or actual_port is not None
             or actual_endpoint.username is not None
             or actual_endpoint.password is not None
             or actual_endpoint.query or actual_endpoint.fragment
