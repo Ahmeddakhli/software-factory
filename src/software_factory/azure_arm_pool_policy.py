@@ -145,3 +145,94 @@ class AzureArmPoolPolicyVerifier:
             "policy_api_version": _ARM_API_VERSION,
             "verified": True,
         }
+
+
+
+class AzureCliTokenProvider:
+    """Acquire Factory-side Entra tokens from an existing Azure CLI login."""
+
+    _ALLOWED_AUDIENCES = {
+        "https://management.azure.com/",
+        "https://dynamicsessions.io",
+    }
+
+    def __init__(
+        self,
+        *,
+        subscription_id: str,
+        executable: str | None = None,
+        timeout_seconds: int = 20,
+    ) -> None:
+        try:
+            normalized_subscription = str(uuid.UUID(subscription_id))
+        except (ValueError, AttributeError) as error:
+            raise ValueError("subscription_id must be a UUID") from error
+        if type(timeout_seconds) is not int or not 1 <= timeout_seconds <= 60:
+            raise ValueError("timeout_seconds must be between 1 and 60")
+        import shutil
+
+        self.executable = executable or shutil.which("az")
+        if not self.executable:
+            raise AzureSessionError("Azure CLI executable 'az' was not found")
+        self.subscription_id = normalized_subscription
+        self.timeout_seconds = timeout_seconds
+
+    def get_token(self, audience: str) -> str:
+        import json
+        import os
+        import subprocess
+        from pathlib import Path
+
+        if audience not in self._ALLOWED_AUDIENCES:
+            raise AzureSessionError("Azure CLI token audience is not allowed")
+        command = [
+            self.executable,
+            "account",
+            "get-access-token",
+            "--resource",
+            audience,
+            "--subscription",
+            self.subscription_id,
+            "--output",
+            "json",
+            "--only-show-errors",
+        ]
+        env = {
+            "PATH": os.environ.get("PATH", os.defpath),
+            "HOME": str(Path.home()),
+        }
+        azure_config_dir = os.environ.get("AZURE_CONFIG_DIR")
+        if azure_config_dir:
+            env["AZURE_CONFIG_DIR"] = azure_config_dir
+        try:
+            completed = subprocess.run(
+                command,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=self.timeout_seconds,
+                check=False,
+                shell=False,
+                env=env,
+            )
+        except subprocess.TimeoutExpired as error:
+            raise AzureSessionError("Azure CLI token request timed out") from error
+        except OSError as error:
+            raise AzureSessionError("Azure CLI token request could not be started") from error
+        if completed.returncode != 0:
+            raise AzureSessionError(
+                "Azure CLI token request failed; run az login and verify read-only access"
+            )
+        if len(completed.stdout.encode("utf-8")) > 64 * 1024:
+            raise AzureSessionError("Azure CLI token response exceeded 64 KiB")
+        try:
+            payload = json.loads(completed.stdout)
+        except json.JSONDecodeError as error:
+            raise AzureSessionError("Azure CLI returned invalid token JSON") from error
+        token = payload.get("accessToken") if isinstance(payload, dict) else None
+        if not isinstance(token, str) or not token:
+            raise AzureSessionError("Azure CLI response did not contain an access token")
+        return token
