@@ -12,7 +12,7 @@ The first executable foundation is available as a Python 3.12+ CLI:
 - Validate strict, declarative project manifests without executing their declared commands.
 - Diagnose project onboarding completeness from registered manifest facts.
 - Record expiring, digest-bound, single-use approval decisions for exact WorkItem operations.
-- Record append-only domain events for project registration and WorkItem creation.
+- Record append-only domain events for project registration, WorkItem creation and status changes, and approval decisions.
 - Run the automated test suite in GitHub Actions.
 
 See [Foundation v0.1](docs/implementation/FOUNDATION-v0.1.md) for installation, commands, verification, and current limitations.
