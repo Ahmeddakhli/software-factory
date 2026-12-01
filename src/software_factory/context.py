@@ -59,6 +59,8 @@ def build_context(
 
     base_context = {
         "schema_version": 1,
+        "data_classification": "internal",
+        "contains_source_code": False,
         "work_item": {
             "work_item_id": work_item["work_item_id"],
             "project_id": work_item["project_id"],
@@ -108,6 +110,7 @@ def build_context(
             "kind": source["kind"],
             "classification": source["classification"],
             "trust_status": source["trust_status"],
+            "contains_source_code": source["contains_source_code"],
             "content": source["content"],
         }
         trial = dict(base_context)
@@ -121,6 +124,16 @@ def build_context(
 
     final_context = dict(base_context)
     final_context["sources"] = included
+    classification_rank = {
+        "public": 0, "internal": 1, "confidential": 2, "restricted": 3
+    }
+    final_context["data_classification"] = max(
+        ["internal"] + [item["classification"] for item in included],
+        key=lambda value: classification_rank[value],
+    )
+    final_context["contains_source_code"] = any(
+        item["contains_source_code"] for item in included
+    )
     encoded = _canonical(final_context)
     context_digest = hashlib.sha256(encoded).hexdigest()
     source_refs = [
@@ -131,6 +144,7 @@ def build_context(
             "kind": item["kind"],
             "classification": item["classification"],
             "trust_status": item["trust_status"],
+            "contains_source_code": item["contains_source_code"],
         }
         for item in included
     ]
@@ -146,6 +160,8 @@ def build_context(
         "work_item_id": work_item["work_item_id"],
         "work_item_version": work_item["version"],
         "role": role,
+        "data_classification": final_context["data_classification"],
+        "contains_source_code": final_context["contains_source_code"],
         "cross_project_sources_included": False,
         "project_files_read": False,
         "network_requests_performed": False,
@@ -162,7 +178,8 @@ def _validate_source(
 ) -> tuple[dict[str, Any] | None, str | None]:
     required = {
         "source_id", "project_id", "revision", "content", "digest",
-        "kind", "classification", "trust_status", "allowed_roles", "priority",
+        "kind", "classification", "trust_status", "contains_source_code",
+        "allowed_roles", "priority",
     }
     if not isinstance(source, dict) or set(source) != required:
         raise ContextBuildError(
@@ -190,6 +207,8 @@ def _validate_source(
 
     if not isinstance(source["revision"], str) or not source["revision"].strip() or len(source["revision"]) > 256:
         raise ContextBuildError("source.revision must be a non-empty string of at most 256 characters")
+    if type(source["contains_source_code"]) is not bool:
+        raise ContextBuildError(f"contains_source_code must be a boolean: {source_id}")
     if not isinstance(source["content"], str):
         raise ContextBuildError("source.content must be a string")
     content_bytes = source["content"].encode("utf-8")
@@ -217,6 +236,7 @@ def _validate_source(
         "kind": source["kind"],
         "classification": source["classification"],
         "trust_status": source["trust_status"],
+        "contains_source_code": source["contains_source_code"],
         "allowed_roles": list(dict.fromkeys(roles)),
         "priority": source["priority"],
     }, None)
