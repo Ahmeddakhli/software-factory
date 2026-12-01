@@ -107,7 +107,8 @@ _MIGRATIONS = {
         version INTEGER NOT NULL DEFAULT 0 CHECK (version >= 0),
         approved_at TEXT,
         denied_at TEXT,
-        consumed_at TEXT
+        consumed_at TEXT,
+        revoked_at TEXT
     );
 
     CREATE INDEX idx_approvals_work_item_status
