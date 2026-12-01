@@ -372,3 +372,64 @@ def test_ed25519_trust_store_rejects_boolean_schema_version(tmp_path):
     path.chmod(0o600)
     with pytest.raises(SandboxProofError, match="schema is invalid"):
         load_attestation_trust_store(path)
+
+
+def test_proof_report_rejects_boolean_schema_version_even_with_valid_digest():
+    host = collect_host_fingerprint()
+    report = report_for(host["fingerprint"])
+    report["schema_version"] = True
+    resign(report)
+
+    with pytest.raises(SandboxProofError, match="unsupported proof report schema"):
+        validate_proof_report(
+            report,
+            expected_host_fingerprint=host["fingerprint"],
+        )
+
+
+def test_proof_report_file_rejects_duplicate_json_keys(tmp_path):
+    from software_factory.sandbox import validate_report_file
+
+    host = collect_host_fingerprint()
+    report = report_for(host["fingerprint"])
+    serialized = json.dumps(report, sort_keys=True)
+    serialized = serialized.replace(
+        '"schema_version": 2,',
+        '"schema_version": 2, "schema_version": 2,',
+        1,
+    )
+    report_file = tmp_path / "duplicate-report.json"
+    report_file.write_text(serialized, encoding="utf-8")
+
+    with pytest.raises(SandboxProofError, match="duplicate or invalid object key"):
+        validate_report_file(
+            report_file,
+            expected_host_fingerprint=host["fingerprint"],
+        )
+
+
+def test_attestation_verifier_exception_fails_closed():
+    host = collect_host_fingerprint()
+    report = report_for(host["fingerprint"])
+    report["qualification_status"] = "qualified"
+    report["attestation"] = {
+        "status": "Verified",
+        "signer_id": "trusted-runner",
+        "algorithm": "Ed25519",
+        "signature": "c2lnbmF0dXJl",
+        "signature_digest": hashlib.sha256(b"signature").hexdigest(),
+    }
+    resign(report)
+
+    def broken_verifier(_report):
+        raise RuntimeError("trust service unavailable")
+
+    result = validate_proof_report(
+        report,
+        expected_host_fingerprint=host["fingerprint"],
+        attestation_verifier=broken_verifier,
+    )
+
+    assert result["valid"] is True
+    assert result["qualified"] is False
+    assert result["reason"] == "trusted_attestation_missing"

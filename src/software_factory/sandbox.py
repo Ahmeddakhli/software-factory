@@ -165,7 +165,7 @@ def validate_proof_report(
     actual_digest = hashlib.sha256(_canonical(unsigned)).hexdigest()
     if actual_digest != supplied_digest:
         raise SandboxProofError("proof report digest mismatch")
-    if report.get("schema_version") != SCHEMA_VERSION:
+    if type(report.get("schema_version")) is not int or report.get("schema_version") != SCHEMA_VERSION:
         raise SandboxProofError("unsupported proof report schema")
     if (
         report.get("proof_suite_version") != PROOF_SUITE_VERSION
@@ -223,11 +223,13 @@ def validate_proof_report(
         and isinstance(attestation.get("signature_digest"), str)
         and _DIGEST.fullmatch(attestation["signature_digest"])
     )
-    attested = (
-        attestation_shape_valid
-        and attestation_verifier is not None
-        and attestation_verifier(report) is True
-    )
+    attested = False
+    if attestation_shape_valid and attestation_verifier is not None:
+        try:
+            attested = attestation_verifier(report) is True
+        except Exception:
+            # A broken or unavailable trust service must never qualify a report.
+            attested = False
     qualified = attested and report.get("qualification_status") == "qualified"
     reason = (
         "verified_attestation" if qualified
@@ -264,11 +266,16 @@ def validate_report_file(
     if path.is_symlink() or not path.is_file() or path.stat().st_size > 1024 * 1024:
         raise SandboxProofError("proof report must be a regular file no larger than 1 MiB")
     try:
-        report = json.loads(path.read_text(encoding="utf-8"))
+        report = json.loads(
+            path.read_text(encoding="utf-8"),
+            object_pairs_hook=_unique_object_pairs,
+        )
     except json.JSONDecodeError as error:
         raise SandboxProofError(
             f"invalid proof report JSON at line {error.lineno}, column {error.colno}"
         ) from error
+    except ValueError as error:
+        raise SandboxProofError("invalid proof report JSON: duplicate or invalid object key") from error
     current_fingerprint = expected_host_fingerprint or collect_host_fingerprint()["fingerprint"]
     return validate_proof_report(
         report,
