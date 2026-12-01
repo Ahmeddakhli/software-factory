@@ -188,6 +188,33 @@ def test_concurrent_claim_next_calls_only_return_one_active_worker_lease(tmp_pat
     assert len(busy) == 1
 
 
+def test_global_worker_concurrency_limit_blocks_other_worker_claims(tmp_path):
+    database = tmp_path / "factory.sqlite3"
+    first = create_attempt(database, worker_id="implementer-01")
+    second = create_attempt(database, worker_id="reviewer-02")
+
+    first_lease = dispatch_store.claim_next_dispatch_attempt(
+        database, worker_id="implementer-01"
+    )
+    assert first_lease["attempt_id"] == first["attempt_id"]
+
+    blocked = dispatch_store.claim_next_dispatch_attempt(
+        database, worker_id="reviewer-02"
+    )
+    assert blocked["status"] == "Busy"
+    assert blocked["claimed"] is False
+    assert blocked["active_attempt_id"] == first["attempt_id"]
+    assert blocked["active_worker_id"] == "implementer-01"
+    assert blocked["reason"] == "global_worker_concurrency_limit"
+
+    with pytest.raises(ValueError, match="global worker concurrency limit"):
+        dispatch_store.claim_dispatch_attempt(
+            database,
+            attempt_id=second["attempt_id"],
+            worker_id="reviewer-02",
+        )
+
+
 def test_coordinator_runs_one_fixture_attempt_and_then_reports_idle(tmp_path):
     database = tmp_path / "factory.sqlite3"
     attempt = create_attempt(database)
@@ -230,7 +257,8 @@ def test_coordinator_status_documents_fixture_only_single_worker_mode():
     assert status["coordinator"] == "available"
     assert status["active_attempts_per_worker"] == 1
     assert status["parallel_workers_spawned_automatically"] is False
-    assert status["global_worker_concurrency_limit"] == "not_enforced"
+    assert status["global_worker_concurrency_limit"] == 1
+    assert status["global_active_attempts"] == 1
     assert status["real_worker_execution"] == "disabled"
 
 
