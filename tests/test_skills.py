@@ -177,3 +177,42 @@ def test_inventory_output_rejects_dangling_symlink(tmp_path):
 
     with pytest.raises(SkillInventoryError, match="must not be a symlink"):
         write_inventory(project, output)
+
+
+
+def test_missing_skill_md_is_reported_as_invalid_directory(tmp_path):
+    project = tmp_path / "project"
+    (project / "skills" / "folder-without-manifest").mkdir(parents=True)
+
+    report = scan_skills(project)
+    assert report["status"] == "invalid_skill_directories"
+    assert report["skill_count"] == 0
+    assert report["findings"][0]["code"] == "missing_skill_md"
+
+
+def test_inventory_verification_detects_new_invalid_skill_directory(tmp_path):
+    project = tmp_path / "project"
+    project.mkdir()
+    manifest = tmp_path / "inventory.json"
+    write_inventory(project, manifest)
+    (project / "skills" / "broken").mkdir(parents=True)
+
+    result = verify_inventory(project, manifest)
+    assert result["valid"] is False
+    assert "status" in result["changed_fields"]
+    assert "findings" in result["changed_fields"]
+
+
+def test_inventory_verifier_rejects_symlink_manifest(tmp_path):
+    project = tmp_path / "project"
+    project.mkdir()
+    actual = tmp_path / "actual.json"
+    actual.write_text("{}", encoding="utf-8")
+    link = tmp_path / "linked.json"
+    try:
+        link.symlink_to(actual)
+    except OSError:
+        pytest.skip("symlinks are not available on this runner")
+
+    with pytest.raises(SkillInventoryError, match="manifest must not be a symlink"):
+        verify_inventory(project, link)
