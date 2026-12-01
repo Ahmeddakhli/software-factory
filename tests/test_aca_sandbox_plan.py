@@ -45,9 +45,9 @@ def test_plan_is_side_effect_free_and_defaults_to_strict_isolation():
     assert result["provider"] == "azure-container-apps-sandboxes"
     assert result["region"] == "uaenorth"
     assert result["network"] == {
-        "default_action": "Deny",
-        "traffic_inspection": "Full",
-        "rules": [],
+        "http": {"default_action": "Deny", "traffic_inspection": "Full", "rules": []},
+        "tds": {"default_action": "Deny", "rules": []},
+        "transport": {"default_action": "Deny", "rules": []},
         "vnet": False,
         "inbound_ports": [],
     }

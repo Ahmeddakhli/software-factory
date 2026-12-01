@@ -248,7 +248,7 @@ def test_aca_canary_sets_and_verifies_egress_before_any_probe_and_cleans_all_res
     assert result["report"]["checks_passed"] is False
     assert set(result["report"]["checks"]) == set(REQUIRED_CHECKS)
     assert result["report"]["checks"]["network_egress_denied"]["status"] == "Passed"
-    assert result["report"]["checks"]["workspace_write_boundary"]["status"] == "Passed"
+    assert result["report"]["checks"]["workspace_write_boundary"]["status"] == "NotRun"
     assert result["report"]["checks"]["resource_limits"]["status"] == "Passed"
     assert result["report"]["checks"]["process_namespace"]["status"] == "NotRun"
     assert result["report"]["checks"]["filesystem_isolation"]["status"] == "NotRun"
@@ -330,6 +330,7 @@ def test_aca_canary_refuses_unverified_group_or_image_before_any_resource_creati
     client = FakeGroupClient()
     instance = AcaSandboxGACanary(
         group_client=client,
+        expected_group_resource_id="/subscriptions/sub/resourceGroups/rg/providers/Microsoft.App/sandboxGroups/factory",
         group_policy_verifier=lambda plan: {"verified": False},
         image_attestation_verifier=lambda reference, digest: {
             "verified": True,

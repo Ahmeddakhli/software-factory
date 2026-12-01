@@ -370,7 +370,10 @@ def test_sandbox_plan_aca_is_a_side_effect_free_cost_gated_plan(capsys):
     assert payload["side_effects"] is False
     assert payload["provisioning_authorized"] is False
     assert payload["region"] == "uaenorth"
-    assert payload["network"]["default_action"] == "Deny"
+    assert payload["network"]["http"]["default_action"] == "Deny"
+    assert payload["network"]["http"]["traffic_inspection"] == "Full"
+    assert payload["network"]["tds"]["default_action"] == "Deny"
+    assert payload["network"]["transport"]["default_action"] == "Deny"
     assert payload["network"]["traffic_inspection"] == "Full"
 
 
