@@ -162,4 +162,4 @@ qualified; inspect `g_a_qualified` and the per-check statuses in the report.
 
 
 
-CLI JSON input and output paths are confined to the current working directory. Parent-directory traversal, symlink components, and overwriting existing output files are rejected; use relative paths from the repository root (or run the CLI from a dedicated working directory).
+Plan and image-attestation JSON inputs, plus JSON files created by the CLI output/report helpers, are confined to the current working directory. Parent-directory traversal, symlink components, and overwriting existing output files are rejected; use relative paths from the repository root (or run the CLI from a dedicated working directory). The separate attestor trust-store and private-key paths are managed by the attestation workflow; keep them in a private directory with restrictive filesystem permissions.
