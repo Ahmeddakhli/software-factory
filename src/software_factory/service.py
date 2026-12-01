@@ -178,11 +178,14 @@ def transition_work_item(
     target_status = _required(target_status, "target status")
     if type(expected_version) is not int or expected_version < 0:
         raise ValueError("expected version must be a non-negative integer")
+    if reason is not None and not isinstance(reason, str):
+        raise ValueError("reason must be a string")
     cleaned_reason = reason.strip() if reason is not None else None
     if cleaned_reason == "":
         cleaned_reason = None
 
     with session(database_path) as connection:
+        connection.execute("BEGIN IMMEDIATE")
         row = connection.execute(
             """
             SELECT work_item_id, project_id, status, version
