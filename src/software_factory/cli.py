@@ -50,6 +50,14 @@ def build_parser() -> argparse.ArgumentParser:
         default=[],
         help="Acceptance criterion; repeat for multiple criteria",
     )
+    transition_work = work_commands.add_parser(
+        "transition", help="Move a WorkItem through an allowed lifecycle transition"
+    )
+    transition_work.add_argument("--id", required=True)
+    transition_work.add_argument("--to", required=True)
+    transition_work.add_argument("--expected-version", type=int, required=True)
+    transition_work.add_argument("--reason")
+
     list_work = work_commands.add_parser("list", help="List WorkItems")
     list_work.add_argument("--project")
     return parser
@@ -109,12 +117,30 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Created WorkItem: {item['work_item_id']} [{item['status']}]")
             return 0
 
+        if args.command == "work" and args.work_command == "transition":
+            item = service.transition_work_item(
+                args.db,
+                work_item_id=args.id,
+                target_status=args.to,
+                expected_version=args.expected_version,
+                reason=args.reason,
+            )
+            print(
+                f"WorkItem {item['work_item_id']}: "
+                f"{item['from_status']} -> {item['status']} "
+                f"(version {item['version']})"
+            )
+            return 0
+
         if args.command == "work" and args.work_command == "list":
             items = service.list_work_items(args.db, project_id=args.project)
             if not items:
                 print("No WorkItems found.")
             for item in items:
-                print(f"{item['work_item_id']}\t{item['status']}\t{item['title']}")
+                print(
+                    f"{item['work_item_id']}\t{item['status']}\t"
+                    f"v{item['version']}\t{item['title']}"
+                )
             return 0
 
         parser.error("Unsupported command")
