@@ -406,3 +406,16 @@ def test_dispatch_store_cli_create_list_and_cancel(tmp_path, capsys):
     ]) == 0
     cancelled = json.loads(capsys.readouterr().out)
     assert cancelled["status"] == "Cancelled"
+
+
+
+def test_idempotent_dispatch_retry_returns_existing_after_contract_expiry(tmp_path, monkeypatch):
+    database = tmp_path / "factory.sqlite3"
+    _, _, contract = build_dispatch(database)
+    first = dispatch_store.create_dispatch_attempt(database, contract)
+    expired_at = datetime.fromisoformat(contract["expires_at"]) + timedelta(seconds=1)
+    monkeypatch.setattr(dispatch_store, "_now", lambda: expired_at.isoformat())
+
+    second = dispatch_store.create_dispatch_attempt(database, contract)
+    assert second["attempt_id"] == first["attempt_id"]
+    assert second["contract_digest"] == first["contract_digest"]
