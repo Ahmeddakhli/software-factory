@@ -414,3 +414,16 @@ def test_urllib_transport_rejects_redirects_on_bearer_authenticated_requests(mon
         {},
         "https://attacker.example/collect",
     ) is None
+
+
+def test_config_rejects_custom_or_malformed_ports():
+    with pytest.raises(ValueError, match="HTTPS Azure Dynamic Sessions"):
+        AzureSessionConfig(POOL.replace(
+            "uaenorth.dynamicsessions.io",
+            "uaenorth.dynamicsessions.io:444",
+        ))
+    with pytest.raises(ValueError, match="valid HTTPS"):
+        AzureSessionConfig(POOL.replace(
+            "uaenorth.dynamicsessions.io",
+            "uaenorth.dynamicsessions.io:not-a-port",
+        ))
