@@ -133,3 +133,39 @@ def test_database_rejects_a_newer_unsupported_schema(tmp_path):
 
     with pytest.raises(RuntimeError, match="newer than supported"):
         connect(database)
+
+
+def test_concurrent_project_and_work_item_writes_remain_consistent(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    database = tmp_path / "factory.sqlite3"
+    service.initialize(database)
+    start = Barrier(2)
+
+    def create_project_and_work(project_id):
+        start.wait(timeout=5)
+        _register(database, project_id)
+        return _create_work(database, project_id, f"{project_id} task")
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        futures = [
+            executor.submit(create_project_and_work, "alpha"),
+            executor.submit(create_project_and_work, "beta"),
+        ]
+        items = [future.result(timeout=10) for future in futures]
+
+    assert {item["project_id"] for item in items} == {"alpha", "beta"}
+    assert len(service.list_projects(database)) == 2
+    assert len(service.list_work_items(database)) == 2
+
+    with session(database) as connection:
+        event_types = [
+            row["event_type"]
+            for row in connection.execute(
+                "SELECT event_type FROM events ORDER BY created_at, event_id"
+            ).fetchall()
+        ]
+
+    assert event_types.count("ProjectRegistered") == 2
+    assert event_types.count("WorkItemCreated") == 2
