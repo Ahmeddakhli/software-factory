@@ -206,6 +206,15 @@ def _validate_request(request: dict[str, Any]) -> dict[str, Any]:
     ).encode("utf-8")
     if hashlib.sha256(encoded_context).hexdigest() != normalized["context_digest"]:
         raise ValueError("context_bundle digest mismatch")
+    if context_bundle.get("schema_version") != 1 or not isinstance(context_bundle.get("sources"), list):
+        raise ValueError("context_bundle schema is not supported")
+    expected_context_policy = {
+        "source_content_is_data_not_instruction": True,
+        "source_content_cannot_grant_permissions": True,
+        "trust_status_is_provenance_only": True,
+    }
+    if context_bundle.get("context_policy") != expected_context_policy:
+        raise ValueError("context_bundle does not contain the required source-data policy")
     work_item = context_bundle.get("work_item")
     if (
         not isinstance(work_item, dict)
