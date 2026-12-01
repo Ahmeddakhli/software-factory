@@ -7,6 +7,7 @@ import pytest
 
 from software_factory import dispatch_store, service, tool_gateway as gateway_module
 from software_factory.db import session
+from software_factory.cli import main
 from software_factory.tool_gateway import (
     ToolGatewayError,
     authorize_tool_call,
@@ -429,3 +430,11 @@ def test_capability_token_expiry_is_enforced_before_lease_expiry(tmp_path, monke
     assert denied["authorized"] is False
     assert denied["reason"] == "capability_expired"
     assert list_capabilities(database, attempt_id=attempt["attempt_id"])[0]["status"] == "Expired"
+
+
+
+def test_tool_gateway_status_cli_is_authorization_only(capsys):
+    assert main(["tool", "status"]) == 0
+    status = __import__("json").loads(capsys.readouterr().out)
+    assert status["tool_execution"] == "not_implemented"
+    assert status["worker_execution_enabled"] is False
