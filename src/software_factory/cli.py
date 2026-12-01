@@ -11,7 +11,8 @@ from software_factory import service
 from software_factory.manifest import diagnose_manifest, load_manifest
 from software_factory.policy import load_policy, resolve_policy
 from software_factory.dispatch import load_dispatch_contract
-from software_factory.runtime import runtime_status
+from software_factory.runtime import ExecutionResult, FixtureRuntime, runtime_status
+from software_factory.coordinator import Coordinator, coordinator_status
 from software_factory.models import ModelProviderDescriptor, ModelEgressBroker, model_route_status, route as model_route
 from software_factory.inference import resource_aware_status
 from software_factory.context import build_context, context_builder_status
@@ -260,6 +261,17 @@ def build_parser() -> argparse.ArgumentParser:
     azure_session = commands.add_parser("azure-session", help="Inspect Azure Dynamic Sessions readiness")
     azure_session_commands = azure_session.add_subparsers(dest="azure_session_command", required=True)
     azure_session_commands.add_parser("status", help="Show provider and pool readiness")
+
+    coordinator = commands.add_parser("coordinator", help="Coordinate one queued Worker attempt")
+    coordinator_commands = coordinator.add_subparsers(dest="coordinator_command", required=True)
+    run_next = coordinator_commands.add_parser(
+        "run-next", help="Claim and process one queued fixture attempt"
+    )
+    run_next.add_argument("--worker-id", required=True)
+    run_next.add_argument("--fixture-id", required=True)
+    run_next.add_argument("--fixtures-file", type=Path, required=True)
+    run_next.add_argument("--lease-seconds", type=int, default=60)
+    coordinator_commands.add_parser("status", help="Show Coordinator execution boundaries")
     return parser
 
 
@@ -626,6 +638,41 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "azure-session" and args.azure_session_command == "status":
             print(json.dumps(azure_session_status(), ensure_ascii=False, indent=2))
             return 0
+
+        if args.command == "coordinator" and args.coordinator_command == "status":
+            print(json.dumps(coordinator_status(), ensure_ascii=False, indent=2))
+            return 0
+
+        if args.command == "coordinator" and args.coordinator_command == "run-next":
+            with args.fixtures_file.open("r", encoding="utf-8") as stream:
+                fixture_data = json.load(stream)
+            if not isinstance(fixture_data, dict) or not fixture_data:
+                raise ValueError("fixtures file must be a non-empty object keyed by fixture ID")
+            fixtures = {}
+            for fixture_id, payload in fixture_data.items():
+                if (
+                    not isinstance(fixture_id, str) or not fixture_id.strip()
+                    or not isinstance(payload, dict)
+                    or not {"exit_code"} <= set(payload)
+                    or set(payload) - {"exit_code", "stdout", "stderr", "artifacts"}
+                ):
+                    raise ValueError("each fixture must contain exit_code and optional stdout, stderr, artifacts")
+                artifacts = payload.get("artifacts", [])
+                if not isinstance(artifacts, list):
+                    raise ValueError("fixture artifacts must be a list of strings")
+                fixtures[fixture_id] = ExecutionResult(
+                    exit_code=payload["exit_code"],
+                    stdout=payload.get("stdout", ""),
+                    stderr=payload.get("stderr", ""),
+                    artifacts=tuple(artifacts),
+                )
+            result = Coordinator(args.db, FixtureRuntime(fixtures)).run_next(
+                worker_id=args.worker_id,
+                fixture_id=args.fixture_id,
+                lease_seconds=args.lease_seconds,
+            )
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+            return 1 if result["status"] == "Failed" else 0
 
         parser.error("Unsupported command")
     except ValueError as error:
