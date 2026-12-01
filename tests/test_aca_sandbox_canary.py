@@ -417,7 +417,7 @@ def test_sdk_snapshot_loader_reads_group_vnet_and_sandbox_state_without_mutation
             return SimpleNamespace(
                 id="/subscriptions/sub/resourceGroups/rg/providers/Microsoft.App/sandboxGroups/factory",
                 location="uaenorth",
-                identity=None,
+                identity=SimpleNamespace(type="None", user_assigned_identities=None),
                 properties=SimpleNamespace(
                     provisioning_state="Succeeded",
                     max_sandbox_count=1,
