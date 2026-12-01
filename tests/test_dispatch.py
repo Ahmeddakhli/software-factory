@@ -169,3 +169,15 @@ def test_contract_rejects_nul_bytes_in_process_arguments():
 
     with pytest.raises(DispatchContractError, match="non-empty strings"):
         validate_dispatch_contract(data)
+
+
+
+def test_contract_revalidation_accepts_only_matching_supplied_digest():
+    first = validate_dispatch_contract(valid_contract())
+    second = validate_dispatch_contract(first)
+    assert first["contract_digest"] == second["contract_digest"]
+
+    tampered = dict(first)
+    tampered["contract_digest"] = "f" * 64
+    with pytest.raises(DispatchContractError, match="does not match"):
+        validate_dispatch_contract(tampered)
