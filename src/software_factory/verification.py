@@ -234,19 +234,42 @@ def verification_gate(database_path: str | Path, *, work_item_id: str) -> dict[s
             """,
             (work_item_id,),
         ).fetchone()
+        latest_transition = connection.execute(
+            """
+            SELECT payload_json FROM events
+            WHERE aggregate_type = 'WorkItem' AND aggregate_id = ?
+              AND event_type = 'WorkItemStatusChanged'
+            ORDER BY created_at DESC, event_id DESC
+            LIMIT 1
+            """,
+            (work_item_id,),
+        ).fetchone()
 
-    passed = (
+    phase_version_matches = (
         trusted is not None
-        and trusted["result_status"] == "Passed"
-        and trusted["work_item_version"] == item["version"]
+        and (
+            (
+                item["status"] == "Verifying"
+                and trusted["work_item_version"] == item["version"]
+            )
+            or (
+                item["status"] == "InReview"
+                and latest_transition is not None
+                and json.loads(latest_transition["payload_json"]).get("from_status") == "Verifying"
+                and json.loads(latest_transition["payload_json"]).get("to_status") == "InReview"
+                and json.loads(latest_transition["payload_json"]).get("previous_version") == trusted["work_item_version"]
+                and json.loads(latest_transition["payload_json"]).get("version") == item["version"]
+            )
+        )
     )
-    ready_for_review = passed and item["status"] == "Verifying"
+    passed = trusted is not None and trusted["result_status"] == "Passed" and phase_version_matches
+    ready_for_review = passed and item["status"] == "InReview"
     return {
         "work_item_id": work_item_id,
         "work_item_status": item["status"],
         "work_item_version": item["version"],
         "trusted_verification": dict(trusted) if trusted is not None else None,
-        "trusted_passed_for_current_version": passed,
+        "trusted_passed_for_current_phase": passed,
         "ready_for_independent_review": ready_for_review,
         "delivery_eligible": False,
         "delivery_gate": "not_implemented",
