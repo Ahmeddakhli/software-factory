@@ -412,3 +412,110 @@ def test_source_snapshot_project_parser_requires_registered_project_and_immutabl
     assert args.source_command == "snapshot-project"
     assert args.project_id == "transitx"
     assert args.commit == "a" * 40
+
+
+def test_aca_canary_cli_requires_explicit_authorization_and_spend_acknowledgement():
+    import pytest
+
+    with pytest.raises(SystemExit):
+        build_parser().parse_args([
+            "sandbox", "canary-aca",
+            "--plan-file", "plan.json",
+            "--image-attestation", "image.json",
+            "--trust-store", "trust.json",
+            "--subscription-id", "sub",
+            "--resource-group", "rg",
+            "--sandbox-group", "group",
+            "--max-approved-spend-usd", "0.01",
+            "--report-output", "report.json",
+            "--authorize-live-provisioning",
+        ])
+
+
+def test_aca_canary_cli_accepts_both_explicit_live_gates():
+    args = build_parser().parse_args([
+        "sandbox", "canary-aca",
+        "--plan-file", "plan.json",
+        "--image-attestation", "image.json",
+        "--trust-store", "trust.json",
+        "--subscription-id", "sub",
+        "--resource-group", "rg",
+        "--sandbox-group", "group",
+        "--max-approved-spend-usd", "0.01",
+        "--report-output", "report.json",
+        "--authorize-live-provisioning",
+        "--acknowledge-no-provider-spend-cap",
+    ])
+    assert args.sandbox_command == "canary-aca"
+    assert args.authorize_live_provisioning is True
+    assert args.acknowledge_no_provider_spend_cap is True
+
+
+def test_attest_image_cli_requires_explicit_owner_review():
+    import pytest
+
+    with pytest.raises(SystemExit):
+        build_parser().parse_args([
+            "sandbox", "attest-image",
+            "--image-reference", "ghcr.io/example/worker@sha256:" + "a" * 64,
+            "--image-digest", "sha256:" + "a" * 64,
+            "--commit-sha", "a" * 40,
+            "--run-id", "123456",
+            "--output", "image-attestation.json",
+        ])
+
+
+def test_attest_image_cli_writes_owner_reviewed_attestation(tmp_path, monkeypatch, capsys):
+    import json
+    import getpass
+    import software_factory.cli as cli
+
+    private_key = tmp_path / "image-key.pem"
+    output = tmp_path / "image-attestation.json"
+    monkeypatch.setattr(getpass, "getpass", lambda prompt: "test-passphrase")
+    monkeypatch.setattr(
+        cli,
+        "sign_image_attestation",
+        lambda **kwargs: {
+            "schema_version": 1,
+            "image_reference": kwargs["image_reference"],
+            "image_digest": kwargs["image_digest"],
+            "attestation": {"signer_id": kwargs["signer_id"]},
+        },
+    )
+    digest = "sha256:" + "a" * 64
+    result = main([
+        "sandbox", "attest-image",
+        "--image-reference", "ghcr.io/example/worker@" + digest,
+        "--image-digest", digest,
+        "--commit-sha", "a" * 40,
+        "--run-id", "123456",
+        "--private-key", str(private_key),
+        "--output", str(output),
+        "--reviewed",
+    ])
+    assert result == 0
+    assert json.loads(output.read_text())["attestation"]["signer_id"] == "image-owner"
+    assert "owner_review_confirmed" in capsys.readouterr().out
+
+
+def test_aca_canary_cli_rejects_invalid_plan_before_azure_auth_or_side_effects(tmp_path, capsys):
+    plan_file = tmp_path / "plan.json"
+    plan_file.write_text("{}", encoding="utf-8")
+    report = tmp_path / "report.json"
+    result = main([
+        "sandbox", "canary-aca",
+        "--plan-file", str(plan_file),
+        "--image-attestation", str(tmp_path / "image.json"),
+        "--trust-store", str(tmp_path / "trust.json"),
+        "--subscription-id", "sub",
+        "--resource-group", "rg",
+        "--sandbox-group", "group",
+        "--max-approved-spend-usd", "0.01",
+        "--report-output", str(report),
+        "--authorize-live-provisioning",
+        "--acknowledge-no-provider-spend-cap",
+    ])
+    assert result == 2
+    assert not report.exists()
+    assert "missing or unknown fields" in capsys.readouterr().err
