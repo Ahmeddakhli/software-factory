@@ -1,0 +1,44 @@
+name: Spec Kit qualification spike
+
+on:
+  push:
+    branches:
+      - "spike/spec-kit-cli-v1.4.5"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  spec-kit-fixture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v6
+      - name: Install pinned Spec Kit release
+        run: uv tool install specify-cli --from git+https://github.com/github/spec-kit.git@v1.4.5
+      - name: Record CLI version and command surface
+        run: |
+          specify version
+          specify --help
+      - name: Initialize disposable headless fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          specify init sf-spike-fixture \
+            --integration copilot \
+            --non-interactive \
+            --ignore-agent-tools \
+            --script sh
+          test -d "$RUNNER_TEMP/sf-spike-fixture/.specify"
+          find "$RUNNER_TEMP/sf-spike-fixture" -maxdepth 4 -type f -print | sort
+          printf '\n--- SHA-256 inventory ---\n'
+          find "$RUNNER_TEMP/sf-spike-fixture" -type f -print0 \
+            | sort -z \
+            | xargs -0 -r sha256sum
