@@ -26,8 +26,11 @@ It is not a replacement for G-A and must not be used for arbitrary project code.
 
 ## Run
 
-The `Experimental Worker Smoke` workflow runs on qualifying pull requests or
-can be started manually with `workflow_dispatch`. It creates a temporary
+The `Experimental Worker Smoke` workflow runs only after trusted pushes to
+`main`, `implementation/**`, or `security/**`, or through an explicit
+`workflow_dispatch`. It does not run on pull requests. The ordinary Factory
+CI workflow runs the test suite for pull requests without invoking this Worker.
+It creates a temporary
 Factory database, creates and approves one exact dispatch attempt, and runs
 the fixed test command through `Coordinator` and `ExperimentalCiRuntime`.
 A successful result proves that the Factory dispatch/supervision path invoked
