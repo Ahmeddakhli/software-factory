@@ -18,7 +18,7 @@ _TOP_LEVEL = {
     "schema_version", "dispatch_id", "attempt_id", "project_id",
     "work_item_id", "work_item_version", "worker_id", "role",
     "task_digest", "policy_digest", "approval_ids", "created_at",
-    "expires_at", "capabilities", "limits", "contract_digest",
+    "expires_at", "capabilities", "limits", "workspace", "contract_digest",
 }
 _REQUIRED_TOP_LEVEL = _TOP_LEVEL - {"contract_digest"}
 
@@ -116,6 +116,9 @@ def validate_dispatch_contract(data: Any) -> dict[str, Any]:
             raise DispatchContractError(f"limits.{key} must be a positive integer")
         normalized_limits[key] = value
 
+    workspace = data.get("workspace")
+    normalized_workspace = _workspace_descriptor(workspace) if workspace is not None else None
+
     normalized = {
         "schema_version": _SCHEMA_VERSION,
         "dispatch_id": dispatch_id,
@@ -140,6 +143,8 @@ def validate_dispatch_contract(data: Any) -> dict[str, Any]:
         },
         "limits": normalized_limits,
     }
+    if normalized_workspace is not None:
+        normalized["workspace"] = normalized_workspace
     canonical = json.dumps(normalized, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     computed_digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
     supplied_digest = data.get("contract_digest")
@@ -147,6 +152,42 @@ def validate_dispatch_contract(data: Any) -> dict[str, Any]:
         raise DispatchContractError("contract_digest does not match normalized contract content")
     normalized["contract_digest"] = computed_digest
     return normalized
+
+
+
+def _workspace_descriptor(value: Any) -> dict[str, Any]:
+    """Validate an immutable source snapshot reference bound to a dispatch."""
+    allowed = {
+        "artifact_digest",
+        "manifest_digest",
+        "archive_size_bytes",
+        "file_count",
+        "uncompressed_size_bytes",
+    }
+    if not isinstance(value, dict):
+        raise DispatchContractError("workspace must be an object")
+    _reject_unknown(value, allowed, "workspace descriptor")
+    if set(value) != allowed:
+        raise DispatchContractError("workspace must define artifact_digest, manifest_digest, archive_size_bytes, file_count, and uncompressed_size_bytes")
+
+    artifact_digest = _digest(value["artifact_digest"], "workspace.artifact_digest")
+    manifest_digest = _digest(value["manifest_digest"], "workspace.manifest_digest")
+    archive_size = value["archive_size_bytes"]
+    file_count = value["file_count"]
+    uncompressed_size = value["uncompressed_size_bytes"]
+    if type(archive_size) is not int or not 1 <= archive_size <= 25 * 1024 * 1024:
+        raise DispatchContractError("workspace.archive_size_bytes must be between 1 and 25 MiB")
+    if type(file_count) is not int or not 0 <= file_count <= 20_000:
+        raise DispatchContractError("workspace.file_count must be between 0 and 20000")
+    if type(uncompressed_size) is not int or not 0 <= uncompressed_size <= 100 * 1024 * 1024:
+        raise DispatchContractError("workspace.uncompressed_size_bytes must be between 0 and 100 MiB")
+    return {
+        "artifact_digest": artifact_digest,
+        "manifest_digest": manifest_digest,
+        "archive_size_bytes": archive_size,
+        "file_count": file_count,
+        "uncompressed_size_bytes": uncompressed_size,
+    }
 
 
 def load_dispatch_contract(path: str | Path) -> dict[str, Any]:
