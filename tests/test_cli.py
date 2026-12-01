@@ -287,3 +287,29 @@ def test_approval_revoke_cli(tmp_path, capsys):
         "--id", approval_id, "--expected-version", "1",
     ]) == 0
     assert "Revoked" in capsys.readouterr().out
+
+
+
+def test_policy_resolve_cli_reports_default_deny(tmp_path, capsys):
+    policy = tmp_path / "policy.json"
+    policy.write_text(
+        """{
+          "factory": {"allow": [], "deny": []},
+          "project": {"allow": [], "deny": []},
+          "role": {"allow": [], "deny": []},
+          "task": {"allow": [], "deny": []},
+          "environment": {"allow": [], "deny": []},
+          "skill": {"allow": [], "deny": []}
+        }""",
+        encoding="utf-8",
+    )
+
+    assert main([
+        "policy", "resolve", "--file", str(policy), "--action", "worker.execute"
+    ]) == 0
+    import json
+
+    report = json.loads(capsys.readouterr().out)
+    assert report["decision"] == "deny"
+    assert report["reason_code"] == "missing_grant"
+    assert "factory" in report["missing_grants"]
