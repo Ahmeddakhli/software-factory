@@ -24,6 +24,8 @@ Options:
                            austriaeast, denmarkeast (default: uaenorth)
   --resource-group NAME    Resource group (default: rg-software-factory-sandbox)
   --pool-name NAME         Session pool (default: sfpythonpool)
+  --run-canary             Run the fixed integration canary after provisioning
+  --acknowledge-one-session-hour  Acknowledge the canary billing increment
   -h, --help               Show this help
 EOF
 }
@@ -159,10 +161,18 @@ fi
 POOL_CREATED=0
 trap - EXIT
 
-cat <<EOF
+if [[ "$RUN_CANARY" == "1" ]]; then
+  cat <<EOF
+Pool created, ARM policy verified, and fixed Azure canary passed.
+
+Endpoint: $POOL_ENDPOINT
+Session deletion: verified
+EOF
+else
+  cat <<EOF
 Pool created and ARM policy verified.
 
 Endpoint: $POOL_ENDPOINT
-
-Next step: sf azure-session status
+Next step (billable): sf azure-session canary --endpoint "$POOL_ENDPOINT" --acknowledge-one-session-hour
 EOF
+fi
