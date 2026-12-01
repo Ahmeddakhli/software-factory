@@ -10,6 +10,8 @@ from software_factory.aca_sandbox_canary import (
     AcaSandboxCanaryError,
     AcaSandboxGroupSnapshotLoader,
     AcaSandboxGroupSnapshotVerifier,
+    OwnerSignedImageAttestationVerifier,
+    sign_image_attestation,
     verify_aca_sandbox_group_snapshot,
 )
 from software_factory.aca_sandbox_plan import SandboxCostRates, build_aca_sandbox_plan
@@ -462,3 +464,128 @@ def test_sdk_snapshot_loader_fails_closed_when_sdk_lacks_vnet_inspection():
         AcaSandboxGroupSnapshotLoader(
             Management(), object(), group_name="factory"
         )()
+
+
+def _image_signer(tmp_path, *, mode=0o600):
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from software_factory.sandbox import TrustedEd25519AttestationVerifier
+
+    private = Ed25519PrivateKey.generate()
+    private_path = tmp_path / "image-attestor.pem"
+    private_path.write_bytes(
+        private.private_bytes(
+            encoding=serialization.Encoding.PEM,
+            format=serialization.PrivateFormat.PKCS8,
+            encryption_algorithm=serialization.NoEncryption(),
+        )
+    )
+    private_path.chmod(mode)
+    public = private.public_key().public_bytes(
+        encoding=serialization.Encoding.Raw,
+        format=serialization.PublicFormat.Raw,
+    )
+    return private_path, TrustedEd25519AttestationVerifier({"image-owner": public})
+
+
+def test_owner_signed_image_attestation_binds_exact_oci_digest_and_builder(tmp_path):
+    import json
+    from datetime import datetime, timezone
+
+    private_path, trust = _image_signer(tmp_path)
+    signed = sign_image_attestation(
+        image_reference=IMAGE_REFERENCE,
+        image_digest=IMAGE_DIGEST,
+        repository="Ahmeddakhli/software-factory",
+        workflow=".github/workflows/build-worker-image.yml",
+        commit_sha="a" * 40,
+        run_id="12345678",
+        signer_id="image-owner",
+        private_key_path=private_path,
+        created_at=datetime.now(timezone.utc).isoformat(),
+    )
+    attestation_path = tmp_path / "image-attestation.json"
+    attestation_path.write_text(json.dumps(signed), encoding="utf-8")
+    verifier = OwnerSignedImageAttestationVerifier(
+        attestation_path=attestation_path,
+        trust_store=trust,
+        expected_repository="Ahmeddakhli/software-factory",
+        expected_workflow=".github/workflows/build-worker-image.yml",
+    )
+    evidence = verifier.verify(IMAGE_REFERENCE, IMAGE_DIGEST)
+    assert evidence["verified"] is True
+    assert evidence["subject_digest"] == IMAGE_DIGEST
+    assert evidence["signer_id"] == "image-owner"
+
+
+def test_owner_signed_image_attestation_rejects_tampering_and_wrong_subject(tmp_path):
+    import json
+
+    private_path, trust = _image_signer(tmp_path)
+    signed = sign_image_attestation(
+        image_reference=IMAGE_REFERENCE,
+        image_digest=IMAGE_DIGEST,
+        repository="Ahmeddakhli/software-factory",
+        workflow=".github/workflows/build-worker-image.yml",
+        commit_sha="a" * 40,
+        run_id="12345678",
+        signer_id="image-owner",
+        private_key_path=private_path,
+    )
+    attestation_path = tmp_path / "image-attestation.json"
+    signed["builder"]["commit_sha"] = "b" * 40
+    attestation_path.write_text(json.dumps(signed), encoding="utf-8")
+    verifier = OwnerSignedImageAttestationVerifier(
+        attestation_path=attestation_path,
+        trust_store=trust,
+        expected_repository="Ahmeddakhli/software-factory",
+        expected_workflow=".github/workflows/build-worker-image.yml",
+    )
+    with pytest.raises(AcaSandboxCanaryError, match="signature verification"):
+        verifier.verify(IMAGE_REFERENCE, IMAGE_DIGEST)
+    with pytest.raises(AcaSandboxCanaryError, match="expected builder and image"):
+        verifier.verify(IMAGE_REFERENCE, "sha256:" + "b" * 64)
+
+
+def test_owner_signed_image_attestation_rejects_stale_timestamp_and_unsafe_key_permissions(tmp_path):
+    from datetime import datetime, timezone
+
+    private_path, trust = _image_signer(tmp_path)
+    stale = sign_image_attestation(
+        image_reference=IMAGE_REFERENCE,
+        image_digest=IMAGE_DIGEST,
+        repository="Ahmeddakhli/software-factory",
+        workflow=".github/workflows/build-worker-image.yml",
+        commit_sha="a" * 40,
+        run_id="12345678",
+        signer_id="image-owner",
+        private_key_path=private_path,
+        created_at="2020-01-01T00:00:00+00:00",
+    )
+    attestation_path = tmp_path / "stale-attestation.json"
+    import json
+    attestation_path.write_text(json.dumps(stale), encoding="utf-8")
+    verifier = OwnerSignedImageAttestationVerifier(
+        attestation_path=attestation_path,
+        trust_store=trust,
+        expected_repository="Ahmeddakhli/software-factory",
+        expected_workflow=".github/workflows/build-worker-image.yml",
+    )
+    with pytest.raises(AcaSandboxCanaryError, match="stale"):
+        verifier.verify(IMAGE_REFERENCE, IMAGE_DIGEST)
+
+    unsafe_path, _ = _image_signer(tmp_path / "unsafe", mode=0o644) if False else (None, None)
+    unsafe_dir = tmp_path / "unsafe"
+    unsafe_dir.mkdir()
+    unsafe_key, _ = _image_signer(unsafe_dir, mode=0o644)
+    with pytest.raises(AcaSandboxCanaryError, match="permissions"):
+        sign_image_attestation(
+            image_reference=IMAGE_REFERENCE,
+            image_digest=IMAGE_DIGEST,
+            repository="Ahmeddakhli/software-factory",
+            workflow=".github/workflows/build-worker-image.yml",
+            commit_sha="a" * 40,
+            run_id="12345678",
+            signer_id="image-owner",
+            private_key_path=unsafe_key,
+        )
