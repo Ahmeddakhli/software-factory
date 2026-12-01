@@ -326,3 +326,12 @@ def test_verify_workspace_artifact_rejects_descriptor_mismatch_and_missing_blob(
     empty_store = ArtifactStore(tmp_path / "empty")
     with pytest.raises(WorkspaceSnapshotError, match="missing or failed"):
         verify_workspace_artifact(empty_store, descriptor)
+
+
+def test_snapshot_rejects_drive_prefixed_top_level_paths(tmp_path):
+    root = tmp_path / "project"
+    root.mkdir()
+    (root / "C:unexpected.txt").write_text("unsafe", encoding="utf-8")
+    snapshot_builder, _ = builder(tmp_path)
+    with pytest.raises(WorkspaceSnapshotError, match="unsafe path"):
+        snapshot_builder.build(root)
