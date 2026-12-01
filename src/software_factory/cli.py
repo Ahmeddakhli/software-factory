@@ -9,6 +9,7 @@ from pathlib import Path
 
 from software_factory import service
 from software_factory.manifest import diagnose_manifest, load_manifest
+from software_factory.policy import load_policy, resolve_policy
 
 
 def _parse_scope(values: list[str]) -> dict[str, str]:
@@ -96,6 +97,12 @@ def build_parser() -> argparse.ArgumentParser:
 
     list_approval = approval_commands.add_parser("list", help="List approvals for a WorkItem")
     list_approval.add_argument("--work-item", required=True)
+
+    policy = commands.add_parser("policy", help="Resolve layered Factory permissions")
+    policy_commands = policy.add_subparsers(dest="policy_command", required=True)
+    resolve = policy_commands.add_parser("resolve", help="Resolve one exact action against a policy file")
+    resolve.add_argument("--file", type=Path, required=True)
+    resolve.add_argument("--action", required=True)
     return parser
 
 
@@ -223,6 +230,11 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "approval" and args.approval_command == "list":
             records = service.list_approvals(args.db, work_item_id=args.work_item)
             print(json.dumps(records, ensure_ascii=False, indent=2))
+            return 0
+
+        if args.command == "policy" and args.policy_command == "resolve":
+            report = resolve_policy(load_policy(args.file), args.action)
+            print(json.dumps(report, ensure_ascii=False, indent=2))
             return 0
 
         parser.error("Unsupported command")

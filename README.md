@@ -12,12 +12,14 @@ The first executable foundation is available as a Python 3.12+ CLI:
 - Validate strict, declarative project manifests without executing their declared commands.
 - Diagnose project onboarding completeness from registered manifest facts.
 - Record expiring, digest-bound, single-use approval decisions for exact WorkItem operations.
+- Resolve exact operation permissions across factory, project, role, task, environment, and skill policy layers.
 - Record append-only domain events for project registration, WorkItem creation and status changes, and approval decisions.
 - Run the automated test suite in GitHub Actions.
 
 See [Foundation v0.1](docs/implementation/FOUNDATION-v0.1.md) for installation, commands, verification, and current limitations.
 See [Project manifests](docs/implementation/PROJECT-MANIFESTS.md) for the schema and TransitX onboarding snapshot.
 See [Digest-bound approvals](docs/implementation/APPROVALS.md) for the experimental approval ledger and its security boundaries.
+See [Policy resolver](docs/implementation/POLICY-RESOLVER.md) for deny-always-wins semantics and default-deny behavior.
 
 ## Development with GitHub Codespaces
 
