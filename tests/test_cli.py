@@ -443,6 +443,7 @@ def test_aca_canary_cli_accepts_both_explicit_live_gates():
         "--sandbox-group", "group",
         "--max-approved-spend-usd", "0.01",
         "--report-output", "report.json",
+        "--expected-workflow", ".github/workflows/build-worker-image.yml",
         "--authorize-live-provisioning",
         "--acknowledge-no-provider-spend-cap",
     ])
@@ -459,6 +460,7 @@ def test_attest_image_cli_requires_explicit_owner_review():
             "sandbox", "attest-image",
             "--image-reference", "ghcr.io/example/worker@sha256:" + "a" * 64,
             "--image-digest", "sha256:" + "a" * 64,
+            "--workflow", ".github/workflows/build-worker-image.yml",
             "--commit-sha", "a" * 40,
             "--run-id", "123456",
             "--output", "image-attestation.json",
@@ -488,6 +490,7 @@ def test_attest_image_cli_writes_owner_reviewed_attestation(tmp_path, monkeypatc
         "sandbox", "attest-image",
         "--image-reference", "ghcr.io/example/worker@" + digest,
         "--image-digest", digest,
+        "--workflow", ".github/workflows/build-worker-image.yml",
         "--commit-sha", "a" * 40,
         "--run-id", "123456",
         "--private-key", str(private_key),
@@ -513,6 +516,7 @@ def test_aca_canary_cli_rejects_invalid_plan_before_azure_auth_or_side_effects(t
         "--sandbox-group", "group",
         "--max-approved-spend-usd", "0.01",
         "--report-output", str(report),
+        "--expected-workflow", ".github/workflows/build-worker-image.yml",
         "--authorize-live-provisioning",
         "--acknowledge-no-provider-spend-cap",
     ])
