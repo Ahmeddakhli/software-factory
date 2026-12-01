@@ -422,7 +422,7 @@ def test_schema_v1_work_items_are_preserved_by_v2_migration(tmp_path):
             "created_at": "2026-01-01",
             "updated_at": "2026-01-01",
         }
-        assert [item["version"] for item in versions] == [1, 2]
+        assert [item["version"] for item in versions] == list(range(1, SCHEMA_VERSION + 1))
     finally:
         migrated.close()
 
