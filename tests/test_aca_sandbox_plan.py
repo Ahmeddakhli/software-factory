@@ -6,6 +6,7 @@ import pytest
 from software_factory.aca_sandbox_plan import (
     SandboxCostRates,
     build_aca_sandbox_plan,
+    validate_aca_sandbox_plan,
 )
 
 IMAGE_DIGEST = "sha256:" + "a" * 64
@@ -131,3 +132,55 @@ def test_plan_rejects_missing_rate_model_and_zero_storage_rate():
     )
     with pytest.raises(ValueError, match="storage_gib_month_usd"):
         plan(rates=zero_storage)
+
+
+def test_plan_validator_accepts_untampered_dry_run_plan():
+    result = plan()
+    assert validate_aca_sandbox_plan(result) == result
+
+
+@pytest.mark.parametrize(
+    "mutate,message",
+    [
+        (lambda p: p.update(network={**p["network"], "default_action": "Allow"}), "deny-all egress"),
+        (lambda p: p.update(identity={"managed_identity": True, "secrets_in_guest": False}), "identities"),
+        (lambda p: p.update(persistence={"volumes": ["shared"], "snapshots": False}), "persistent volumes"),
+        (lambda p: p.update(limits={**p["limits"], "max_sandboxes": 2}), "one-sandbox pilot limits"),
+        (lambda p: p.update(provisioning_authorized=True), "non-authorizing"),
+        (lambda p: p.update(cost_estimate_usd={**p["cost_estimate_usd"], "total": "99"}), "digest mismatch"),
+    ],
+)
+def test_plan_validator_rejects_tampered_or_weakened_plan(mutate, message):
+    import copy
+    result = copy.deepcopy(plan())
+    mutate(result)
+    if message == "digest mismatch":
+        with pytest.raises(ValueError, match="digest mismatch"):
+            validate_aca_sandbox_plan(result)
+    else:
+        # Recompute the digest so the semantic policy validator, not only the
+        # integrity check, must reject the altered plan.
+        import hashlib
+        import json
+        unsigned = dict(result)
+        unsigned.pop("plan_digest")
+        result["plan_digest"] = "sha256:" + hashlib.sha256(
+            json.dumps(unsigned, sort_keys=True, separators=(",", ":")).encode()
+        ).hexdigest()
+        with pytest.raises(ValueError, match=message):
+            validate_aca_sandbox_plan(result)
+
+
+def test_plan_validator_rejects_stale_or_unknown_schema():
+    import copy
+    result = copy.deepcopy(plan())
+    result["schema_version"] = 99
+    import hashlib
+    import json
+    unsigned = dict(result)
+    unsigned.pop("plan_digest")
+    result["plan_digest"] = "sha256:" + hashlib.sha256(
+        json.dumps(unsigned, sort_keys=True, separators=(",", ":")).encode()
+    ).hexdigest()
+    with pytest.raises(ValueError, match="unsupported"):
+        validate_aca_sandbox_plan(result)
