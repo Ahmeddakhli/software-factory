@@ -664,3 +664,45 @@ def test_sdk_client_factory_rejects_unreviewed_sdk_version(monkeypatch):
             resource_group="factory-rg",
             sandbox_group="factory-group",
         )
+
+
+def test_image_attestation_signer_supports_encrypted_owner_key(tmp_path):
+    import json
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from software_factory.sandbox import TrustedEd25519AttestationVerifier
+
+    private = Ed25519PrivateKey.generate()
+    private_path = tmp_path / "encrypted-image-key.pem"
+    private_path.write_bytes(
+        private.private_bytes(
+            encoding=serialization.Encoding.PEM,
+            format=serialization.PrivateFormat.PKCS8,
+            encryption_algorithm=serialization.BestAvailableEncryption(b"secret-passphrase"),
+        )
+    )
+    private_path.chmod(0o600)
+    public = private.public_key().public_bytes(
+        encoding=serialization.Encoding.Raw,
+        format=serialization.PublicFormat.Raw,
+    )
+    signed = sign_image_attestation(
+        image_reference=IMAGE_REFERENCE,
+        image_digest=IMAGE_DIGEST,
+        repository="Ahmeddakhli/software-factory",
+        workflow=".github/workflows/build-worker-image.yml",
+        commit_sha="a" * 40,
+        run_id="12345678",
+        signer_id="image-owner",
+        private_key_path=private_path,
+        passphrase="secret-passphrase",
+    )
+    attestation_path = tmp_path / "encrypted-attestation.json"
+    attestation_path.write_text(json.dumps(signed), encoding="utf-8")
+    verifier = OwnerSignedImageAttestationVerifier(
+        attestation_path=attestation_path,
+        trust_store=TrustedEd25519AttestationVerifier({"image-owner": public}),
+        expected_repository="Ahmeddakhli/software-factory",
+        expected_workflow=".github/workflows/build-worker-image.yml",
+    )
+    assert verifier.verify(IMAGE_REFERENCE, IMAGE_DIGEST)["verified"] is True
