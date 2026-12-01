@@ -1,4 +1,5 @@
-from datetime import datetime, timedelta, timezone
+import hashlib
+import json
 import uuid
 
 import pytest
@@ -16,14 +17,37 @@ from software_factory.models import (
 
 
 def request_data(**overrides):
+    classification = overrides.get("data_classification", "public")
+    contains_source_code = overrides.get("contains_source_code", False)
+    context_bundle = {
+        "schema_version": 1,
+        "data_classification": classification,
+        "contains_source_code": contains_source_code,
+        "work_item": {
+            "project_id": "transitx",
+            "work_item_id": "work-001",
+            "version": 4,
+            "title": "Model egress test",
+            "description": "Context bundle fixture",
+            "acceptance_criteria": ["Exact context digest"],
+        },
+        "role": "implementer",
+        "sources": [],
+    }
+    context_digest = hashlib.sha256(
+        json.dumps(
+            context_bundle, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+        ).encode("utf-8")
+    ).hexdigest()
     request = {
         "project_id": "transitx",
         "work_item_id": "work-001",
         "attempt_id": "attempt-001",
         "worker_id": "implementer-01",
-        "context_digest": "a" * 64,
-        "data_classification": "public",
-        "contains_source_code": False,
+        "context_digest": context_digest,
+        "context_bundle": context_bundle,
+        "data_classification": classification,
+        "contains_source_code": contains_source_code,
         "estimated_cost_microusd": 1200,
         "cost_cap_microusd": 2000,
     }
@@ -46,6 +70,13 @@ def setup_model_approval(database, request, provider):
         description="Test exact one-attempt remote approval",
         acceptance_criteria=["Remote egress is bound to exact context"],
     )
+    request["work_item_id"] = item["work_item_id"]
+    request["context_bundle"]["work_item"]["work_item_id"] = item["work_item_id"]
+    request["context_digest"] = hashlib.sha256(
+        json.dumps(
+            request["context_bundle"], ensure_ascii=False, sort_keys=True, separators=(",", ":")
+        ).encode("utf-8")
+    ).hexdigest()
     scope = {
         "project_id": "transitx",
         "work_item_id": item["work_item_id"],
@@ -71,7 +102,6 @@ def setup_model_approval(database, request, provider):
         decision="Approved",
         expected_version=0,
     )
-    request["work_item_id"] = item["work_item_id"]
     return approval
 
 
@@ -218,7 +248,14 @@ def test_remote_egress_requires_exact_context_and_scope(tmp_path):
     request = request_data()
     provider = remote_provider()
     approval = setup_model_approval(database, request, provider)
-    changed = dict(request, context_digest="c" * 64)
+    changed = dict(request)
+    changed["context_bundle"] = dict(request["context_bundle"])
+    changed["context_bundle"]["description"] = "Different context bytes"
+    changed["context_digest"] = hashlib.sha256(
+        json.dumps(
+            changed["context_bundle"], ensure_ascii=False, sort_keys=True, separators=(",", ":")
+        ).encode("utf-8")
+    ).hexdigest()
 
     result = route(
         changed,
