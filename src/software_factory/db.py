@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import sqlite3
+from contextlib import contextmanager
 from pathlib import Path
+from typing import Iterator
 
 SCHEMA_VERSION = 1
 
@@ -20,6 +22,17 @@ def connect(database_path: str | Path) -> sqlite3.Connection:
     connection.execute("PRAGMA journal_mode = WAL")
     _ensure_schema(connection)
     return connection
+
+
+@contextmanager
+def session(database_path: str | Path) -> Iterator[sqlite3.Connection]:
+    """Provide a transaction-scoped connection and always close it."""
+    connection = connect(database_path)
+    try:
+        with connection:
+            yield connection
+    finally:
+        connection.close()
 
 
 def _ensure_schema(connection: sqlite3.Connection) -> None:
