@@ -102,8 +102,17 @@ The Microsoft ACA Sandbox Python SDK is still distributed as a beta/pre-release
 package and its PyPI wheel currently has no provenance attestation. The
 referenced wheel is `azure-containerapps-sandbox==0.1.0b4` with SHA-256
 `a4eff5ffe8ef941132b517ef768064626d0f78c4c21ebd7268d74935e1444f0a`. Keep the
-SDK optional and out of the default Factory install. The hash pins the wheel
-bytes but does not replace source review or provenance verification. Before
+SDK optional and out of the default Factory install. Install the identity
+credential dependency separately, then install the SDK with the committed
+wheel-hash lock:
+
+```bash
+pip install 'azure-identity>=1.19,<2'
+pip install --require-hashes -r requirements/aca-sandbox-sdk.lock
+```
+
+The runtime refuses any SDK version other than `0.1.0b4`. The hash pins the
+wheel bytes but does not replace source review or provenance verification. Before
 enabling a live adapter, review the SDK source and verify the exact API
 behavior used here. Do not install a floating version in CI or
 a production worker image.
