@@ -41,6 +41,10 @@ class FakePoolVerifier:
             "managed_identity_available": False,
             "max_concurrent_sessions": 1,
             "container_type": "PythonLTS",
+            "pool_management_type": "Dynamic",
+            "ready_session_instances": 0,
+            "cooldown_seconds": 300,
+            "lifecycle_type": "Timed",
         }
         result.update(self.overrides)
         return result
@@ -125,6 +129,9 @@ def test_execute_code_uses_entra_audience_and_220_second_limit():
         ({"managed_identity_available": True}, "managed identity"),
         ({"max_concurrent_sessions": 2}, "one concurrent session"),
         ({"container_type": "CustomContainer"}, "PythonLTS"),
+        ({"ready_session_instances": 1}, "zero pre-warmed"),
+        ({"pool_management_type": "Manual"}, "Dynamic pool management"),
+        ({"cooldown_seconds": 120}, "cooldown"),
     ],
 )
 def test_pool_policy_must_be_verified_before_any_code_or_file_request(policy, message):
@@ -253,3 +260,75 @@ def test_cleanup_treats_missing_session_as_already_deleted():
     ])
     client.delete_session("a" * 32)
     assert transport.calls[0]["method"] == "DELETE"
+
+
+
+def test_arm_pool_policy_verifier_reads_and_checks_actual_resource_configuration():
+    from software_factory.azure_sessions import AzureArmPoolPolicyVerifier
+
+    payload = {
+        "id": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/sf-rg/providers/Microsoft.App/sessionPools/sf-python-pool",
+        "identity": {"type": "None"},
+        "properties": {
+            "containerType": "PythonLTS",
+            "poolManagementType": "Dynamic",
+            "sessionNetworkConfiguration": {"status": "EgressDisabled"},
+            "scaleConfiguration": {
+                "maxConcurrentSessions": 1,
+                "readySessionInstances": 0,
+            },
+            "managedIdentitySettings": [],
+            "dynamicPoolConfiguration": {
+                "lifecycleConfiguration": {
+                    "lifecycleType": "Timed",
+                    "cooldownPeriodInSeconds": 300,
+                }
+            },
+        },
+    }
+    token_provider = FakeTokenProvider()
+    transport = FakeTransport([
+        HttpResponse(200, {}, json.dumps(payload).encode("utf-8"))
+    ])
+    verifier = AzureArmPoolPolicyVerifier(token_provider, transport=transport)
+
+    result = verifier.verify_pool(POOL)
+
+    assert result["network_status"] == "EgressDisabled"
+    assert result["managed_identity_available"] is False
+    assert result["max_concurrent_sessions"] == 1
+    assert result["ready_session_instances"] == 0
+    assert result["container_type"] == "PythonLTS"
+    assert result["pool_management_type"] == "Dynamic"
+    assert result["cooldown_seconds"] == 300
+    assert result["lifecycle_type"] == "Timed"
+    assert token_provider.audiences == ["https://management.azure.com"]
+    assert transport.calls[0]["method"] == "GET"
+    assert "api-version=2026-07-01" in transport.calls[0]["url"]
+
+
+def test_arm_pool_policy_verifier_treats_missing_identity_configuration_as_unsafe():
+    from software_factory.azure_sessions import AzureArmPoolPolicyVerifier
+
+    payload = {
+        "properties": {
+            "containerType": "PythonLTS",
+            "poolManagementType": "Dynamic",
+            "sessionNetworkConfiguration": {"status": "EgressDisabled"},
+            "scaleConfiguration": {"maxConcurrentSessions": 1},
+            "dynamicPoolConfiguration": {
+                "lifecycleConfiguration": {
+                    "lifecycleType": "Timed",
+                    "cooldownPeriodInSeconds": 300,
+                }
+            },
+        }
+    }
+    verifier = AzureArmPoolPolicyVerifier(
+        FakeTokenProvider(),
+        transport=FakeTransport([
+            HttpResponse(200, {}, json.dumps(payload).encode("utf-8"))
+        ]),
+    )
+    result = verifier.verify_pool(POOL)
+    assert result["managed_identity_available"] is True
