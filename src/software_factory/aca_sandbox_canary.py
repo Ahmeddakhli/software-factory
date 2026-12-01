@@ -273,13 +273,23 @@ class AcaSandboxGroupSnapshotLoader:
         properties = _get(group, "properties", default=group)
         vnet_connections = list(list_vnet_connections(self.group_name))
         existing_sandboxes = list(list_sandboxes())
+        identity_raw = _get(group, "identity", default=None)
+        if identity_raw is None:
+            identity = None
+        else:
+            identity = {
+                "type": _get(identity_raw, "type", default="None"),
+                "userAssignedIdentities": _get_first(
+                    identity_raw, "user_assigned_identities", "userAssignedIdentities", default=None
+                ),
+            }
         return {
             "resource_id": _get(group, "id", default=None),
             "location": _get(group, "location", default=None),
             "provisioning_state": _get_first(
                 properties, "provisioning_state", "provisioningState", default=None
             ),
-            "identity": _get(group, "identity", default=None),
+            "identity": identity,
             "max_sandbox_count": _get_first(
                 properties, "max_sandbox_count", "maxSandboxCount", default=None
             ),
