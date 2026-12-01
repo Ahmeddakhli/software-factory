@@ -239,6 +239,58 @@ def verify_aca_sandbox_group_snapshot(
     }
 
 
+def _get_first(value: Any, *names: str, default: Any = None) -> Any:
+    for name in names:
+        result = _get(value, name, default=None)
+        if result is not None:
+            return result
+    return default
+
+
+class AcaSandboxGroupSnapshotLoader:
+    """Read the group, VNet connections, and current sandboxes without mutations."""
+
+    def __init__(self, management_client: Any, group_client: Any, *, group_name: str):
+        if (
+            management_client is None
+            or group_client is None
+            or not isinstance(group_name, str)
+            or not group_name.strip()
+        ):
+            raise ValueError("management client, sandbox group client, and group name are required")
+        self.management_client = management_client
+        self.group_client = group_client
+        self.group_name = group_name
+
+    def __call__(self) -> dict[str, Any]:
+        get_group = getattr(self.management_client, "get_group", None)
+        list_vnet_connections = getattr(self.management_client, "list_vnet_connections", None)
+        list_sandboxes = getattr(self.group_client, "list_sandboxes", None)
+        if not callable(get_group) or not callable(list_vnet_connections) or not callable(list_sandboxes):
+            raise AcaSandboxCanaryError("ACA SDK does not expose the required read-only group inspection methods")
+
+        group = get_group(self.group_name)
+        properties = _get(group, "properties", default=group)
+        vnet_connections = list(list_vnet_connections(self.group_name))
+        existing_sandboxes = list(list_sandboxes())
+        return {
+            "resource_id": _get(group, "id", default=None),
+            "location": _get(group, "location", default=None),
+            "provisioning_state": _get_first(
+                properties, "provisioning_state", "provisioningState", default=None
+            ),
+            "identity": _get(group, "identity", default=None),
+            "max_sandbox_count": _get_first(
+                properties, "max_sandbox_count", "maxSandboxCount", default=None
+            ),
+            "default_timeout_seconds": _get_first(
+                properties, "default_timeout_seconds", "defaultTimeoutSeconds", default=None
+            ),
+            "vnet_connections": vnet_connections,
+            "existing_sandboxes": existing_sandboxes,
+        }
+
+
 class AcaSandboxGroupSnapshotVerifier:
     """Inject an authenticated, read-only ARM snapshot loader."""
 
