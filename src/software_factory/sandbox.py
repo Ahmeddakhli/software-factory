@@ -257,12 +257,8 @@ def inspect_sandbox_environment() -> dict[str, Any]:
     }
 
 
-def validate_report_file(
-    report_path: str | Path,
-    *,
-    expected_host_fingerprint: str | None = None,
-    attestation_verifier: Callable[[dict[str, Any]], bool] | None = None,
-) -> dict[str, Any]:
+def load_proof_report_file(report_path: str | Path) -> dict[str, Any]:
+    """Load one bounded, non-symlink proof report while rejecting duplicate JSON keys."""
     path = Path(report_path).expanduser()
     if path.is_symlink() or not path.is_file() or path.stat().st_size > 1024 * 1024:
         raise SandboxProofError("proof report must be a regular file no larger than 1 MiB")
@@ -277,6 +273,18 @@ def validate_report_file(
         ) from error
     except ValueError as error:
         raise SandboxProofError("invalid proof report JSON: duplicate or invalid object key") from error
+    if not isinstance(report, dict):
+        raise SandboxProofError("proof report must be an object")
+    return report
+
+
+def validate_report_file(
+    report_path: str | Path,
+    *,
+    expected_host_fingerprint: str | None = None,
+    attestation_verifier: Callable[[dict[str, Any]], bool] | None = None,
+) -> dict[str, Any]:
+    report = load_proof_report_file(report_path)
     current_fingerprint = expected_host_fingerprint or collect_host_fingerprint()["fingerprint"]
     return validate_proof_report(
         report,
