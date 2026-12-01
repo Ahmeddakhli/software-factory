@@ -11,6 +11,19 @@ from software_factory import service
 from software_factory.manifest import diagnose_manifest, load_manifest
 
 
+def _parse_scope(values: list[str]) -> dict[str, str]:
+    scope: dict[str, str] = {}
+    for value in values:
+        key, separator, item = value.partition("=")
+        if not separator or not key.strip() or not item.strip():
+            raise ValueError("scope entries must use non-empty KEY=VALUE pairs")
+        key = key.strip()
+        if key in scope:
+            raise ValueError(f"duplicate scope key: {key}")
+        scope[key] = item.strip()
+    return scope
+
+
 def _default_database() -> Path:
     return Path.home() / ".software-factory" / "factory.sqlite3"
 
@@ -60,6 +73,29 @@ def build_parser() -> argparse.ArgumentParser:
 
     list_work = work_commands.add_parser("list", help="List WorkItems")
     list_work.add_argument("--project")
+
+    approval = commands.add_parser("approval", help="Manage digest-bound operation approvals")
+    approval_commands = approval.add_subparsers(dest="approval_command", required=True)
+    request_approval = approval_commands.add_parser("request", help="Request an exact, expiring approval")
+    request_approval.add_argument("--work-item", required=True)
+    request_approval.add_argument("--action", required=True)
+    request_approval.add_argument("--digest", required=True)
+    request_approval.add_argument("--scope", action="append", required=True, help="Exact scope KEY=VALUE; repeat as needed")
+    request_approval.add_argument("--ttl-seconds", type=int, default=3600)
+
+    for decision in ("approve", "deny"):
+        decide = approval_commands.add_parser(decision, help=f"{decision.title()} a pending approval")
+        decide.add_argument("--id", required=True)
+        decide.add_argument("--expected-version", type=int, required=True)
+
+    consume = approval_commands.add_parser("consume", help="Consume an approval once for its exact operation")
+    consume.add_argument("--id", required=True)
+    consume.add_argument("--action", required=True)
+    consume.add_argument("--digest", required=True)
+    consume.add_argument("--scope", action="append", required=True)
+
+    list_approval = approval_commands.add_parser("list", help="List approvals for a WorkItem")
+    list_approval.add_argument("--work-item", required=True)
     return parser
 
 
@@ -141,6 +177,48 @@ def main(argv: list[str] | None = None) -> int:
                     f"{item['work_item_id']}\t{item['status']}\t"
                     f"v{item['version']}\t{item['title']}"
                 )
+            return 0
+
+        if args.command == "approval" and args.approval_command == "request":
+            approval_record = service.request_approval(
+                args.db,
+                work_item_id=args.work_item,
+                action=args.action,
+                subject_digest=args.digest,
+                scope=_parse_scope(args.scope),
+                ttl_seconds=args.ttl_seconds,
+            )
+            print(
+                f"Approval requested: {approval_record['approval_id']} "
+                f"[{approval_record['status']}]"
+            )
+            return 0
+
+        if args.command == "approval" and args.approval_command in {"approve", "deny"}:
+            status = "Approved" if args.approval_command == "approve" else "Denied"
+            result = service.decide_approval(
+                args.db,
+                approval_id=args.id,
+                decision=status,
+                expected_version=args.expected_version,
+            )
+            print(f"Approval {result['approval_id']}: {result['status']} (version {result['version']})")
+            return 0
+
+        if args.command == "approval" and args.approval_command == "consume":
+            result = service.consume_approval(
+                args.db,
+                approval_id=args.id,
+                action=args.action,
+                subject_digest=args.digest,
+                scope=_parse_scope(args.scope),
+            )
+            print(f"Approval {result['approval_id']}: {result['status']} (consumed={result['consumed']})")
+            return 0
+
+        if args.command == "approval" and args.approval_command == "list":
+            records = service.list_approvals(args.db, work_item_id=args.work_item)
+            print(json.dumps(records, ensure_ascii=False, indent=2))
             return 0
 
         parser.error("Unsupported command")
