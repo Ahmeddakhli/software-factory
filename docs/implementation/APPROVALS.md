@@ -1,0 +1,72 @@
+# Digest-bound approvals (experimental)
+
+Schema v3 adds a local approval ledger for sensitive, one-operation requests.
+
+## Bound fields
+
+Each request is bound to:
+- One WorkItem.
+- One allowlisted action: `worker.execute`, `model.remote`, `git.push`, `git.merge`, `deploy.preview`, `deploy.staging`, or `deploy.production`.
+- One lowercase SHA-256 digest.
+- One exact, non-wildcard scope containing matching `project_id` and `work_item_id`.
+- An expiry time (60 seconds to 24 hours).
+
+An approval can be approved or denied once, revoked before consumption, and consumed once. Digest, action, and scope must match exactly. A changed artifact must receive a new digest and a new approval. All state changes and append-only events share one SQLite transaction. Version checks and serialized writers prevent stale decisions and concurrent double consumption.
+
+## CLI
+
+Request an approval:
+
+```bash
+sf approval request \
+  --work-item <work-item-uuid> \
+  --action worker.execute \
+  --digest <sha256-of-exact-immutable-input> \
+  --scope project_id=transitx \
+  --scope work_item_id=<work-item-uuid> \
+  --scope attempt_id=attempt-001 \
+  --ttl-seconds 600
+```
+
+Approve or deny a pending request (new requests start at version 0):
+
+```bash
+sf approval approve --id <approval-uuid> --expected-version 0
+sf approval deny --id <approval-uuid> --expected-version 0
+```
+
+Revoke a pending or approved request using its current version:
+
+```bash
+sf approval revoke --id <approval-uuid> --expected-version 1
+```
+
+Consume the approval for the exact operation:
+
+```bash
+sf approval consume \
+  --id <approval-uuid> \
+  --action worker.execute \
+  --digest <same-sha256> \
+  --scope project_id=transitx \
+  --scope work_item_id=<work-item-uuid> \
+  --scope attempt_id=attempt-001
+```
+
+List approval records:
+
+```bash
+sf approval list --work-item <work-item-uuid>
+```
+
+## Security boundary and limitations
+
+This is an experimental persistence and matching mechanism, **not yet a complete authorization system**:
+- It does not authenticate the human who ran `sf approval approve`; the local CLI/database trust model is still provisional.
+- It does not compute the digest from a Git tree, patch, or artifact. The caller must supply a digest from the exact immutable input, and a future Tool Gateway must independently recompute and compare it.
+- It does not itself grant a Worker filesystem, process, model, GitHub, or deployment capability.
+- It does not protect the SQLite file from a host administrator or a process with direct write access.
+- Never place credentials, tokens, passwords, or secret values in approval scope.
+- The approval ledger must be integrated with the Tool Gateway and capability-token broker before it is treated as an enforcement boundary.
+
+No Worker execution, remote model invocation, Git push/merge, or deployment is enabled by this feature.

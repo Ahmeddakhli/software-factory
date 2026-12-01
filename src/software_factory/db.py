@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 _MIGRATIONS = {
     1: """
@@ -87,6 +87,32 @@ _MIGRATIONS = {
 
     CREATE INDEX idx_work_items_project_created
         ON work_items(project_id, created_at);
+    """,
+    3: """
+    CREATE TABLE approvals (
+        approval_id TEXT PRIMARY KEY,
+        work_item_id TEXT NOT NULL REFERENCES work_items(work_item_id),
+        action TEXT NOT NULL CHECK (action IN (
+            'worker.execute', 'model.remote', 'git.push', 'git.merge',
+            'deploy.preview', 'deploy.staging', 'deploy.production'
+        )),
+        subject_digest TEXT NOT NULL CHECK (length(subject_digest) = 64),
+        scope_json TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'Pending' CHECK (status IN (
+            'Pending', 'Approved', 'Denied', 'Revoked', 'Consumed', 'Expired'
+        )),
+        expires_at TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        version INTEGER NOT NULL DEFAULT 0 CHECK (version >= 0),
+        approved_at TEXT,
+        denied_at TEXT,
+        consumed_at TEXT,
+        revoked_at TEXT
+    );
+
+    CREATE INDEX idx_approvals_work_item_status
+        ON approvals(work_item_id, status, created_at);
     """,
 }
 
