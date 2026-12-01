@@ -90,6 +90,11 @@ def create_dispatch_attempt(
                 "attempt_id": contract["attempt_id"],
                 "policy_digest": contract["policy_digest"],
             }
+            if "workspace" in contract:
+                required_scope.update({
+                    "workspace_artifact_digest": contract["workspace"]["artifact_digest"],
+                    "workspace_manifest_digest": contract["workspace"]["manifest_digest"],
+                })
             if any(approval_scope.get(key) != value for key, value in required_scope.items()):
                 raise ValueError("approval scope does not match dispatch contract")
 
