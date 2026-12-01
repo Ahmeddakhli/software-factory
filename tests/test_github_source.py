@@ -76,6 +76,11 @@ def setup_provider(tmp_path, monkeypatch, *, unsafe_symlink=False, lfs_pointer=F
     )
     commands = []
 
+    monkeypatch.setattr(
+        "software_factory.github_source.resource.prlimit",
+        lambda pid, limit, values: None,
+    )
+
     def fake_popen(command, **kwargs):
         commands.append((command, kwargs))
         stdout = b""
@@ -92,9 +97,20 @@ def setup_provider(tmp_path, monkeypatch, *, unsafe_symlink=False, lfs_pointer=F
                 gitmodules=gitmodules,
             )
 
+        class FakeStdin:
+            def write(self, value):
+                return len(value)
+
+            def flush(self):
+                pass
+
+            def close(self):
+                pass
+
         class FakeProcess:
             pid = 12345
             returncode = 0
+            stdin = FakeStdin()
 
             def communicate(self, timeout=None):
                 return stdout, b""
@@ -164,7 +180,7 @@ def test_github_source_provider_fetches_commit_and_filters_secrets_before_snapsh
     assert clone_kwargs["shell"] is False
     assert clone_kwargs["start_new_session"] is True
     assert clone_kwargs["close_fds"] is True
-    assert callable(clone_kwargs["preexec_fn"])
+    assert clone_kwargs["stdin"] == subprocess.PIPE
     env = clone_kwargs["env"]
     assert env["GIT_CONFIG_KEY_0"] == "http.https://github.com/.extraheader"
     assert TOKEN not in env["GIT_CONFIG_VALUE_0"]
@@ -214,6 +230,11 @@ def test_github_source_provider_rejects_repository_archive_over_limit(tmp_path, 
         max_source_archive_bytes=1,
     )
 
+    monkeypatch.setattr(
+        "software_factory.github_source.resource.prlimit",
+        lambda pid, limit, values: None,
+    )
+
     def fake_popen(command, **kwargs):
         stdout = b""
         if "clone" in command:
@@ -224,9 +245,20 @@ def test_github_source_provider_rejects_repository_archive_over_limit(tmp_path, 
             output = next(arg.split("=", 1)[1] for arg in command if arg.startswith("--output="))
             create_git_archive(Path(output))
 
+        class FakeStdin:
+            def write(self, value):
+                return len(value)
+
+            def flush(self):
+                pass
+
+            def close(self):
+                pass
+
         class FakeProcess:
             pid = 12345
             returncode = 0
+            stdin = FakeStdin()
 
             def communicate(self, timeout=None):
                 return stdout, b""
