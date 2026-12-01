@@ -162,3 +162,35 @@ def test_project_diagnose_prints_json_report_for_transitx(tmp_path, capsys):
     assert report["status"] == "needs_discovery"
     assert report["execution_performed"] is False
     assert "repository_empty" in {item["code"] for item in report["findings"]}
+
+
+
+def test_work_item_transition_cli(tmp_path, capsys):
+    database = tmp_path / "factory.sqlite3"
+    main(["--db", str(database), "init"])
+    main([
+        "--db", str(database), "project", "add",
+        "--id", "transitx", "--name", "TransitX",
+        "--repository", "Ahmeddakhli/TransitX",
+    ])
+    main([
+        "--db", str(database), "work", "create",
+        "--project", "transitx",
+        "--title", "Clarify route discovery",
+        "--description", "Collect requirements",
+        "--acceptance-criteria", "Routes and actors are identified",
+    ])
+    created_output = capsys.readouterr().out
+    work_item_id = created_output.split("Created WorkItem: ", 1)[1].split()[0]
+
+    assert main([
+        "--db", str(database), "work", "transition",
+        "--id", work_item_id,
+        "--to", "Clarifying",
+        "--expected-version", "0",
+        "--reason", "Requirements are incomplete",
+    ]) == 0
+
+    transition_output = capsys.readouterr().out
+    assert "Created -> Clarifying" in transition_output
+    assert "version 1" in transition_output
