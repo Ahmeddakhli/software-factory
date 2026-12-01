@@ -6,19 +6,22 @@ runs fixed /bin/true probes defined in scripts/diagnostics/sandbox_preflight.py.
 
 from __future__ import annotations
 
+import base64
+import binascii
 import hashlib
 import json
 import os
 import platform
 import re
 import shutil
+import stat
 from pathlib import Path
 from typing import Any, Callable
 
 from scripts.diagnostics.sandbox_preflight import build_preflight
 
-SCHEMA_VERSION = 1
-PROOF_SUITE_VERSION = "0.1.0"
+SCHEMA_VERSION = 2
+PROOF_SUITE_VERSION = "0.2.0"
 REQUIRED_CHECKS = (
     "filesystem_isolation",
     "workspace_write_boundary",
@@ -128,6 +131,8 @@ def build_proof_report(
         "attestation": {
             "status": "missing",
             "signer_id": None,
+            "algorithm": None,
+            "signature": None,
             "signature_digest": None,
         },
         "qualification_status": "not_qualified",
@@ -207,10 +212,14 @@ def validate_proof_report(
     attestation = report.get("attestation")
     attestation_shape_valid = (
         isinstance(attestation, dict)
-        and set(attestation) == {"status", "signer_id", "signature_digest"}
+        and set(attestation) == {
+            "status", "signer_id", "algorithm", "signature", "signature_digest"
+        }
         and attestation.get("status") == "Verified"
         and isinstance(attestation.get("signer_id"), str)
         and bool(attestation["signer_id"].strip())
+        and attestation.get("algorithm") == "Ed25519"
+        and isinstance(attestation.get("signature"), str)
         and isinstance(attestation.get("signature_digest"), str)
         and _DIGEST.fullmatch(attestation["signature_digest"])
     )
@@ -273,7 +282,7 @@ def sandbox_status() -> dict[str, Any]:
         "worker_execution_enabled": False,
         "required_checks": list(REQUIRED_CHECKS),
         "proof_suite_version": PROOF_SUITE_VERSION,
-        "trusted_attestation": "not_implemented",
+        "trusted_attestation": "ed25519_verifier_available_requires_out_of_band_pinned_trust_store",
         "current_codespaces_namespace_preflight": "not_qualified",
         "untrusted_project_code_executed": False,
     }
@@ -283,3 +292,127 @@ def _canonical(value: dict[str, Any]) -> bytes:
     return json.dumps(
         value, ensure_ascii=False, sort_keys=True, separators=(",", ":")
     ).encode("utf-8")
+
+
+
+def attestation_signing_payload(report: dict[str, Any]) -> bytes:
+    """Return the canonical report payload an independent Ed25519 signer must sign."""
+    if not isinstance(report, dict):
+        raise SandboxProofError("attestation payload requires a proof report object")
+    unsigned = dict(report)
+    unsigned.pop("report_digest", None)
+    attestation = unsigned.get("attestation")
+    if not isinstance(attestation, dict):
+        raise SandboxProofError("proof report attestation is missing")
+    unsigned["attestation"] = {
+        "status": attestation.get("status"),
+        "signer_id": attestation.get("signer_id"),
+        "algorithm": attestation.get("algorithm"),
+    }
+    return _canonical(unsigned)
+
+
+class TrustedEd25519AttestationVerifier:
+    """Verify proof reports against public keys pinned outside the project workspace."""
+
+    def __init__(self, trusted_public_keys: dict[str, bytes]) -> None:
+        if not isinstance(trusted_public_keys, dict) or not trusted_public_keys:
+            raise ValueError("at least one trusted Ed25519 public key is required")
+        normalized: dict[str, bytes] = {}
+        for signer_id, public_key in trusted_public_keys.items():
+            if (
+                not isinstance(signer_id, str)
+                or not re.fullmatch(r"[A-Za-z0-9._:-]{1,128}", signer_id)
+            ):
+                raise ValueError("trusted signer IDs must be 1-128 safe identifier characters")
+            if not isinstance(public_key, bytes) or len(public_key) != 32:
+                raise ValueError(f"trusted signer {signer_id} must have a 32-byte Ed25519 public key")
+            normalized[signer_id] = public_key
+        self._trusted_public_keys = normalized
+
+    def __call__(self, report: dict[str, Any]) -> bool:
+        attestation = report.get("attestation")
+        if not isinstance(attestation, dict):
+            return False
+        signer_id = attestation.get("signer_id")
+        public_key_bytes = self._trusted_public_keys.get(signer_id)
+        if public_key_bytes is None or attestation.get("algorithm") != "Ed25519":
+            return False
+        encoded_signature = attestation.get("signature")
+        signature_digest = attestation.get("signature_digest")
+        if not isinstance(encoded_signature, str) or not isinstance(signature_digest, str):
+            return False
+        try:
+            signature = base64.b64decode(encoded_signature, validate=True)
+        except (binascii.Error, ValueError):
+            return False
+        if hashlib.sha256(signature).hexdigest() != signature_digest:
+            return False
+        try:
+            from cryptography.exceptions import InvalidSignature
+            from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+
+            Ed25519PublicKey.from_public_bytes(public_key_bytes).verify(
+                signature,
+                attestation_signing_payload(report),
+            )
+        except (InvalidSignature, ValueError, SandboxProofError):
+            return False
+        except ImportError as error:
+            raise SandboxProofError(
+                "Ed25519 verification requires the optional 'security' dependency: cryptography"
+            ) from error
+        return True
+
+
+def load_attestation_trust_store(path: str | Path) -> TrustedEd25519AttestationVerifier:
+    """Load a small, non-symlink, non-group/world-writable pinned public-key store."""
+    trust_path = Path(path).expanduser()
+    if trust_path.is_symlink() or not trust_path.is_file() or trust_path.stat().st_size > 64 * 1024:
+        raise SandboxProofError("attestation trust store must be a regular file no larger than 64 KiB")
+    try:
+        mode = stat.S_IMODE(trust_path.stat().st_mode)
+        if mode & 0o022:
+            raise SandboxProofError("attestation trust store must not be group/world writable")
+        raw = trust_path.read_text(encoding="utf-8")
+        store = json.loads(raw, object_pairs_hook=_unique_object_pairs)
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError) as error:
+        if isinstance(error, SandboxProofError):
+            raise
+        raise SandboxProofError("attestation trust store is unreadable or invalid JSON") from error
+    if (
+        not isinstance(store, dict)
+        or set(store) != {"schema_version", "trusted_signers"}
+        or store.get("schema_version") != 1
+        or not isinstance(store.get("trusted_signers"), dict)
+    ):
+        raise SandboxProofError("attestation trust store schema is invalid")
+    keys: dict[str, bytes] = {}
+    for signer_id, item in store["trusted_signers"].items():
+        if (
+            not isinstance(item, dict)
+            or set(item) != {"algorithm", "public_key"}
+            or item.get("algorithm") != "Ed25519"
+            or not isinstance(item.get("public_key"), str)
+        ):
+            raise SandboxProofError(f"trusted signer entry {signer_id!r} is malformed")
+        try:
+            public_key = base64.b64decode(item["public_key"], validate=True)
+        except (binascii.Error, ValueError) as error:
+            raise SandboxProofError(f"trusted signer entry {signer_id!r} has invalid base64") from error
+        if len(public_key) != 32:
+            raise SandboxProofError(f"trusted signer entry {signer_id!r} must contain a 32-byte public key")
+        keys[signer_id] = public_key
+    try:
+        return TrustedEd25519AttestationVerifier(keys)
+    except ValueError as error:
+        raise SandboxProofError("attestation trust store contains an invalid signer") from error
+
+
+def _unique_object_pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"duplicate JSON key: {key}")
+        result[key] = value
+    return result
