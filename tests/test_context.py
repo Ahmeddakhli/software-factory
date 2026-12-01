@@ -212,3 +212,26 @@ def test_context_builder_cli_uses_persisted_work_item_and_sources_file(tmp_path,
     assert main(["context", "status"]) == 0
     status = json.loads(capsys.readouterr().out)
     assert status["cross_project_context"] == "denied"
+
+
+
+def test_context_budget_includes_derived_classification_and_source_code_metadata():
+    source_item = source(
+        "sensitive-code",
+        "def authenticate(): pass",
+        classification="restricted",
+        contains_source_code=True,
+    )
+    full = build_context(
+        work_item(), role="implementer", budget_bytes=10000, sources=[source_item]
+    )
+    constrained = build_context(
+        work_item(),
+        role="implementer",
+        budget_bytes=full["budget_bytes_used"] - 1,
+        sources=[source_item],
+    )
+    assert constrained["included_sources"] == []
+    assert constrained["data_classification"] == "internal"
+    assert constrained["contains_source_code"] is False
+    assert constrained["omitted_sources"][0]["reason"] == "budget_exceeded"
