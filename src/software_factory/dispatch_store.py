@@ -164,7 +164,7 @@ def claim_dispatch_attempt(
     worker_id: str,
     lease_seconds: int = 60,
 ) -> dict[str, Any]:
-    """Claim or reclaim an attempt and return a one-time lease token plus fencing number."""
+    """Claim or reclaim an attempt while enforcing one active attempt per worker."""
     attempt_id = _required(attempt_id, "attempt id")
     worker_id = _required(worker_id, "worker id")
     _validate_lease_seconds(lease_seconds)
@@ -177,64 +177,136 @@ def claim_dispatch_attempt(
             raise ValueError(f"Unknown dispatch attempt: {attempt_id}")
         if row["worker_id"] != worker_id:
             raise ValueError("worker_id does not match the dispatch contract")
+        other_running = connection.execute(
+            """
+            SELECT attempt_id FROM dispatch_attempts
+            WHERE worker_id = ? AND status = 'Running' AND attempt_id != ?
+            ORDER BY created_at, attempt_id LIMIT 1
+            """,
+            (worker_id, attempt_id),
+        ).fetchone()
+        if other_running is not None:
+            raise ValueError(
+                f"worker already has a running attempt: {other_running['attempt_id']}"
+            )
         if row["status"] not in {"Created", "Running"}:
             raise ValueError(f"dispatch attempt cannot be claimed from {row['status']}")
+        return _claim_row(connection, row, worker_id, now, lease_seconds)
 
-        contract = json.loads(row["contract_json"])
-        contract_expires = datetime.fromisoformat(contract["expires_at"])
-        now_dt = datetime.fromisoformat(now)
-        if contract_expires <= now_dt:
-            _set_expired(connection, row, now)
-            return {"attempt_id": attempt_id, "status": "Expired", "claimed": False}
 
-        if row["status"] == "Running":
-            lease_expiry = datetime.fromisoformat(row["lease_expires_at"])
-            if lease_expiry > now_dt:
-                raise ValueError("dispatch attempt already has an active lease")
-            event_type = "DispatchAttemptLeaseReclaimed"
-        else:
-            event_type = "DispatchAttemptClaimed"
+def claim_next_dispatch_attempt(
+    database_path: str | Path,
+    *,
+    worker_id: str,
+    lease_seconds: int = 60,
+) -> dict[str, Any]:
+    """Atomically claim the oldest queued attempt for a worker, or recover its expired lease."""
+    worker_id = _required(worker_id, "worker id")
+    _validate_lease_seconds(lease_seconds)
+    now = _now()
 
-        lease_token = secrets.token_urlsafe(32)
-        token_hash = hashlib.sha256(lease_token.encode("utf-8")).hexdigest()
-        lease_expires = min(now_dt + timedelta(seconds=lease_seconds), contract_expires)
-        fencing_token = row["fencing_token"] + 1
-        next_version = row["version"] + 1
-        connection.execute(
+    with session(database_path) as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        running = connection.execute(
             """
-            UPDATE dispatch_attempts
-            SET status = 'Running', lease_owner = ?, lease_token_hash = ?,
-                lease_expires_at = ?, fencing_token = ?, updated_at = ?, version = ?
-            WHERE attempt_id = ? AND version = ?
+            SELECT * FROM dispatch_attempts
+            WHERE worker_id = ? AND status = 'Running'
+            ORDER BY created_at, attempt_id LIMIT 1
             """,
-            (
-                worker_id, token_hash, lease_expires.isoformat(), fencing_token,
-                now, next_version, attempt_id, row["version"],
-            ),
-        )
-        _append_event(
-            connection,
-            aggregate_type="DispatchAttempt",
-            aggregate_id=attempt_id,
-            event_type=event_type,
-            payload={
-                "dispatch_id": row["dispatch_id"],
-                "worker_id": worker_id,
-                "fencing_token": fencing_token,
-                "lease_expires_at": lease_expires.isoformat(),
-                "version": next_version,
-            },
-            created_at=now,
-        )
+            (worker_id,),
+        ).fetchone()
+        if running is not None:
+            contract = json.loads(running["contract_json"])
+            now_dt = datetime.fromisoformat(now)
+            contract_expires = datetime.fromisoformat(contract["expires_at"])
+            if contract_expires <= now_dt:
+                _set_expired(connection, running, now)
+            else:
+                lease_expires = (
+                    datetime.fromisoformat(running["lease_expires_at"])
+                    if running["lease_expires_at"] else now_dt
+                )
+                if lease_expires > now_dt:
+                    return {
+                        "attempt_id": running["attempt_id"],
+                        "status": "Busy",
+                        "claimed": False,
+                        "active_attempt_id": running["attempt_id"],
+                    }
+                return _claim_row(connection, running, worker_id, now, lease_seconds)
 
+        queued = connection.execute(
+            """
+            SELECT * FROM dispatch_attempts
+            WHERE worker_id = ? AND status = 'Created'
+            ORDER BY created_at, attempt_id LIMIT 1
+            """,
+            (worker_id,),
+        ).fetchone()
+        if queued is None:
+            return {"status": "Idle", "claimed": False}
+        return _claim_row(connection, queued, worker_id, now, lease_seconds)
+
+
+def _claim_row(connection, row, worker_id: str, now: str, lease_seconds: int) -> dict[str, Any]:
+    contract = json.loads(row["contract_json"])
+    contract_expires = datetime.fromisoformat(contract["expires_at"])
+    now_dt = datetime.fromisoformat(now)
+    if contract_expires <= now_dt:
+        _set_expired(connection, row, now)
+        return {"attempt_id": row["attempt_id"], "status": "Expired", "claimed": False}
+
+    if row["status"] == "Running":
+        lease_expiry = (
+            datetime.fromisoformat(row["lease_expires_at"])
+            if row["lease_expires_at"] else now_dt
+        )
+        if lease_expiry > now_dt:
+            raise ValueError("dispatch attempt already has an active lease")
+        event_type = "DispatchAttemptLeaseReclaimed"
+    else:
+        event_type = "DispatchAttemptClaimed"
+
+    lease_token = secrets.token_urlsafe(32)
+    token_hash = hashlib.sha256(lease_token.encode("utf-8")).hexdigest()
+    lease_expires = min(now_dt + timedelta(seconds=lease_seconds), contract_expires)
+    fencing_token = row["fencing_token"] + 1
+    next_version = row["version"] + 1
+    connection.execute(
+        """
+        UPDATE dispatch_attempts
+        SET status = 'Running', lease_owner = ?, lease_token_hash = ?,
+            lease_expires_at = ?, fencing_token = ?, updated_at = ?, version = ?
+        WHERE attempt_id = ? AND version = ?
+        """,
+        (
+            worker_id, token_hash, lease_expires.isoformat(), fencing_token,
+            now, next_version, row["attempt_id"], row["version"],
+        ),
+    )
+    _append_event(
+        connection,
+        aggregate_type="DispatchAttempt",
+        aggregate_id=row["attempt_id"],
+        event_type=event_type,
+        payload={
+            "dispatch_id": row["dispatch_id"],
+            "worker_id": worker_id,
+            "fencing_token": fencing_token,
+            "lease_expires_at": lease_expires.isoformat(),
+            "version": next_version,
+        },
+        created_at=now,
+    )
     return {
-        "attempt_id": attempt_id,
+        "attempt_id": row["attempt_id"],
         "status": "Running",
         "worker_id": worker_id,
         "lease_token": lease_token,
         "fencing_token": fencing_token,
         "lease_expires_at": lease_expires.isoformat(),
         "version": next_version,
+        "claimed": True,
     }
 
 
