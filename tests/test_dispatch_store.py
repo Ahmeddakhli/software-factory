@@ -419,3 +419,33 @@ def test_idempotent_dispatch_retry_returns_existing_after_contract_expiry(tmp_pa
     second = dispatch_store.create_dispatch_attempt(database, contract)
     assert second["attempt_id"] == first["attempt_id"]
     assert second["contract_digest"] == first["contract_digest"]
+
+
+
+def test_claim_after_contract_expiry_marks_attempt_expired(tmp_path, monkeypatch):
+    database = tmp_path / "factory.sqlite3"
+    _, _, contract = build_dispatch(database)
+    now = datetime.now(timezone.utc)
+    contract["created_at"] = now.isoformat()
+    contract["expires_at"] = (now + timedelta(seconds=60)).isoformat()
+    created = dispatch_store.create_dispatch_attempt(database, contract)
+
+    monkeypatch.setattr(
+        dispatch_store,
+        "_now",
+        lambda: (now + timedelta(seconds=61)).isoformat(),
+    )
+    result = dispatch_store.claim_dispatch_attempt(
+        database,
+        attempt_id=created["attempt_id"],
+        worker_id="implementer-01",
+    )
+
+    assert result == {
+        "attempt_id": created["attempt_id"],
+        "status": "Expired",
+        "claimed": False,
+    }
+    stored = dispatch_store.get_dispatch_attempt(database, attempt_id=created["attempt_id"])
+    assert stored["status"] == "Expired"
+    assert stored["fencing_token"] == 1
