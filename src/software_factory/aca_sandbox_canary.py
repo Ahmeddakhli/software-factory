@@ -653,11 +653,7 @@ class AcaSandboxGACanary:
             checks=check_payloads,
         )
         bundle_bytes = _canonical(evidence)
-        bundle = self.artifact_store.put_bytes(
-            bundle_bytes,
-            media_type="application/json",
-            metadata={"kind": "aca-sandbox-g-a-evidence", "plan_digest": validated["plan_digest"]},
-        )
+        bundle = self.artifact_store.put_bytes(bundle_bytes)
         return {
             "report": report,
             "evidence_bundle_digest": bundle["digest"],
