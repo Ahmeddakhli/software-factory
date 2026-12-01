@@ -17,6 +17,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from datetime import datetime, timedelta, timezone
 from collections import Counter
 import tempfile
 from dataclasses import dataclass
@@ -219,15 +220,19 @@ class GitHubAppInstallationTokenProvider:
                 raise GitHubSourceError("GitHub returned an invalid installation token")
             if (
                 not isinstance(permissions, dict)
+                or "contents" not in permissions
+                or set(permissions) - {"contents", "metadata"}
                 or permissions.get("contents") != "read"
-                or permissions.get("metadata") != "read"
-                or any(value not in {"read"} for value in permissions.values())
+                or any(value != "read" for value in permissions.values())
             ):
                 raise GitHubSourceError("GitHub installation token does not have the required read-only permissions")
             if not isinstance(expires_at, str):
                 raise GitHubSourceError("GitHub installation token expiry is missing")
             try:
-                expiry = time.mktime(time.strptime(expires_at, "%Y-%m-%dT%H:%M:%SZ"))
+                expiry_time = datetime.fromisoformat(expires_at.replace("Z", "+00:00"))
+                if expiry_time.tzinfo is None or expiry_time.utcoffset() != timedelta(0):
+                    raise ValueError("expiry must be UTC")
+                expiry = expiry_time.timestamp()
             except ValueError as error:
                 raise GitHubSourceError("GitHub installation token expiry is invalid") from error
             if expiry <= now + 60:
