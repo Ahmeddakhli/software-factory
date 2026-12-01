@@ -116,7 +116,9 @@ def scan_skills(
         "schema_version": SCHEMA_VERSION,
         "project_root_name": root.name,
         "discovery_roots": list(DISCOVERY_ROOTS),
-        "status": "skills_found" if skills else "no_skills_found",
+        "status": "skills_found" if skills else (
+            "no_skills_found" if not findings else "invalid_skill_directories"
+        ),
         "skill_count": len(skills),
         "skills": skills,
         "findings": findings,
@@ -175,6 +177,10 @@ def verify_inventory(
     max_bytes: int = DEFAULT_MAX_BYTES,
 ) -> dict[str, Any]:
     path = Path(manifest_path).expanduser()
+    if path.is_symlink():
+        raise SkillInventoryError("inventory manifest must not be a symlink")
+    if not path.is_file() or path.stat().st_size > 2 * 1024 * 1024:
+        raise SkillInventoryError("inventory manifest must be a regular file no larger than 2 MiB")
     try:
         stored = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError as error:
@@ -186,7 +192,7 @@ def verify_inventory(
     if not isinstance(stored, dict) or stored.get("schema_version") != SCHEMA_VERSION:
         raise SkillInventoryError("unsupported skill inventory manifest")
     current = scan_skills(project_root, max_files=max_files, max_bytes=max_bytes)
-    fields = ("project_root_name", "discovery_roots", "skills")
+    fields = ("project_root_name", "discovery_roots", "status", "skills", "findings")
     changed = [field for field in fields if stored.get(field) != current.get(field)]
     return {
         "valid": not changed,
