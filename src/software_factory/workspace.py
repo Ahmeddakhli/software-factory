@@ -27,7 +27,7 @@ _DEFAULT_EXCLUDED_DIRS = frozenset(
         "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache",
         ".tox", ".nox", ".next", ".turbo", ".terraform",
         "dist", "build", "coverage", "target",
-        ".ssh", ".aws", ".azure", ".kube", ".gnupg", ".docker",
+        ".ssh", ".aws", ".azure", ".kube", ".gnupg", ".docker", ".config",
         "secrets",
     }
 )
@@ -35,7 +35,7 @@ _EXCLUDED_FILE_NAMES = frozenset(
     {
         ".ds_store", "id_rsa", "id_ed25519", "credentials",
         "credentials.json", "secrets.json", "service-account.json",
-        ".npmrc", ".pypirc", ".netrc", ".git-credentials",
+        ".npmrc", ".pypirc", ".netrc", ".git-credentials", ".envrc",
         "auth.json", "local.settings.json",
     }
 )
@@ -107,7 +107,9 @@ class WorkspaceSnapshotBuilder:
     def _normalize_excludes(values: Iterable[str]) -> tuple[str, ...]:
         normalized: set[str] = set()
         for value in values:
-            if not isinstance(value, str) or not value:
+            if isinstance(values, (str, bytes)):
+            raise WorkspaceSnapshotError("additional_excludes must be an iterable of relative paths")
+        if not isinstance(value, str) or not value:
                 raise WorkspaceSnapshotError("additional exclude paths must be non-empty strings")
             path = PurePosixPath(value)
             if path.is_absolute() or value in {".", ".."} or ".." in path.parts or "\\" in value or _CONTROL_CHARS.search(value):
@@ -123,7 +125,13 @@ class WorkspaceSnapshotBuilder:
         if any(part.startswith(".env") or part.endswith(".env") for part in lower_parts):
             return "environment_file"
         name = lower_parts[-1]
-        if name in _EXCLUDED_FILE_NAMES or name.startswith("credentials.") or name.startswith("secret."):
+        if (
+            name in _EXCLUDED_FILE_NAMES
+            or name.startswith("credentials.")
+            or name.startswith("secret.")
+            or name.startswith("service-account")
+            or name.endswith(".tfstate.backup")
+        ):
             return "credential_or_secret_file"
         if not is_directory and Path(name).suffix.lower() in _EXCLUDED_SUFFIXES:
             return "sensitive_or_generated_file"
