@@ -426,9 +426,13 @@ class GitHubRepositorySourceProvider:
         if getattr(member, "sparse", None) is not None:
             raise GitHubSourceError("Git archive sparse files are not accepted")
         if is_directory:
+            if member.size != 0 or member.mode != 0o755 or member.linkname:
+                raise GitHubSourceError("Git archive directory metadata is invalid")
             return name, True
         if not member.isfile():
             raise GitHubSourceError("Git archive contains a special or unsupported file")
+        if member.linkname:
+            raise GitHubSourceError("Git archive regular file has unexpected link metadata")
         if member.mode not in {0o644, 0o755}:
             raise GitHubSourceError("Git archive contains a file with unsupported permissions")
         if type(member.size) is not int or not 0 <= member.size <= _MAX_SOURCE_FILE_BYTES:
