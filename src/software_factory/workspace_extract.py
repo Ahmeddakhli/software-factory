@@ -83,7 +83,7 @@ def _validate_manifest(
     max_files: int,
     max_file_bytes: int,
     max_total_bytes: int,
-) -> tuple[list[dict[str, Any]], int]:
+) -> tuple[list[dict[str, Any]], int, str | None]:
     if hashlib.sha256(manifest_bytes).hexdigest() != expected_manifest_digest:
         raise WorkspaceExtractionError("workspace manifest digest mismatch")
     required_manifest_keys = {
