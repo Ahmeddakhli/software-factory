@@ -521,3 +521,27 @@ def test_workspace_change_conflicts_with_existing_dispatch_idempotency(tmp_path)
             database, changed, artifact_store=artifact_store
         )
     assert first["contract"]["workspace"]["artifact_digest"] == workspace["artifact_digest"]
+
+
+def test_dispatch_cli_requires_artifact_store_for_workspace_contract(tmp_path, capsys):
+    database = tmp_path / "factory.sqlite3"
+    artifact_store, workspace = create_workspace_snapshot(tmp_path, "source", "print('cli')")
+    item, approval, contract = build_dispatch(database, workspace=workspace)
+    contract_file = tmp_path / "dispatch-with-workspace.json"
+    contract_file.write_text(json.dumps(contract), encoding="utf-8")
+
+    assert main([
+        "--db", str(database), "dispatch", "create",
+        "--file", str(contract_file),
+    ]) == 2
+    assert "verified ArtifactStore" in capsys.readouterr().err
+    assert service.list_approvals(database, work_item_id=item["work_item_id"])[0]["status"] == "Approved"
+
+    assert main([
+        "--db", str(database), "dispatch", "create",
+        "--file", str(contract_file),
+        "--artifact-store", str(artifact_store.root),
+    ]) == 0
+    created = json.loads(capsys.readouterr().out)
+    assert created["status"] == "Created"
+    assert created["contract"]["workspace"] == workspace
