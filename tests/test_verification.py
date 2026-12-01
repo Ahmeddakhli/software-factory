@@ -372,6 +372,6 @@ def test_trusted_verification_gate_requires_current_version_and_successful_attem
         expected_version=6,
     )
     stale_gate = verification_gate(database, work_item_id=item["work_item_id"])
-    assert stale_gate["trusted_passed_for_current_version"] is True
+    assert stale_gate["trusted_passed_for_current_version"] is False
     assert stale_gate["ready_for_independent_review"] is False
     assert stale_gate["delivery_eligible"] is False
