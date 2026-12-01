@@ -12,6 +12,8 @@ from software_factory.manifest import diagnose_manifest, load_manifest
 from software_factory.policy import load_policy, resolve_policy
 from software_factory.dispatch import load_dispatch_contract
 from software_factory.runtime import runtime_status
+from software_factory.models import ModelProviderDescriptor, ModelEgressBroker, model_route_status, route as model_route
+from software_factory.context import build_context, context_builder_status
 from software_factory.skills import skill_status, verify_inventory, write_inventory
 from software_factory.artifacts import ArtifactStore
 from software_factory.delivery import (
@@ -221,6 +223,24 @@ def build_parser() -> argparse.ArgumentParser:
     skill_verify.add_argument("--root", type=Path, required=True)
     skill_verify.add_argument("--manifest", type=Path, required=True)
     skill_commands.add_parser("status", help="Show skill trust and execution defaults")
+
+    model = commands.add_parser("model", help="Inspect or select a model route without invoking a provider")
+    model_commands = model.add_subparsers(dest="model_command", required=True)
+    model_route_command = model_commands.add_parser("route", help="Select a local-first route with egress controls")
+    model_route_command.add_argument("--request-file", type=Path, required=True)
+    model_route_command.add_argument("--local-provider-file", type=Path)
+    model_route_command.add_argument("--remote-provider-file", type=Path)
+    model_route_command.add_argument("--approval-id")
+    model_commands.add_parser("status", help="Show model routing and egress defaults")
+
+    context = commands.add_parser("context", help="Build project-isolated model context")
+    context_commands = context.add_subparsers(dest="context_command", required=True)
+    context_build = context_commands.add_parser("build", help="Build a role-filtered context bundle")
+    context_build.add_argument("--work-item", required=True)
+    context_build.add_argument("--role", required=True)
+    context_build.add_argument("--budget-bytes", type=int, required=True)
+    context_build.add_argument("--sources-file", type=Path, required=True)
+    context_commands.add_parser("status", help="Show Context Builder guarantees")
     return parser
 
 
@@ -506,6 +526,63 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.command == "skill" and args.skill_command == "status":
             print(json.dumps(skill_status(), ensure_ascii=False, indent=2))
+            return 0
+
+        if args.command == "model" and args.model_command == "route":
+            with args.request_file.open("r", encoding="utf-8") as stream:
+                request = json.load(stream)
+            local_provider = None
+            remote_provider = None
+            if args.local_provider_file:
+                with args.local_provider_file.open("r", encoding="utf-8") as stream:
+                    provider_data = json.load(stream)
+                try:
+                    local_provider = ModelProviderDescriptor(**provider_data)
+                except TypeError as error:
+                    raise ValueError(f"invalid local provider descriptor: {error}") from error
+            if args.remote_provider_file:
+                with args.remote_provider_file.open("r", encoding="utf-8") as stream:
+                    provider_data = json.load(stream)
+                try:
+                    remote_provider = ModelProviderDescriptor(**provider_data)
+                except TypeError as error:
+                    raise ValueError(f"invalid remote provider descriptor: {error}") from error
+            result = model_route(
+                request,
+                local_provider=local_provider,
+                remote_provider=remote_provider,
+                broker=ModelEgressBroker(),
+                database_path=str(args.db),
+                remote_approval_id=args.approval_id,
+            )
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+            return 0
+
+        if args.command == "model" and args.model_command == "status":
+            print(json.dumps(model_route_status(), ensure_ascii=False, indent=2))
+            return 0
+
+        if args.command == "context" and args.context_command == "build":
+            items = service.list_work_items(args.db)
+            item = next(
+                (candidate for candidate in items if candidate["work_item_id"] == args.work_item),
+                None,
+            )
+            if item is None:
+                raise ValueError(f"Unknown WorkItem: {args.work_item}")
+            with args.sources_file.open("r", encoding="utf-8") as stream:
+                sources = json.load(stream)
+            result = build_context(
+                item,
+                role=args.role,
+                budget_bytes=args.budget_bytes,
+                sources=sources,
+            )
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+            return 0
+
+        if args.command == "context" and args.context_command == "status":
+            print(json.dumps(context_builder_status(), ensure_ascii=False, indent=2))
             return 0
 
         parser.error("Unsupported command")
