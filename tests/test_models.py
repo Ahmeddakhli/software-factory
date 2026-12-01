@@ -5,6 +5,7 @@ import uuid
 import pytest
 
 from software_factory import service
+from software_factory.context import build_context
 from software_factory.db import session
 from software_factory.models import (
     ModelEgressBroker,
@@ -17,26 +18,40 @@ from software_factory.models import (
 
 
 def request_data(**overrides):
-    classification = overrides.get("data_classification", "public")
-    contains_source_code = overrides.get("contains_source_code", False)
-    context_bundle = {
-        "schema_version": 1,
-        "data_classification": classification,
-        "contains_source_code": contains_source_code,
-        "work_item": {
-            "project_id": "transitx",
-            "work_item_id": "work-001",
-            "version": 4,
-            "title": "Model egress test",
-            "description": "Context bundle fixture",
-            "acceptance_criteria": ["Exact context digest"],
-        },
-        "role": "implementer",
-        "sources": [],
+    work_item = {
+        "work_item_id": "work-001",
+        "project_id": "transitx",
+        "title": "Model egress test",
+        "description": "Context bundle fixture",
+        "acceptance_criteria": ["Exact context digest"],
+        "version": 4,
     }
+    sources = []
+    if overrides.get("contains_source_code", False):
+        content = "def find_routes(): return []"
+        import hashlib
+        sources.append({
+            "source_id": "source-code-summary",
+            "project_id": "transitx",
+            "revision": "rev-1",
+            "content": content,
+            "digest": hashlib.sha256(content.encode("utf-8")).hexdigest(),
+            "kind": "file_summary",
+            "classification": "confidential",
+            "trust_status": "trusted",
+            "contains_source_code": True,
+            "allowed_roles": ["implementer"],
+            "priority": 10,
+        })
+    bundle = build_context(
+        work_item,
+        role="implementer",
+        budget_bytes=10000,
+        sources=sources,
+    )["context"]
     context_digest = hashlib.sha256(
         json.dumps(
-            context_bundle, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+            bundle, ensure_ascii=False, sort_keys=True, separators=(",", ":")
         ).encode("utf-8")
     ).hexdigest()
     request = {
@@ -45,15 +60,14 @@ def request_data(**overrides):
         "attempt_id": "attempt-001",
         "worker_id": "implementer-01",
         "context_digest": context_digest,
-        "context_bundle": context_bundle,
-        "data_classification": classification,
-        "contains_source_code": contains_source_code,
+        "context_bundle": bundle,
+        "data_classification": bundle["data_classification"],
+        "contains_source_code": bundle["contains_source_code"],
         "estimated_cost_microusd": 1200,
         "cost_cap_microusd": 2000,
     }
     request.update(overrides)
     return request
-
 
 def setup_model_approval(database, request, provider):
     service.initialize(database)
@@ -211,8 +225,8 @@ def test_remote_approval_cannot_be_replayed(tmp_path):
     "provider_overrides, request_overrides, expected_reason",
     [
         ({"accepted_terms_version": "old-terms"}, {}, "provider terms are not accepted"),
-        ({"eligible_classifications": ("public",)}, {"data_classification": "internal"}, "not eligible"),
-        ({"supports_source_code": False}, {"contains_source_code": True}, "source-code processing"),
+        ({"eligible_classifications": ("public",)}, {}, "not eligible"),
+        ({"eligible_classifications": ("confidential",), "supports_source_code": False}, {"contains_source_code": True}, "source-code processing"),
         ({}, {"estimated_cost_microusd": 3000}, "exceeds the approved cost cap"),
     ],
 )
@@ -250,7 +264,7 @@ def test_remote_egress_requires_exact_context_and_scope(tmp_path):
     approval = setup_model_approval(database, request, provider)
     changed = dict(request)
     changed["context_bundle"] = dict(request["context_bundle"])
-    changed["context_bundle"]["description"] = "Different context bytes"
+    changed["context_bundle"]["work_item"]["description"] = "Different context bytes"
     changed["context_digest"] = hashlib.sha256(
         json.dumps(
             changed["context_bundle"], ensure_ascii=False, sort_keys=True, separators=(",", ":")
