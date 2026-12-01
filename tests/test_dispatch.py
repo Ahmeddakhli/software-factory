@@ -191,6 +191,7 @@ def test_contract_accepts_workspace_snapshot_and_binds_it_into_contract_digest()
         "archive_size_bytes": 4096,
         "file_count": 3,
         "uncompressed_size_bytes": 2048,
+        "source_revision": "a" * 40,
     }
 
     normalized = validate_dispatch_contract(data)
@@ -256,6 +257,18 @@ def test_contract_accepts_workspace_snapshot_and_binds_it_into_contract_digest()
                 "unexpected": "field",
             },
             "unknown workspace descriptor fields",
+        ),
+
+        (
+            {
+                "artifact_digest": "c" * 64,
+                "manifest_digest": "d" * 64,
+                "archive_size_bytes": 4096,
+                "file_count": 3,
+                "uncompressed_size_bytes": 2048,
+                "source_revision": "not-a-commit",
+            },
+            "source_revision",
         ),
     ],
 )
