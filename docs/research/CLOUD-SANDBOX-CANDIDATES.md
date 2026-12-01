@@ -24,7 +24,8 @@ This is an architecture selection, not authorization to provision billable Azure
 - The platform supports direct command execution, file operations, OCI-based disk images, snapshots, suspend/resume, and per-sandbox resource tiers.
 - Public disk images listed by Microsoft include `ubuntu`, `azure-dev`, `python-3.12-code-interpreter`, Node images, and `php-8.3` / `php-8.4`; the catalog can change, so verify the portal catalog before selecting an image.
 - Custom OCI images can bundle pinned PHP/Composer, Node, Python, Git, test runners, and project-specific tooling.
-- The egress policy engine supports default `Deny`, explicit allow/deny rules, and traffic inspection. The recommended posture for untrusted code is default-deny plus narrowly scoped allow rules.
+- The egress policy engine supports default `Deny`, explicit allow/deny rules, and traffic inspection. For the G-A pilot, require `traffic_inspection = Full` so non-HTTP traffic is blocked, with default-deny and no allow rules unless a reviewed task requires them.
+- Do not configure VNet integration, inbound ports, managed identity, secrets, or persistent volumes in the first pilot. Block metadata endpoints explicitly as defense in depth.
 - Resource tiers range from XS (0.25 vCPU, 0.5 GiB, 5 GiB disk) upward. Begin with the smallest tier that passes the selected test workload; increase only with measured need.
 - Running sandboxes are billed per vCPU-second and GiB-second. Stopped sandboxes do not incur CPU/memory charges. Stored custom images, snapshots, and volumes may incur storage charges; verify current pricing before enabling snapshots or persistent volumes.
 
