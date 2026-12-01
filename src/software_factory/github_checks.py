@@ -23,7 +23,7 @@ _CHECK_NAME = re.compile(r"^[A-Za-z0-9 _./:@+()\[\]-]{1,120}$")
 _MAX_CHECK_RESPONSE_BYTES = 1024 * 1024
 
 
-class GitHubChecksError(RuntimeError):
+class GitHubChecksError(ValueError):
     """Raised when GitHub CI evidence cannot be safely retrieved or interpreted."""
 
 
