@@ -267,7 +267,8 @@ def list_work_items(
             rows = connection.execute(
                 """
                 SELECT work_item_id, project_id, title, description,
-                       acceptance_criteria_json, status, created_at
+                       acceptance_criteria_json, status, created_at,
+                       updated_at, version
                 FROM work_items
                 ORDER BY created_at, work_item_id
                 """
