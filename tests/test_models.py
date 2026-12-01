@@ -6,6 +6,7 @@ import pytest
 
 from software_factory import service
 from software_factory.context import build_context
+from software_factory.cli import main
 from software_factory.db import session
 from software_factory.models import (
     ModelEgressBroker,
