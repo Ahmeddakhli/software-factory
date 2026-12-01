@@ -509,7 +509,7 @@ def create_owner_attestor(
         ) from error
 
     if trust_path.exists():
-        verifier = load_attestation_trust_store(trust_path)
+        load_attestation_trust_store(trust_path)
         store = json.loads(trust_path.read_text(encoding="utf-8"))
         if signer_id in store["trusted_signers"]:
             raise SandboxProofError("signer_id already exists in the trust store")
@@ -586,7 +586,8 @@ def sign_proof_report(
         for name in REQUIRED_CHECKS
     ):
         raise SandboxProofError("cannot attest until every required proof check has Passed")
-    if report.get("attestation", {}).get("status") != "missing":
+    current_attestation = report.get("attestation")
+    if not isinstance(current_attestation, dict) or current_attestation.get("status") != "missing":
         raise SandboxProofError("proof report already has an attestation")
     if not isinstance(signer_id, str) or not re.fullmatch(r"[A-Za-z0-9._:-]{1,128}", signer_id):
         raise SandboxProofError("signer_id must be 1-128 safe identifier characters")
@@ -616,7 +617,12 @@ def sign_proof_report(
     digest_payload.pop("report_digest", None)
     signed["report_digest"] = hashlib.sha256(_canonical(digest_payload)).hexdigest()
 
-    public_key = private_key.public_key().public_bytes_raw()
+    from cryptography.hazmat.primitives import serialization
+
+    public_key = private_key.public_key().public_bytes(
+        serialization.Encoding.Raw,
+        serialization.PublicFormat.Raw,
+    )
     verifier = TrustedEd25519AttestationVerifier({signer_id: public_key})
     final = validate_proof_report(
         signed,
@@ -642,7 +648,7 @@ def attest_report_file(
     private_file = Path(private_key_path).expanduser()
     if report_file.is_symlink() or not report_file.is_file() or report_file.stat().st_size > 1024 * 1024:
         raise SandboxProofError("proof report must be a regular file no larger than 1 MiB")
-    if private_file.is_symlink() or not private_file.is_file() or private_file.stat().st_size > 16 * 1024:
+    if private_file.is_symlink() or private_file.parent.resolve() != private_file.parent or not private_file.is_file() or private_file.stat().st_size > 16 * 1024:
         raise SandboxProofError("private key must be a regular file no larger than 16 KiB")
     private_info = private_file.stat()
     if stat.S_IMODE(private_info.st_mode) & 0o077:
@@ -662,6 +668,9 @@ def attest_report_file(
             private_file.read_bytes(),
             password=passphrase.encode("utf-8"),
         )
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        if not isinstance(private_key, Ed25519PrivateKey):
+            raise SandboxProofError("private key must use Ed25519")
     except (ValueError, TypeError) as error:
         raise SandboxProofError("private key could not be decrypted with the supplied passphrase") from error
     except ImportError as error:
