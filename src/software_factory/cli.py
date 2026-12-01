@@ -604,7 +604,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "sandbox" and args.sandbox_command == "validate-report":
             result = validate_report_file(args.file)
             print(json.dumps(result, ensure_ascii=False, indent=2))
-            return 0 if result["valid"] else 1
+            return 0 if result["qualified"] else 1
 
         parser.error("Unsupported command")
     except ValueError as error:
