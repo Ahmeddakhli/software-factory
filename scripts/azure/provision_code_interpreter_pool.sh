@@ -83,6 +83,9 @@ fi
 
 rollback() {
   status=$?
+  if [[ "$status" -ne 0 && "$ROLE_ASSIGNMENT_CREATED" == "1" && -n "$ROLE_ASSIGNMENT_ID" ]]; then
+    az role assignment delete --ids "$ROLE_ASSIGNMENT_ID" --only-show-errors >/dev/null 2>&1 || true
+  fi
   if [[ "$status" -ne 0 && "$POOL_CREATED" == "1" ]]; then
     echo "Provisioning/verification failed; deleting the pool created by this run." >&2
     az containerapp sessionpool delete \
@@ -106,6 +109,7 @@ if az containerapp sessionpool show \
   exit 3
 fi
 
+POOL_CREATED=1
 az containerapp sessionpool create \
   --name "$POOL_NAME" \
   --resource-group "$RESOURCE_GROUP" \
@@ -121,7 +125,7 @@ az containerapp sessionpool create \
 POOL_RESOURCE_ID="/subscriptions/$ACTIVE_SUBSCRIPTION/resourceGroups/$RESOURCE_GROUP/providers/Microsoft.App/sessionPools/$POOL_NAME"
 USER_OBJECT_ID="$(az ad signed-in-user show --query id --output tsv --only-show-errors)"
 [[ -n "$USER_OBJECT_ID" ]] || { echo "Could not determine the signed-in Entra user object ID" >&2; exit 5; }
-EXISTING_EXECUTOR_ROLE="$(az role assignment list --scope "$POOL_RESOURCE_ID" --assignee-object-id "$USER_OBJECT_ID" --include-inherited --query "[?roleDefinitionName==\x27Azure ContainerApps Session Executor\x27].id | [0]" --output tsv --only-show-errors)"
+EXISTING_EXECUTOR_ROLE="$(az role assignment list --scope "$POOL_RESOURCE_ID" --assignee-object-id "$USER_OBJECT_ID" --include-inherited --query "[?roleDefinitionName=='Azure ContainerApps Session Executor'].id | [0]" --output tsv --only-show-errors)"
 if [[ -z "$EXISTING_EXECUTOR_ROLE" ]]; then
   ROLE_ASSIGNMENT_ID="$(az role assignment create \\
     --role "Azure ContainerApps Session Executor" \\
