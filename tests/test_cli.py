@@ -245,3 +245,45 @@ def test_approval_cli_request_approve_and_consume(tmp_path, capsys):
         "--scope", "operation=worker-attempt-1",
     ]) == 0
     assert "consumed=True" in capsys.readouterr().out
+
+
+
+def test_approval_revoke_cli(tmp_path, capsys):
+    database = tmp_path / "factory.sqlite3"
+    main(["--db", str(database), "init"])
+    main([
+        "--db", str(database), "project", "add",
+        "--id", "transitx", "--name", "TransitX",
+        "--repository", "Ahmeddakhli/TransitX",
+    ])
+    main([
+        "--db", str(database), "work", "create",
+        "--project", "transitx",
+        "--title", "Revocation target",
+        "--description", "Test revocation",
+        "--acceptance-criteria", "Approval can be revoked",
+    ])
+    work_item_id = capsys.readouterr().out.split("Created WorkItem: ", 1)[1].split()[0]
+
+    main([
+        "--db", str(database), "approval", "request",
+        "--work-item", work_item_id,
+        "--action", "worker.execute",
+        "--digest", "c" * 64,
+        "--scope", "project_id=transitx",
+        "--scope", f"work_item_id={work_item_id}",
+        "--scope", "attempt_id=revocation-test",
+    ])
+    approval_id = capsys.readouterr().out.split("Approval requested: ", 1)[1].split()[0]
+
+    main([
+        "--db", str(database), "approval", "approve",
+        "--id", approval_id, "--expected-version", "0",
+    ])
+    capsys.readouterr()
+
+    assert main([
+        "--db", str(database), "approval", "revoke",
+        "--id", approval_id, "--expected-version", "1",
+    ]) == 0
+    assert "Revoked" in capsys.readouterr().out
