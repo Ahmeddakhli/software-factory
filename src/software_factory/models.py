@@ -5,6 +5,8 @@ This module selects a route only. It never invokes a model or opens a network co
 
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 from dataclasses import dataclass
 from typing import Any, Protocol
@@ -181,7 +183,7 @@ def route(
 def _validate_request(request: dict[str, Any]) -> dict[str, Any]:
     required = {
         "project_id", "work_item_id", "attempt_id", "worker_id", "context_digest",
-        "data_classification", "contains_source_code", "estimated_cost_microusd",
+        "context_bundle", "data_classification", "contains_source_code", "estimated_cost_microusd",
         "cost_cap_microusd",
     }
     if not isinstance(request, dict) or set(request) != required:
@@ -194,13 +196,34 @@ def _validate_request(request: dict[str, Any]) -> dict[str, Any]:
         normalized[field] = value.strip()
     if not isinstance(normalized["context_digest"], str) or not _DIGEST.fullmatch(normalized["context_digest"]):
         raise ValueError("context_digest must be a lowercase SHA-256 digest")
+    context_bundle = normalized["context_bundle"]
+    if not isinstance(context_bundle, dict):
+        raise ValueError("context_bundle must be an object from the Context Builder")
+    encoded_context = json.dumps(
+        context_bundle, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+    ).encode("utf-8")
+    if hashlib.sha256(encoded_context).hexdigest() != normalized["context_digest"]:
+        raise ValueError("context_bundle digest mismatch")
+    work_item = context_bundle.get("work_item")
     if (
-        not isinstance(normalized["data_classification"], str)
-        or normalized["data_classification"] not in _CLASSIFICATIONS
+        not isinstance(work_item, dict)
+        or work_item.get("project_id") != normalized["project_id"]
+        or work_item.get("work_item_id") != normalized["work_item_id"]
     ):
-        raise ValueError("data_classification is not recognized")
-    if type(normalized["contains_source_code"]) is not bool:
-        raise ValueError("contains_source_code must be a boolean")
+        raise ValueError("context_bundle project or WorkItem does not match request scope")
+    bundle_classification = context_bundle.get("data_classification")
+    if (
+        not isinstance(bundle_classification, str)
+        or bundle_classification not in _CLASSIFICATIONS
+        or normalized["data_classification"] != bundle_classification
+    ):
+        raise ValueError("data_classification does not match the verified context bundle")
+    bundle_source_code = context_bundle.get("contains_source_code")
+    if (
+        type(bundle_source_code) is not bool
+        or normalized["contains_source_code"] != bundle_source_code
+    ):
+        raise ValueError("contains_source_code does not match the verified context bundle")
     for field in ("estimated_cost_microusd", "cost_cap_microusd"):
         value = normalized[field]
         if type(value) is not int or value < 0:
