@@ -17,7 +17,7 @@ Remote authorization checks:
 - Explicitly accepted current provider terms version.
 - Provider permission to process source code when the bundle contains it.
 - Estimated cost not exceeding the approved micro-USD cap.
-- One-time \`model.remote\` approval scoped to project, WorkItem, attempt, Worker, provider, terms version, classification, source-code flag, and cost limits.
+- One-time `model.remote` approval scoped to project, WorkItem, attempt, Worker, provider, terms version, classification, source-code flag, and cost limits.
 
 The approval is consumed once. Replays fail. Policy denials happen before approval consumption.
 
@@ -25,9 +25,9 @@ Provider descriptors and accepted-terms metadata are Factory-owned configuration
 
 ## CLI
 
-\`\`\`bash
+```bash
 sf model route --request-file <request.json> --local-provider-file <local-provider.json>
 sf model status
-\`\`\`
+```
 
-The route result reports the selected provider and reason, but \`model_invoked=false\` and \`network_request_performed=false\`. Actual local/remote provider invocation and provider credential brokering are not implemented in this milestone.
+The route result reports the selected provider and reason, but `model_invoked=false` and `network_request_performed=false`. Actual local/remote provider invocation and provider credential brokering are not implemented in this milestone.
