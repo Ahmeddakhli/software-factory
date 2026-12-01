@@ -33,6 +33,48 @@ from software_factory.sandbox import (
 )
 
 
+def create_aca_sandbox_clients(
+    *,
+    region: str,
+    credential: Any,
+    subscription_id: str,
+    resource_group: str,
+    sandbox_group: str,
+) -> tuple[Any, Any, Callable[..., Any]]:
+    """Lazily create the Microsoft ACA Sandbox SDK clients; no Azure calls occur here."""
+    if (
+        not isinstance(region, str)
+        or region not in _SUPPORTED_REGIONS
+        or credential is None
+        or not isinstance(subscription_id, str)
+        or not subscription_id.strip()
+        or not isinstance(resource_group, str)
+        or not resource_group.strip()
+        or not isinstance(sandbox_group, str)
+        or not sandbox_group.strip()
+    ):
+        raise ValueError("supported region, credential, subscription, resource group, and sandbox group are required")
+    try:
+        from azure.containerapps.sandbox import (
+            EgressPolicy,
+            SandboxGroupClient,
+            SandboxGroupManagementClient,
+            endpoint_for_region,
+        )
+    except ImportError as error:
+        raise AcaSandboxCanaryError(
+            "install the reviewed, hash-pinned azure-containerapps-sandbox SDK before using ACA Sandboxes"
+        ) from error
+    endpoint = endpoint_for_region(region)
+    group_client = SandboxGroupClient(
+        endpoint, credential, subscription_id, resource_group, sandbox_group
+    )
+    management_client = SandboxGroupManagementClient(
+        endpoint, credential, subscription_id, resource_group
+    )
+    return group_client, management_client, EgressPolicy
+
+
 def _unique_json_pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     result: dict[str, Any] = {}
     for key, value in pairs:
@@ -211,7 +253,7 @@ class OwnerSignedImageAttestationVerifier:
             raise AcaSandboxCanaryError("image attestation signer is not trusted")
         try:
             signature = base64.b64decode(attestation["signature"], validate=True)
-        except (binascii.Error, ValueError) as error:
+        except (binascii.Error, TypeError, ValueError) as error:
             raise AcaSandboxCanaryError("image attestation signature encoding is invalid") from error
         if (
             len(signature) != 64
