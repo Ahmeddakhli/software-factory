@@ -187,7 +187,7 @@ def test_sandbox_status_and_cli_keep_worker_execution_disabled(capsys):
     status = sandbox_status()
     assert status["qualification_status"] == "not_qualified"
     assert status["worker_execution_enabled"] is False
-    assert status["trusted_attestation"] == "ed25519_verifier_available_requires_out_of_band_pinned_trust_store"
+    assert status["trusted_attestation"] == "ed25519_verifier_and_explicit_owner_attestor_cli_available_no_key_auto_created"
 
     assert main(["sandbox", "status"]) == 0
     cli_status = json.loads(capsys.readouterr().out)
