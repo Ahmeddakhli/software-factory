@@ -522,28 +522,28 @@ def verify_workspace_artifact(
     try:
         with open_workspace_tar(archive_bytes) as (tar_stream, _tar_size):
             with tarfile.open(fileobj=tar_stream, mode="r:") as archive:
-            members = list(archive)
-            if (
-                not members
-                or members[-1].name != "__software_factory__/manifest.json"
-                or sum(member.name == "__software_factory__/manifest.json" for member in members) != 1
-                or len(members) != file_count + 1
-            ):
-                raise WorkspaceSnapshotError("workspace archive member list does not match its descriptor")
-            manifest_member = members[-1]
-            if not manifest_member.isfile() or manifest_member.mode != 0o644 or manifest_member.size > _MAX_WORKSPACE_MANIFEST_BYTES:
-                raise WorkspaceSnapshotError("workspace archive manifest member is invalid")
-            stream = archive.extractfile(manifest_member)
-            if stream is None:
-                raise WorkspaceSnapshotError("workspace archive manifest cannot be read")
-            with stream:
-                manifest_bytes = stream.read(4 * 1024 * 1024 + 1)
-            if len(manifest_bytes) != manifest_member.size or len(manifest_bytes) > _MAX_WORKSPACE_MANIFEST_BYTES:
-                raise WorkspaceSnapshotError("workspace archive manifest exceeds its size limit")
+                members = list(archive)
+                if (
+                    not members
+                    or members[-1].name != "__software_factory__/manifest.json"
+                    or sum(member.name == "__software_factory__/manifest.json" for member in members) != 1
+                    or len(members) != file_count + 1
+                ):
+                    raise WorkspaceSnapshotError("workspace archive member list does not match its descriptor")
+                manifest_member = members[-1]
+                if not manifest_member.isfile() or manifest_member.mode != 0o644 or manifest_member.size > _MAX_WORKSPACE_MANIFEST_BYTES:
+                    raise WorkspaceSnapshotError("workspace archive manifest member is invalid")
+                stream = archive.extractfile(manifest_member)
+                if stream is None:
+                    raise WorkspaceSnapshotError("workspace archive manifest cannot be read")
+                with stream:
+                    manifest_bytes = stream.read(4 * 1024 * 1024 + 1)
+                if len(manifest_bytes) != manifest_member.size or len(manifest_bytes) > _MAX_WORKSPACE_MANIFEST_BYTES:
+                    raise WorkspaceSnapshotError("workspace archive manifest exceeds its size limit")
     except WorkspaceSnapshotError:
         raise
-    except (OSError, tarfile.TarError, EOFError) as error:
-        raise WorkspaceSnapshotError("workspace archive is malformed") from error
+    except (OSError, tarfile.TarError, EOFError, WorkspaceArchiveError) as error:
+        raise WorkspaceSnapshotError("workspace archive is malformed or exceeds its decompression limit") from error
 
     if hashlib.sha256(manifest_bytes).hexdigest() != manifest_digest:
         raise WorkspaceSnapshotError("workspace manifest digest does not match the dispatch descriptor")
