@@ -4,7 +4,7 @@
 
 `WorkspaceSnapshotBuilder` converts a trusted, already-checked-out project directory into a deterministic tar archive stored in the content-addressed `ArtifactStore`. It does not clone repositories, execute project code, extract archives, or connect to a sandbox.
 
-The snapshot digest is suitable for a future dispatch contract so the Worker receives an immutable source snapshot rather than a mutable host path.
+The snapshot exposes a bounded dispatch descriptor. Dispatch schema v1 accepts this descriptor and includes it in the canonical contract digest; dispatch approval scope also binds both the archive and manifest digests so an approved task cannot silently substitute another source snapshot.
 
 ## Included data
 
