@@ -650,3 +650,17 @@ def test_sdk_client_factory_rejects_invalid_scope_before_import():
             resource_group="factory-rg",
             sandbox_group="factory-group",
         )
+
+
+def test_sdk_client_factory_rejects_unreviewed_sdk_version(monkeypatch):
+    import software_factory.aca_sandbox_canary as canary_module
+
+    monkeypatch.setattr(canary_module, "package_version", lambda name: "0.2.0")
+    with pytest.raises(AcaSandboxCanaryError, match="expected 0.1.0b4"):
+        create_aca_sandbox_clients(
+            region="uaenorth",
+            credential=object(),
+            subscription_id="subscription",
+            resource_group="factory-rg",
+            sandbox_group="factory-group",
+        )
