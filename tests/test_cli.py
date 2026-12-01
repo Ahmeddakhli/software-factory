@@ -320,7 +320,7 @@ def test_dispatch_validate_cli_is_non_executing(tmp_path, capsys):
     import json
     from pathlib import Path
 
-    example = Path("templates/dispatch/contract.example.json")
+    example = Path(__file__).resolve().parents[1] / "templates/dispatch/contract.example.json"
     assert main(["dispatch", "validate", "--file", str(example)]) == 0
     report = json.loads(capsys.readouterr().out)
     assert report["valid"] is True
