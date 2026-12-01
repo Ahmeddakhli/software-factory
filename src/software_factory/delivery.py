@@ -220,7 +220,7 @@ def prepare_delivery(
             connection.execute(
                 """
                 INSERT INTO delivery_packages(
-                    delivery_id, work_item_id, attempt_id, verification_id, review_id,
+                    delivery_id, work_item_id, work_item_version, attempt_id, verification_id, review_id,
                     approval_id, artifact_digest, artifact_size_bytes, package_digest,
                     repository, base_branch, proposed_branch, status, created_at,
                     updated_at, version
