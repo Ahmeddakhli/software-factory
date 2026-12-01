@@ -546,3 +546,19 @@ def test_dispatch_cli_requires_artifact_store_for_workspace_contract(tmp_path, c
     assert created["status"] == "Created"
     stored = dispatch_store.get_dispatch_attempt(database, attempt_id=created["attempt_id"])
     assert stored["contract"]["workspace"] == workspace
+
+
+def test_dispatch_rejects_missing_workspace_blob_before_consuming_approval(tmp_path):
+    database = tmp_path / "factory.sqlite3"
+    artifact_store, workspace = create_workspace_snapshot(tmp_path, "source", "print('artifact')")
+    item, approval, contract = build_dispatch(database, workspace=workspace)
+    empty_store = ArtifactStore(tmp_path / "empty-artifacts")
+
+    with pytest.raises(ValueError, match="workspace archive is missing"):
+        dispatch_store.create_dispatch_attempt(
+            database, contract, artifact_store=empty_store
+        )
+    record = service.list_approvals(database, work_item_id=item["work_item_id"])[0]
+    assert record["approval_id"] == approval["approval_id"]
+    assert record["status"] == "Approved"
+    assert artifact_store.get_bytes(workspace["artifact_digest"])
