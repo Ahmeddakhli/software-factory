@@ -89,7 +89,7 @@ def test_pool_provision_script_applies_secure_single_session_policy(tmp_path):
     assert "--mi-system-assigned" not in calls
     assert "role assignment create" in calls
     assert "Azure ContainerApps Session Executor" in calls
-    assert "sf azure-session verify-pool" in calls
+    assert "SF azure-session verify-pool" in calls
 
 
 def test_pool_provision_script_rolls_back_pool_and_role_if_verification_fails(tmp_path):
