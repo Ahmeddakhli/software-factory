@@ -101,6 +101,8 @@ class ArtifactStore:
     def _read_verified(self, path: Path, expected_digest: str) -> bytes:
         if path.is_symlink():
             raise ArtifactError("artifact must not be a symbolic link")
+        if path.stat().st_size > self.max_artifact_bytes:
+            raise ArtifactError("stored artifact exceeds configured size limit")
         content = path.read_bytes()
         if len(content) > self.max_artifact_bytes:
             raise ArtifactError("stored artifact exceeds configured size limit")
