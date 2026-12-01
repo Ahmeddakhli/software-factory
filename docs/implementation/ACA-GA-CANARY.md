@@ -41,7 +41,8 @@ The caller-provided spend ceiling is a local approval check only. Azure does
 not enforce it as a hard billing cap. A live run can incur charges even when
 the sandbox is deleted promptly. No live Azure resources are created by CI.
 The SDK client factory is lazy and accepts a caller-supplied TokenCredential;
-it does not create or persist Azure credentials.
+it does not create or persist Azure credentials. The CLI uses
+`DefaultAzureCredential` locally; no credential is forwarded to the sandbox.
 
 ## Egress and lifecycle order
 
@@ -116,3 +117,25 @@ a production worker image.
   service's live isolation behavior.
 - No Azure sandbox or disk image has been provisioned by this change.
 - No project Worker execution is enabled.
+
+
+## CLI workflow
+
+The repository exposes two explicit commands, but does not yet build or publish
+the Worker image itself:
+
+1. Create a dedicated owner attestor key/trust-store entry using
+   `sf sandbox init-attestor --signer-id image-owner --private-key ~/.software-factory/attestation/image-ed25519.pem --trust-store ~/.software-factory/trust/attestors.json`.
+2. Independently inspect the exact image digest and the corresponding CI build
+   run. Then sign that reviewed digest with
+   `sf sandbox attest-image --image-reference REGISTRY/IMAGE@sha256:DIGEST --image-digest sha256:DIGEST --workflow .github/workflows/ACTUAL-BUILD.yml --commit-sha COMMIT --run-id RUN_ID --signer-id image-owner --private-key ~/.software-factory/attestation/image-ed25519.pem --output image-attestation.json --reviewed`.
+3. After creating and reviewing a current dry-run plan, run
+   `sf sandbox canary-aca --plan-file plan.json --image-attestation image-attestation.json --trust-store ~/.software-factory/trust/attestors.json --subscription-id SUBSCRIPTION --resource-group RESOURCE_GROUP --sandbox-group SANDBOX_GROUP --artifact-root ~/.software-factory/artifacts --max-approved-spend-usd APPROVED_USD --expected-workflow .github/workflows/ACTUAL-BUILD.yml --report-output aca-g-a-report.json --authorize-live-provisioning --acknowledge-no-provider-spend-cap`.
+
+The workflow path is deliberately required rather than defaulted to a
+non-existent build pipeline. The owner signature records manual review; it is
+not a substitute for GitHub/Sigstore build provenance. The canary command's
+zero exit status means the one-shot operation completed without a failed
+observed control and cleaned up its resources. It does **not** mean G-A is
+qualified; inspect `g_a_qualified` and the per-check statuses in the report.
+
