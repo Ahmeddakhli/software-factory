@@ -22,6 +22,8 @@ def build_context(
     role: str,
     budget_bytes: int,
     sources: list[dict[str, Any]],
+    max_source_bytes: int = 1024 * 1024,
+    max_sources: int = 100,
 ) -> dict[str, Any]:
     if not isinstance(work_item, dict):
         raise ContextBuildError("work_item must be an object")
@@ -37,6 +39,12 @@ def build_context(
         raise ContextBuildError("budget_bytes must be a positive integer")
     if not isinstance(sources, list):
         raise ContextBuildError("sources must be a list")
+    if type(max_source_bytes) is not int or max_source_bytes < 1:
+        raise ContextBuildError("max_source_bytes must be a positive integer")
+    if type(max_sources) is not int or max_sources < 1:
+        raise ContextBuildError("max_sources must be a positive integer")
+    if len(sources) > max_sources:
+        raise ContextBuildError("source count exceeds max_sources")
 
     for field in ("work_item_id", "project_id", "title", "description"):
         if not isinstance(work_item[field], str) or not work_item[field].strip():
@@ -71,7 +79,20 @@ def build_context(
     normalized_sources = []
     seen_ids: set[str] = set()
     for source in sources:
-        normalized_sources.append(_validate_source(source, seen_ids))
+        normalized, skip_reason = _validate_source(
+            source,
+            seen_ids,
+            expected_project_id=work_item["project_id"],
+            role=role,
+            max_source_bytes=max_source_bytes,
+        )
+        if normalized is None:
+            omitted.append({
+                "source_id": source["source_id"],
+                "reason": skip_reason,
+            })
+        else:
+            normalized_sources.append(normalized)
 
     normalized_sources.sort(
         key=lambda item: (-item["priority"], item["source_id"])
@@ -80,13 +101,6 @@ def build_context(
     omitted: list[dict[str, str]] = []
 
     for source in normalized_sources:
-        if source["project_id"] != work_item["project_id"]:
-            omitted.append({"source_id": source["source_id"], "reason": "cross_project"})
-            continue
-        if role not in source["allowed_roles"]:
-            omitted.append({"source_id": source["source_id"], "reason": "role_not_allowed"})
-            continue
-
         candidate = {
             "source_id": source["source_id"],
             "revision": source["revision"],
@@ -138,7 +152,14 @@ def build_context(
     }
 
 
-def _validate_source(source: dict[str, Any], seen_ids: set[str]) -> dict[str, Any]:
+def _validate_source(
+    source: dict[str, Any],
+    seen_ids: set[str],
+    *,
+    expected_project_id: str,
+    role: str,
+    max_source_bytes: int,
+) -> tuple[dict[str, Any] | None, str | None]:
     required = {
         "source_id", "project_id", "revision", "content", "digest",
         "kind", "classification", "trust_status", "allowed_roles", "priority",
@@ -147,34 +168,47 @@ def _validate_source(source: dict[str, Any], seen_ids: set[str]) -> dict[str, An
         raise ContextBuildError(
             f"each source must contain exactly: {', '.join(sorted(required))}"
         )
-    for field in ("source_id", "project_id", "revision"):
+    for field in ("source_id", "project_id"):
         if not isinstance(source[field], str) or not source[field].strip() or len(source[field]) > 256:
             raise ContextBuildError(f"source.{field} must be a non-empty string of at most 256 characters")
     source_id = source["source_id"].strip()
     if source_id in seen_ids:
         raise ContextBuildError(f"duplicate source_id: {source_id}")
     seen_ids.add(source_id)
-    if not isinstance(source["content"], str):
-        raise ContextBuildError("source.content must be a string")
-    if not isinstance(source["digest"], str) or len(source["digest"]) != 64:
-        raise ContextBuildError("source.digest must be a SHA-256 digest")
-    actual_digest = hashlib.sha256(source["content"].encode("utf-8")).hexdigest()
-    if source["digest"] != actual_digest:
-        raise ContextBuildError(f"source digest mismatch: {source_id}")
-    if source["kind"] not in _KINDS:
-        raise ContextBuildError(f"unknown source kind: {source_id}")
-    if source["classification"] not in _CLASSIFICATIONS:
-        raise ContextBuildError(f"unknown source classification: {source_id}")
-    if source["trust_status"] not in _TRUST:
-        raise ContextBuildError(f"unknown source trust status: {source_id}")
+
+    # Enforce project and role boundaries before reading or hashing source content.
+    if source["project_id"].strip() != expected_project_id:
+        return None, "cross_project"
+
     roles = source["allowed_roles"]
     if not isinstance(roles, list) or any(
         not isinstance(item, str) or item not in _ROLES for item in roles
     ):
         raise ContextBuildError(f"invalid allowed_roles: {source_id}")
+    if role not in roles:
+        return None, "role_not_allowed"
+
+    if not isinstance(source["revision"], str) or not source["revision"].strip() or len(source["revision"]) > 256:
+        raise ContextBuildError("source.revision must be a non-empty string of at most 256 characters")
+    if not isinstance(source["content"], str):
+        raise ContextBuildError("source.content must be a string")
+    content_bytes = source["content"].encode("utf-8")
+    if len(content_bytes) > max_source_bytes:
+        return None, "source_too_large"
+    if not isinstance(source["digest"], str) or len(source["digest"]) != 64:
+        raise ContextBuildError("source.digest must be a SHA-256 digest")
+    actual_digest = hashlib.sha256(content_bytes).hexdigest()
+    if source["digest"] != actual_digest:
+        raise ContextBuildError(f"source digest mismatch: {source_id}")
+    if not isinstance(source["kind"], str) or source["kind"] not in _KINDS:
+        raise ContextBuildError(f"unknown source kind: {source_id}")
+    if not isinstance(source["classification"], str) or source["classification"] not in _CLASSIFICATIONS:
+        raise ContextBuildError(f"unknown source classification: {source_id}")
+    if not isinstance(source["trust_status"], str) or source["trust_status"] not in _TRUST:
+        raise ContextBuildError(f"unknown source trust status: {source_id}")
     if type(source["priority"]) is not int or not -100 <= source["priority"] <= 100:
         raise ContextBuildError(f"priority must be an integer between -100 and 100: {source_id}")
-    return {
+    return ({
         "source_id": source_id,
         "project_id": source["project_id"].strip(),
         "revision": source["revision"].strip(),
@@ -185,8 +219,7 @@ def _validate_source(source: dict[str, Any], seen_ids: set[str]) -> dict[str, An
         "trust_status": source["trust_status"],
         "allowed_roles": list(dict.fromkeys(roles)),
         "priority": source["priority"],
-    }
-
+    }, None)
 
 def _canonical(value: dict[str, Any]) -> bytes:
     return json.dumps(
