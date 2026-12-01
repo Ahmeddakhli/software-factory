@@ -491,6 +491,12 @@ class AcaSandboxGACanary:
         cgroup_limited = _finite_cgroup_limits(probe) if isinstance(probe, dict) else False
         network_blocked = _network_blocked(probe) if isinstance(probe, dict) else False
         network_passed = policy_verified and network_blocked
+        network_failed = (sandbox_id is not None and not policy_verified) or (
+            isinstance(probe, dict)
+            and any(item.get("connected") is True for item in probe.get("network_probes", []) if isinstance(item, dict))
+        )
+        resource_observed = resource_observation["cpu"] is not None and resource_observation["memory"] is not None
+        resource_expected = resource_observation["cpu"] == cpu and resource_observation["memory"] == memory
 
         check_evidence = {
             "filesystem_isolation": {
@@ -512,11 +518,11 @@ class AcaSandboxGACanary:
                 },
             },
             "resource_limits": {
-                "status": "Passed" if cgroup_limited and resource_observation["cpu"] == cpu and resource_observation["memory"] == memory else "NotRun",
+                "status": "Passed" if cgroup_limited and resource_expected else ("Failed" if cgroup_limited and resource_observed and not resource_expected else "NotRun"),
                 "evidence": {"sandbox_resources": resource_observation, "cgroup_limits": probe.get("cgroup_limits") if isinstance(probe, dict) else None},
             },
             "network_egress_denied": {
-                "status": "Passed" if network_passed else ("Failed" if sandbox_id is not None else "NotRun"),
+                "status": "Passed" if network_passed else ("Failed" if network_failed else "NotRun"),
                 "evidence": {"policy": policy_summary, "policy_verified": policy_verified, "network_probes": probe.get("network_probes") if isinstance(probe, dict) else None},
             },
             "policy_integrity": {
