@@ -13,6 +13,7 @@ from software_factory.policy import load_policy, resolve_policy
 from software_factory.dispatch import load_dispatch_contract
 from software_factory.runtime import runtime_status
 from software_factory.models import ModelProviderDescriptor, ModelEgressBroker, model_route_status, route as model_route
+from software_factory.context import build_context, context_builder_status
 from software_factory.skills import skill_status, verify_inventory, write_inventory
 from software_factory.artifacts import ArtifactStore
 from software_factory.delivery import (
@@ -231,6 +232,15 @@ def build_parser() -> argparse.ArgumentParser:
     model_route_command.add_argument("--remote-provider-file", type=Path)
     model_route_command.add_argument("--approval-id")
     model_commands.add_parser("status", help="Show model routing and egress defaults")
+
+    context = commands.add_parser("context", help="Build project-isolated model context")
+    context_commands = context.add_subparsers(dest="context_command", required=True)
+    context_build = context_commands.add_parser("build", help="Build a role-filtered context bundle")
+    context_build.add_argument("--work-item", required=True)
+    context_build.add_argument("--role", required=True)
+    context_build.add_argument("--budget-bytes", type=int, required=True)
+    context_build.add_argument("--sources-file", type=Path, required=True)
+    context_commands.add_parser("status", help="Show Context Builder guarantees")
     return parser
 
 
@@ -550,6 +560,29 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.command == "model" and args.model_command == "status":
             print(json.dumps(model_route_status(), ensure_ascii=False, indent=2))
+            return 0
+
+        if args.command == "context" and args.context_command == "build":
+            items = service.list_work_items(args.db)
+            item = next(
+                (candidate for candidate in items if candidate["work_item_id"] == args.work_item),
+                None,
+            )
+            if item is None:
+                raise ValueError(f"Unknown WorkItem: {args.work_item}")
+            with args.sources_file.open("r", encoding="utf-8") as stream:
+                sources = json.load(stream)
+            result = build_context(
+                item,
+                role=args.role,
+                budget_bytes=args.budget_bytes,
+                sources=sources,
+            )
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+            return 0
+
+        if args.command == "context" and args.context_command == "status":
+            print(json.dumps(context_builder_status(), ensure_ascii=False, indent=2))
             return 0
 
         parser.error("Unsupported command")
