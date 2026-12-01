@@ -249,6 +249,20 @@ class AzureCodeInterpreterClient:
             expected_statuses={200, 202, 204, 404},
         )
 
+    def verify_session_deleted(self, session_id: str) -> bool:
+        """Confirm that Azure no longer exposes the scoped session."""
+        _validate_session_id(session_id)
+        response = self._request(
+            "GET",
+            "session",
+            api_version=_SESSION_API_VERSION,
+            session_id=session_id,
+            expected_statuses={200, 404, 410},
+        )
+        if response.status not in {404, 410}:
+            raise AzureSessionCleanupError("Azure session still exists after deletion")
+        return True
+
     def execute_scoped(
         self,
         code: str,
@@ -300,16 +314,24 @@ class AzureCodeInterpreterClient:
         except Exception as primary_error:
             try:
                 self.delete_session(session_id)
+                self.verify_session_deleted(session_id)
             except Exception as cleanup_error:
                 raise AzureSessionCleanupError(
-                    f"session work failed and cleanup also failed ({type(cleanup_error).__name__})"
+                    f"session work failed and cleanup could not be verified ({type(cleanup_error).__name__})"
                 ) from primary_error
             raise
-        self.delete_session(session_id)
+        try:
+            self.delete_session(session_id)
+            self.verify_session_deleted(session_id)
+        except Exception as cleanup_error:
+            raise AzureSessionCleanupError(
+                f"session cleanup could not be verified ({type(cleanup_error).__name__})"
+            ) from cleanup_error
         return {
             "execution": execution,
             "downloaded_files": downloaded,
             "session_deleted": True,
+            "session_deletion_verified": True,
             "session_identifier_returned": False,
             "network_requests_performed_by_factory": True,
         }
