@@ -42,6 +42,7 @@ See [Model egress](docs/implementation/MODEL-EGRESS.md) for local-first routing 
 See [Context Builder](docs/implementation/CONTEXT-BUILDER.md) for project isolation, role filtering, provenance, and context budgets.
 See [Local Sandbox Proof Suite](docs/implementation/LOCAL-SANDBOX-PROOF.md) for the G-A proof contract and trusted-attestation gate.
 See [Tool Gateway](docs/implementation/TOOL-GATEWAY.md) for capability token scope, replay protection, and fencing revocation.
+See [Cloud sandbox candidates](docs/research/CLOUD-SANDBOX-CANDIDATES.md) for the Azure Dynamic Sessions and GitHub-hosted runner comparison.
 
 ## Development with GitHub Codespaces
 
