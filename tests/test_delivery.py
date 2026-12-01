@@ -445,3 +445,63 @@ def test_delivery_cli_artifact_put_verify_and_status(tmp_path, capsys):
     status = json.loads(capsys.readouterr().out)
     assert status["github_draft_pr_creation"] == "disabled"
     assert status["merge"] == "disabled"
+
+
+
+def test_delivery_authorization_cancels_stale_work_item_and_revokes_approval(tmp_path):
+    database = tmp_path / "factory.sqlite3"
+    context = make_review_ready_delivery(database, tmp_path / "artifacts")
+    package = prepare(database, context)
+    service.decide_approval(
+        database,
+        approval_id=package["approval_id"],
+        decision="Approved",
+        expected_version=0,
+    )
+    service.transition_work_item(
+        database,
+        work_item_id=context["item"]["work_item_id"],
+        target_status="InProgress",
+        expected_version=7,
+    )
+
+    result = authorize_delivery(
+        database,
+        delivery_id=package["delivery_id"],
+        approval_id=package["approval_id"],
+        artifact_root=context["artifact_root"],
+    )
+    assert result["status"] == "Cancelled"
+    with session(database) as connection:
+        approval = connection.execute(
+            "SELECT status FROM approvals WHERE approval_id = ?",
+            (package["approval_id"],),
+        ).fetchone()
+    assert approval["status"] == "Revoked"
+
+
+def test_delivery_authorization_reverifies_artifact_before_consuming_approval(tmp_path):
+    database = tmp_path / "factory.sqlite3"
+    context = make_review_ready_delivery(database, tmp_path / "artifacts")
+    package = prepare(database, context)
+    service.decide_approval(
+        database,
+        approval_id=package["approval_id"],
+        decision="Approved",
+        expected_version=0,
+    )
+    target = ArtifactStore(context["artifact_root"])._path_for(context["artifact"]["digest"])
+    target.write_bytes(b"tampered after package preparation")
+
+    with pytest.raises(ArtifactError, match="integrity"):
+        authorize_delivery(
+            database,
+            delivery_id=package["delivery_id"],
+            approval_id=package["approval_id"],
+            artifact_root=context["artifact_root"],
+        )
+    stored = __import__("software_factory.delivery", fromlist=["get_delivery_package"]).get_delivery_package(
+        database, delivery_id=package["delivery_id"]
+    )
+    assert stored["status"] == "Prepared"
+    assert stored["approval"]["status"] == "Approved"
