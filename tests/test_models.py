@@ -29,8 +29,7 @@ def request_data(**overrides):
     sources = []
     if overrides.get("contains_source_code", False):
         content = "def find_routes(): return []"
-        import hashlib
-        sources.append({
+            sources.append({
             "source_id": "source-code-summary",
             "project_id": "transitx",
             "revision": "rev-1",
