@@ -377,3 +377,20 @@ def test_verify_workspace_artifact_rejects_source_revision_mismatch(tmp_path):
 
     with pytest.raises(WorkspaceSnapshotError, match="source revision"):
         verify_workspace_artifact(store, dict(descriptor, source_revision="c" * 40))
+
+
+def test_workspace_builder_rejects_symlinked_allowed_staging_roots(tmp_path):
+    real_root = tmp_path / "real-root"
+    real_root.mkdir()
+    direct_link = tmp_path / "direct-link"
+    direct_link.symlink_to(real_root, target_is_directory=True)
+    store = ArtifactStore(tmp_path / "artifacts")
+
+    with pytest.raises(WorkspaceSnapshotError, match="allowed_root cannot be opened"):
+        WorkspaceSnapshotBuilder(store, allowed_root=direct_link).assert_allowed_root()
+
+    parent_link = tmp_path / "parent-link"
+    parent_link.symlink_to(tmp_path, target_is_directory=True)
+    linked_child = parent_link / "real-root"
+    with pytest.raises(WorkspaceSnapshotError, match="allowed_root cannot be opened"):
+        WorkspaceSnapshotBuilder(store, allowed_root=linked_child).assert_allowed_root()
