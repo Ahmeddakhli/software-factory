@@ -97,6 +97,7 @@ class GitHubAppInstallationTokenProvider:
         installation_id: int,
         private_key_pem: str | bytes,
         transport: GitHubApiTransport | None = None,
+        requested_permissions: dict[str, str] | None = None,
         timeout_seconds: int = 15,
         clock=time.time,
     ):
@@ -123,8 +124,17 @@ class GitHubAppInstallationTokenProvider:
         if not isinstance(private_key, rsa.RSAPrivateKey):
             raise GitHubSourceError("GitHub App private key must be RSA")
 
+        permissions = {"contents": "read"} if requested_permissions is None else dict(requested_permissions)
+        if (
+            not permissions
+            or set(permissions) - {"contents", "checks", "actions", "pull_requests"}
+            or any(value != "read" for value in permissions.values())
+        ):
+            raise GitHubSourceError("requested GitHub App permissions must be an explicit read-only subset")
+
         self.app_id = app_id
         self.installation_id = installation_id
+        self.requested_permissions = permissions
         self._private_key = private_key
         self._hashes = hashes
         self._padding = padding
@@ -184,7 +194,7 @@ class GitHubAppInstallationTokenProvider:
             request_body = json.dumps(
                 {
                     "repositories": [repository_name],
-                    "permissions": {"contents": "read"},
+                    "permissions": self.requested_permissions,
                 },
                 separators=(",", ":"),
             ).encode("utf-8")
@@ -219,9 +229,8 @@ class GitHubAppInstallationTokenProvider:
                 raise GitHubSourceError("GitHub returned an invalid installation token")
             if (
                 not isinstance(permissions, dict)
-                or "contents" not in permissions
-                or set(permissions) - {"contents", "metadata"}
-                or permissions.get("contents") != "read"
+                or set(permissions) - (set(self.requested_permissions) | {"metadata"})
+                or any(permissions.get(name) != "read" for name in self.requested_permissions)
                 or any(value != "read" for value in permissions.values())
             ):
                 raise GitHubSourceError("GitHub installation token does not have the required read-only permissions")
