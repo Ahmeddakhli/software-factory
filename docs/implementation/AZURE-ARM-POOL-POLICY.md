@@ -40,3 +40,22 @@ the pool before every execution and file operation. This verifier does not
 qualify the Azure platform isolation claims by itself; the G-A canary must
 still test network denial, session cleanup, artifact limits, and the protected
 Factory/verifier boundary before any project Worker is enabled.
+
+
+## Local verification command
+
+After installing Azure CLI and signing in with the subscription that owns the
+pool, run:
+
+    az login
+    az account set --subscription <subscription-id>
+    sf azure-session verify-pool --endpoint <pool-management-endpoint>
+
+The command requests a short-lived token for the subscription in the endpoint,
+calls ARM with GET only, and prints the verified policy fields. It does not
+create or modify resources. The caller needs read access to the exact session
+pool. Token values and Azure CLI stderr are never printed. If Azure CLI is not
+installed or the user is not signed in, the command fails closed.
+
+This command only verifies a pool that already exists. It does not provision
+one, and successful pool verification alone does not enable Worker execution.
