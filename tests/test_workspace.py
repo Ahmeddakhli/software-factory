@@ -277,3 +277,19 @@ def test_snapshot_exposes_bounded_dispatch_descriptor(tmp_path):
         "file_count": snapshot.file_count,
         "uncompressed_size_bytes": snapshot.uncompressed_size_bytes,
     }
+
+
+def test_snapshot_builder_cannot_exceed_dispatch_v1_artifact_limits(tmp_path):
+    with pytest.raises(WorkspaceSnapshotError, match="max_files cannot exceed"):
+        builder(tmp_path, max_files=20_001)
+    with pytest.raises(WorkspaceSnapshotError, match="max_file_bytes cannot exceed"):
+        builder(tmp_path, max_file_bytes=10 * 1024 * 1024 + 1)
+    with pytest.raises(WorkspaceSnapshotError, match="max_total_bytes cannot exceed"):
+        builder(tmp_path, max_total_bytes=100 * 1024 * 1024 + 1)
+    large_store = ArtifactStore(tmp_path / "large-artifacts", max_artifact_bytes=64 * 1024 * 1024)
+    with pytest.raises(WorkspaceSnapshotError, match="max_archive_bytes cannot exceed"):
+        WorkspaceSnapshotBuilder(
+            large_store,
+            allowed_root=tmp_path,
+            max_archive_bytes=25 * 1024 * 1024 + 1,
+        )
