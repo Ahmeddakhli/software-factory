@@ -14,6 +14,7 @@ from software_factory.delivery import (
     DraftPRHandoffAdapter,
     authorize_delivery,
     draft_pr_payload,
+    get_delivery_package,
     handoff_status,
     prepare_delivery,
 )
@@ -500,8 +501,6 @@ def test_delivery_authorization_reverifies_artifact_before_consuming_approval(tm
             approval_id=package["approval_id"],
             artifact_root=context["artifact_root"],
         )
-    stored = __import__("software_factory.delivery", fromlist=["get_delivery_package"]).get_delivery_package(
-        database, delivery_id=package["delivery_id"]
-    )
+    stored = get_delivery_package(database, delivery_id=package["delivery_id"])
     assert stored["status"] == "Prepared"
     assert stored["approval"]["status"] == "Approved"
