@@ -39,7 +39,19 @@ secrets to the sandbox or Worker. The Factory deployment must install the
 `security` extra for RSA JWT signing.
 
 The provider also requires an explicit repository allowlist, for example
-`{"Ahmeddakhli/TransitX"}`. An empty allowlist is rejected. Repository URLs
+`{"Ahmeddakhli/TransitX"}`. An empty allowlist is rejected. The CLI entry point is:
+
+```bash
+sf source snapshot \\
+  --repository Ahmeddakhli/TransitX \\
+  --commit FULL_40_OR_64_CHARACTER_COMMIT_SHA \\
+  --artifact-store /var/lib/software-factory/artifacts \\
+  --workspace-root /var/lib/software-factory/workspaces \\
+  --allowed-repository Ahmeddakhli/TransitX
+```
+
+The command emits the immutable workspace descriptor; it does not execute code.
+Repository URLs
 must be HTTPS `github.com` URLs or exact `owner/repo` slugs. Branch names,
 tags, arbitrary hosts, and mutable refs are not accepted: callers must supply
 a full lowercase 40- or 64-character commit SHA.
