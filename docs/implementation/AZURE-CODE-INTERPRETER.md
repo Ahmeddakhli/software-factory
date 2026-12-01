@@ -1,42 +1,69 @@
-# Azure Code Interpreter Dynamic Sessions client (T-018 candidate)
+# Azure Code Interpreter Dynamic Sessions adapter
 
-The Factory now contains a dependency-free HTTP client for Azure Container Apps Code Interpreter sessions. It is a transport client only and is not wired into RuntimeSupervisor.
+## Current state
 
-## Required trusted pool policy verifier
+The Factory contains:
+- A dependency-free Azure Dynamic Sessions HTTP client.
+- A read-only Azure Resource Manager pool-policy verifier.
+- An Azure CLI Entra token provider restricted to the ARM and Dynamic Sessions audiences.
+- A fixed-code G-A canary with file round-trip, bounded public TCP probes, and verified session cleanup.
+- A dry-run-first PythonLTS pool provisioner with egress disabled, one concurrent session, no managed identity, scoped Session Executor role, and rollback.
 
-Before execution, upload, download, or file listing, the client calls an injected PoolPolicyVerifier. It must confirm all of:
-- sessionNetworkConfiguration.status is EgressDisabled
-- no managed identity is available inside the session
-- maxConcurrentSessions is exactly 1
-- container type is PythonLTS
+The adapter is **not connected to RuntimeSupervisor**. Worker execution remains disabled. No Azure resources have been provisioned by the Factory.
 
-No concrete Azure Resource Manager verifier is included yet. A test fake is not suitable for production. Until a trusted verifier and real pool exist, the client must not be used to run Worker code.
+## Pool policy
+
+Before any session operation, the client requires a trusted ARM verifier to confirm:
+- The exact configured pool resource ID and management endpoint match.
+- provisioningState=Succeeded and poolManagementType=Dynamic.
+- containerType=PythonLTS.
+- sessionNetworkConfiguration.status=EgressDisabled.
+- scaleConfiguration.maxConcurrentSessions=1.
+- No system-assigned or user-assigned managed identity is assigned, and managedIdentitySettings is empty.
+
+See [Azure ARM Pool Policy](AZURE-ARM-POOL-POLICY.md) for API version, Entra audience, role boundaries, and verification behavior.
 
 ## API behavior
 
-- Uses the Microsoft Entra audience https://dynamicsessions.io.
+- Uses Microsoft Entra audience https://dynamicsessions.io for session operations.
+- Uses Azure ARM audience https://management.azure.com/ for pool verification.
 - Uses API version 2025-10-02-preview for execution and file operations.
 - Uses API version 2025-02-02-preview for session metadata and deletion.
-- Enforces the 220-second per-execution maximum.
-- Enforces the documented 128 MiB file upload ceiling and a 512 KiB inline-code limit.
-- Generates a random UUID-hex session identifier; it never returns the identifier from execute_scoped.
-- Keeps the Entra token in the Factory-side TokenProvider; it is never passed into session code.
-- execute_scoped always attempts to delete its session after execution and artifact retrieval.
-- Does not clone Git, install packages, access project files, or call a model automatically.
+- Sends the current execution REST schema with codeInputType=Inline, executionType=Synchronous, and timeoutInSeconds.
+- Enforces a maximum 220-second execution, 512 KiB inline code, 128 MiB per-file and combined artifact limits, 1 MiB JSON responses, and bounded HTTP response reads.
+- Generates a random UUID-hex session identifier and never returns it from execute_scoped.
+- Keeps Entra tokens in the Factory-side TokenProvider; tokens are not passed into session code.
+- Deletes scoped sessions and verifies Azure reports 404/410 before reporting cleanup success.
+- Does not clone Git, install packages, access project repositories, or call a model automatically.
 
 ## CLI
 
     sf azure-session status
+    sf azure-session verify-pool --endpoint <pool-management-endpoint>
+    sf azure-session canary --endpoint <pool-management-endpoint> --acknowledge-one-session-hour
 
-The status command currently reports that no session pool is provisioned and RuntimeSupervisor integration is disabled.
+The verification command is ARM GET-only and requires an existing pool and read access. The canary allocates one session and therefore requires the explicit billing acknowledgement.
+
+## Provisioning
+
+The guarded provisioner is dry-run by default:
+
+    bash scripts/azure/provision_code_interpreter_pool.sh
+
+To create the pool after Azure CLI login:
+
+    az login
+    az account set --subscription <subscription-id>
+    bash scripts/azure/provision_code_interpreter_pool.sh --apply
+
+It restricts locations to the approved region allowlist, refuses to overwrite an existing pool, assigns only Azure ContainerApps Session Executor to the signed-in user at the pool scope if not already inherited, verifies the resulting ARM policy, and rolls back the pool and any role assignment it created if verification fails. See [Azure Pool Operations](AZURE-POOL-OPERATIONS.md).
 
 ## Cost
 
-Microsoft's pricing page meters built-in Dynamic Sessions per session-hour but does not expose a fixed price in its static pricing table. A recent third-party extraction of the Azure Retail Prices API reported approximately USD 0.03 per session-hour in East US as of 2026-11-30. This is not a UAE North quote. Confirm the exact region price and any environment/logging costs before provisioning.
+Microsoft bills built-in Code Interpreter sessions from allocation until deallocation in one-hour increments. The pool provisioner does not allocate a session. The canary allocates one session; check the current regional price and subscription credit before running it. No fixed UAE North price is asserted here.
 
-## Official references
+## Evidence limits
 
-- Code Interpreter sessions and REST API: https://learn.microsoft.com/en-us/azure/container-apps/sessions-code-interpreter
-- Dynamic Sessions security and network behavior: https://learn.microsoft.com/en-us/azure/container-apps/sessions-usage
-- Azure Container Apps pricing: https://azure.microsoft.com/en-us/pricing/details/container-apps/
-- East US price extraction (secondary source): https://www.devzero.io/blog/azure-container-apps-pricing
+The canary verifies the configured ARM policy, one real code execution, file transfer, a narrow set of outbound TCP probes, and post-delete 404/410. The network probes are supporting evidence only and cannot prove every possible egress path.
+
+The canary does not establish a complete hostile-code threat model, does not independently prove every Azure platform isolation property, does not create a trusted signed attestation, and does not enable RuntimeSupervisor. G-A/G-B qualification remains open until the remaining isolation and integrity evidence and a trusted attestation path are completed.
