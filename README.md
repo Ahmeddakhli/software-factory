@@ -35,6 +35,7 @@ See [Dispatch contract](docs/implementation/DISPATCH-CONTRACT.md) for the Worker
 See [Dispatch attempts](docs/implementation/DISPATCH-ATTEMPTS.md) for idempotency, lease, fencing, and cancellation semantics.
 See [Runtime supervisor](docs/implementation/RUNTIME-SUPERVISOR.md) for fixture-only operation and the G-A execution gate.
 See [Experimental Worker Mode](docs/implementation/EXPERIMENTAL-WORKER-MODE.md) for the fixed-command, disposable-CI smoke runtime and its limitations.
+See [ACA Sandbox G-A Canary](docs/implementation/ACA-GA-CANARY.md) for the fail-closed, no-project-code evidence collector and its qualification limits.
 See [Resource-Aware Inference](docs/implementation/RESOURCE-AWARE-INFERENCE.md) for local-first model selection and remote-egress controls.
 See [Coordinator queue](docs/implementation/COORDINATOR-QUEUE.md) for one-at-a-time dispatch and lease recovery.
 See [Verification evidence](docs/implementation/VERIFICATION-EVIDENCE.md) for per-criterion evidence and the trusted verification gate.
