@@ -78,9 +78,7 @@ a full lowercase 40- or 64-character commit SHA.
 - The importer applies the same secret/cache/runtime exclusions before writing
   source files to staging, and records exclusion counts in the snapshot
   manifest.
-- The resulting snapshot embeds the commit SHA in its manifest and dispatch
-  descriptor. Approval scope binds the archive digest, manifest digest, and
-  source revision.
+- The resulting snapshot embeds the normalized owner/repository slug and immutable commit SHA in its manifest and dispatch descriptor. Approval scope binds the archive digest, manifest digest, repository slug, and source revision.
 
 ## Current boundary
 
