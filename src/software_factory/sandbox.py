@@ -352,17 +352,17 @@ class TrustedEd25519AttestationVerifier:
         try:
             from cryptography.exceptions import InvalidSignature
             from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
-
+        except ImportError as error:
+            raise SandboxProofError(
+                "Ed25519 verification requires the optional 'security' dependency: cryptography"
+            ) from error
+        try:
             Ed25519PublicKey.from_public_bytes(public_key_bytes).verify(
                 signature,
                 attestation_signing_payload(report),
             )
         except (InvalidSignature, ValueError, SandboxProofError):
             return False
-        except ImportError as error:
-            raise SandboxProofError(
-                "Ed25519 verification requires the optional 'security' dependency: cryptography"
-            ) from error
         return True
 
 
