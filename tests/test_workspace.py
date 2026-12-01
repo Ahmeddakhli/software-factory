@@ -335,3 +335,45 @@ def test_snapshot_rejects_drive_prefixed_top_level_paths(tmp_path):
     snapshot_builder, _ = builder(tmp_path)
     with pytest.raises(WorkspaceSnapshotError, match="unsafe path"):
         snapshot_builder.build(root)
+
+
+def test_snapshot_source_revision_is_bound_to_manifest_dispatch_and_extraction(tmp_path):
+    from software_factory.workspace import verify_workspace_artifact
+    from software_factory.workspace_extract import safe_extract_workspace_archive
+
+    root = tmp_path / "project"
+    root.mkdir()
+    (root / "main.py").write_text("print('commit-bound')", encoding="utf-8")
+    source_revision = "a" * 40
+    snapshot_builder, store = builder(tmp_path)
+    snapshot = snapshot_builder.build(root, source_revision=source_revision)
+    descriptor = snapshot.to_dispatch_descriptor()
+
+    assert descriptor["source_revision"] == source_revision
+    archive = verify_workspace_artifact(store, descriptor)
+    destination = tmp_path / "workspace-from-commit"
+    result = safe_extract_workspace_archive(
+        archive,
+        destination,
+        expected_archive_digest=snapshot.artifact_digest,
+        expected_manifest_digest=snapshot.manifest_digest,
+        expected_source_revision=source_revision,
+    )
+    assert result.source_revision == source_revision
+
+    with pytest.raises(WorkspaceSnapshotError, match="source_revision"):
+        snapshot_builder.build(root, source_revision="not-a-commit")
+
+
+def test_verify_workspace_artifact_rejects_source_revision_mismatch(tmp_path):
+    from software_factory.workspace import verify_workspace_artifact
+
+    root = tmp_path / "project"
+    root.mkdir()
+    (root / "main.py").write_text("print('revision')", encoding="utf-8")
+    snapshot_builder, store = builder(tmp_path)
+    snapshot = snapshot_builder.build(root, source_revision="b" * 40)
+    descriptor = snapshot.to_dispatch_descriptor()
+
+    with pytest.raises(WorkspaceSnapshotError, match="source revision"):
+        verify_workspace_artifact(store, dict(descriptor, source_revision="c" * 40))
