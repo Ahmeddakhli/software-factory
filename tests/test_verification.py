@@ -9,6 +9,7 @@ from software_factory.db import session
 from software_factory.runtime import ExecutionResult, FixtureRuntime, RuntimeSupervisor
 from software_factory.cli import main
 from software_factory import verification as verification_module
+from software_factory import review as review_module
 from software_factory.review import (
     record_fixture_review,
     list_reviews,
@@ -615,3 +616,113 @@ def test_trusted_readonly_reviewer_is_disabled_and_fails_closed():
     status = reviewer_status()
     assert status["trusted_readonly_reviewer"] == "disabled"
     assert status["project_files_modified"] is False
+
+
+
+def test_review_fixture_cli_records_untrusted_review(tmp_path, capsys):
+    database = tmp_path / "factory.sqlite3"
+    item, attempt = make_succeeded_attempt(database)
+    add_trusted_verification_and_enter_review(database, item, attempt)
+    review_file = tmp_path / "review.json"
+    import json
+    review_file.write_text(
+        json.dumps({"summary": "Fixture-only review", "findings": []}),
+        encoding="utf-8",
+    )
+
+    assert main([
+        "--db", str(database), "review", "fixture",
+        "--attempt-id", attempt["attempt_id"],
+        "--reviewer-id", "reviewer-cli",
+        "--patch-digest", "e" * 64,
+        "--file", str(review_file),
+    ]) == 0
+
+    report = json.loads(capsys.readouterr().out)
+    assert report["reviewer_kind"] == "fixture"
+    assert report["trusted"] == 0
+    assert report["result_status"] == "Accepted"
+
+
+def test_review_fixture_cli_rejects_extra_payload_fields(tmp_path, capsys):
+    database = tmp_path / "factory.sqlite3"
+    review_file = tmp_path / "review.json"
+    review_file.write_text(
+        '{"summary":"bad","findings":[],"trusted":true}',
+        encoding="utf-8",
+    )
+    assert main([
+        "--db", str(database), "review", "fixture",
+        "--attempt-id", "attempt",
+        "--reviewer-id", "reviewer",
+        "--patch-digest", "a" * 64,
+        "--file", str(review_file),
+    ]) == 2
+    assert "only summary and findings" in capsys.readouterr().err
+
+
+def test_review_record_and_findings_roll_back_when_event_append_fails(tmp_path, monkeypatch):
+    database = tmp_path / "factory.sqlite3"
+    item, attempt = make_succeeded_attempt(database)
+    add_trusted_verification_and_enter_review(database, item, attempt)
+
+    def fail_event(*args, **kwargs):
+        raise RuntimeError("simulated review event failure")
+
+    monkeypatch.setattr(review_module, "_append_event", fail_event)
+    with pytest.raises(RuntimeError, match="simulated review event failure"):
+        record_fixture_review(
+            database,
+            attempt_id=attempt["attempt_id"],
+            reviewer_id="reviewer-rollback",
+            patch_digest="f" * 64,
+            summary="Rollback review",
+            findings=[{
+                "severity": "warning",
+                "category": "quality",
+                "path": "src/app.py",
+                "line_start": 2,
+                "line_end": 2,
+                "title": "Fixture warning",
+                "description": "Must roll back with event.",
+            }],
+        )
+    assert list_reviews(database, work_item_id=item["work_item_id"]) == []
+
+
+def test_review_gate_requires_trusted_review_and_successful_underlying_attempt(tmp_path):
+    database = tmp_path / "factory.sqlite3"
+    item, attempt = make_succeeded_attempt(database)
+    add_trusted_verification_and_enter_review(database, item, attempt)
+
+    with session(database) as connection:
+        connection.execute(
+            """
+            INSERT INTO review_runs(
+                review_id, work_item_id, attempt_id, verification_id,
+                work_item_version, contract_digest, patch_digest,
+                worker_id, reviewer_id, reviewer_kind, trusted,
+                result_status, summary, created_at
+            )
+            SELECT ?, ?, ?, verification_id, 7, ?, ?, 'implementer-01',
+                   'trusted-reviewer', 'trusted', 1, 'Accepted',
+                   'Trusted review fixture', '2026-12-01T00:00:01+00:00'
+            FROM verification_runs WHERE work_item_id = ? AND trusted = 1
+            """,
+            (
+                str(uuid.uuid4()), item["work_item_id"], attempt["attempt_id"],
+                attempt["contract_digest"], "9" * 64, item["work_item_id"],
+            ),
+        )
+
+    gate = review_gate(database, work_item_id=item["work_item_id"])
+    assert gate["trusted_review_passed_for_current_version"] is True
+    assert gate["delivery_eligible"] is False
+
+    with session(database) as connection:
+        connection.execute(
+            "UPDATE dispatch_attempts SET status = 'Failed' WHERE attempt_id = ?",
+            (attempt["attempt_id"],),
+        )
+    blocked = review_gate(database, work_item_id=item["work_item_id"])
+    assert blocked["trusted_review_passed_for_current_version"] is False
