@@ -2,26 +2,26 @@
 
 **Status:** Passed for pinned CLI installation and disposable headless scaffold generation  
 **Pinned release:** Spec Kit `v1.4.5`  
-**Resolved upstream tag commit:** `6ba8beefff8d6408cadd62038e92d459093e33a8`  
+**Resolved upstream commit:** `6ba8beefff8d6408cadd62038e92d459093e33a8`  
 **Runner:** GitHub-hosted Ubuntu 26.04, Python 3.12.16, x86_64  
 **Execution boundary:** Disposable GitHub Actions runner fixture only; no Factory or project files were initialized or modified.
 
 ## Why this pin
 
-The official Spec Kit release page identifies `v1.4.5` as the latest stable release at the time this spike was prepared (2026-12-01). The official installation guide documents source installation pinned to an exact release tag:
+The official Spec Kit release page identifies `v1.4.5` as the latest stable release at the time this spike was prepared (2026-12-01). The official installation guide documents source installation pinned to an exact release tag. The tag resolved during qualification to commit `6ba8beefff8d6408cadd62038e92d459093e33a8`; the repeatable workflow pins that immutable commit rather than relying on a movable tag.
 
 ```bash
-uv tool install specify-cli --from git+https://github.com/github/spec-kit.git@v1.4.5
+uv tool install specify-cli --from git+https://github.com/github/spec-kit.git@6ba8beefff8d6408cadd62038e92d459093e33a8
 ```
 
-The exact tag resolved in CI to commit `6ba8beefff8d6408cadd62038e92d459093e33a8`.
+The workflow also pins the setup action revisions and uv version used by the qualification run.
 
 ## Qualification procedure and observed result
 
 Workflow: `.github/workflows/spec-kit-spike.yml`
 
 1. Clean Ubuntu GitHub Actions runner with Python 3.12.16 — **passed**.
-2. Install official CLI from exact `v1.4.5` source tag — **passed**; installed package reported `specify-cli==1.4.5`.
+2. Install official CLI from the exact Spec Kit source commit — **passed**; installed package reported `specify-cli==1.4.5`.
 3. Run `specify version` — **passed**; reported CLI 1.4.5, Python 3.12.16, Linux, x86_64.
 4. Run `specify --help` — **passed**; observed top-level commands: `init`, `check`, `version`, `mcp`, and `self`.
 5. Initialize fixture non-interactively with Copilot integration and shell scripts — **passed**:
@@ -31,7 +31,7 @@ Workflow: `.github/workflows/spec-kit-spike.yml`
 6. Assert `.specify` exists — **passed**.
 7. Record file inventory and SHA-256 hashes — **passed** in CI logs.
 
-CI run: [Spec Kit qualification run](https://github.com/Ahmeddakhli/software-factory/actions/runs/46583201723).
+The successful pre-hardening run is [available here](https://github.com/Ahmeddakhli/software-factory/actions/runs/46583269569). The immutable-action/source pin hardening is rerun by the current branch workflow.
 
 ## Observed command-to-artifact mapping
 
@@ -50,8 +50,8 @@ The complete observed inventory and per-file SHA-256 values are preserved in the
 
 ## Important observations
 
-- The process commands such as specify, plan, tasks, implement, clarify, and analyze are invoked inside the coding agent; they are not equivalent to top-level terminal subcommands.
-- The installer displayed an explicit warning that agent folders may contain credentials or private artifacts and recommended reviewing `.github/` ignore rules. Therefore, generated agent folders must not be copied into a repository blindly.
+- Process commands such as specify, plan, tasks, implement, clarify, and analyze are invoked inside the coding agent; they are not equivalent to top-level terminal subcommands.
+- The installer displayed an explicit warning that agent folders may contain credentials or private artifacts and recommended reviewing `.github/` ignore rules. Generated agent folders must not be copied into a repository blindly.
 - The `--ignore-agent-tools` option allowed scaffold generation without installing or invoking GitHub Copilot.
 - No coding agent was invoked and no project repository was opened.
 
