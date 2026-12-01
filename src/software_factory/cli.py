@@ -18,6 +18,9 @@ from software_factory.inference import resource_aware_status
 from software_factory.context import build_context, context_builder_status
 from software_factory.skills import skill_status, verify_inventory, write_inventory
 from software_factory.sandbox import (
+    attest_report_file,
+    collect_host_fingerprint,
+    create_owner_attestor,
     inspect_sandbox_environment,
     load_attestation_trust_store,
     sandbox_status,
@@ -261,6 +264,16 @@ def build_parser() -> argparse.ArgumentParser:
     sandbox_validate = sandbox_commands.add_parser("validate-report", help="Validate a sandbox proof report")
     sandbox_validate.add_argument("--file", type=Path, required=True)
     sandbox_validate.add_argument("--trust-store", type=Path, help="Pinned Ed25519 public-key trust store")
+    sandbox_init_attestor = sandbox_commands.add_parser("init-attestor", help="Create an owner-held Ed25519 attestor key outside the repository")
+    sandbox_init_attestor.add_argument("--signer-id", default="owner-approval")
+    sandbox_init_attestor.add_argument("--private-key", type=Path, default=Path.home() / ".software-factory" / "attestation" / "owner-ed25519.pem")
+    sandbox_init_attestor.add_argument("--trust-store", type=Path, default=Path.home() / ".software-factory" / "trust" / "attestors.json")
+    sandbox_attest = sandbox_commands.add_parser("attest-report", help="Sign an all-passed proof report after explicit human review")
+    sandbox_attest.add_argument("--file", type=Path, required=True)
+    sandbox_attest.add_argument("--signer-id", default="owner-approval")
+    sandbox_attest.add_argument("--private-key", type=Path, default=Path.home() / ".software-factory" / "attestation" / "owner-ed25519.pem")
+    sandbox_attest.add_argument("--trust-store", type=Path, default=Path.home() / ".software-factory" / "trust" / "attestors.json")
+    sandbox_attest.add_argument("--reviewed", action="store_true", required=True, help="Confirm you reviewed every proof item and evidence digest")
 
     tool = commands.add_parser("tool", help="Inspect Tool Gateway capability enforcement")
     tool_commands = tool.add_subparsers(dest="tool_command", required=True)
@@ -642,6 +655,36 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "sandbox" and args.sandbox_command == "validate-report":
             verifier = load_attestation_trust_store(args.trust_store) if args.trust_store else None
             result = validate_report_file(args.file, attestation_verifier=verifier)
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+            return 0 if result["qualified"] else 1
+
+        if args.command == "sandbox" and args.sandbox_command == "init-attestor":
+            from getpass import getpass
+            first = getpass("Create attestor passphrase (12+ characters): ")
+            second = getpass("Confirm attestor passphrase: ")
+            if first != second:
+                raise ValueError("attestor passphrases do not match")
+            result = create_owner_attestor(
+                signer_id=args.signer_id,
+                private_key_path=args.private_key,
+                trust_store_path=args.trust_store,
+                passphrase=first,
+            )
+            result.pop("public_key_base64", None)
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+            return 0
+
+        if args.command == "sandbox" and args.sandbox_command == "attest-report":
+            from getpass import getpass
+            passphrase = getpass("Attestor key passphrase: ")
+            result = attest_report_file(
+                args.file,
+                signer_id=args.signer_id,
+                private_key_path=args.private_key,
+                trust_store_path=args.trust_store,
+                passphrase=passphrase,
+                expected_host_fingerprint=collect_host_fingerprint()["fingerprint"],
+            )
             print(json.dumps(result, ensure_ascii=False, indent=2))
             return 0 if result["qualified"] else 1
 
