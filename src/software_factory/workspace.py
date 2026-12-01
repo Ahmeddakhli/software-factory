@@ -340,6 +340,7 @@ class WorkspaceSnapshotBuilder:
 
         if not entries and not excluded_reasons:
             raise WorkspaceSnapshotError("workspace is empty")
+        entries.sort(key=lambda entry: entry[0])
 
         manifest_files = []
         for relative, content, mode in entries:
