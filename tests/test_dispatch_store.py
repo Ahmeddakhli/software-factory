@@ -1,3 +1,4 @@
+import json
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
@@ -7,6 +8,7 @@ import pytest
 
 from software_factory import service
 from software_factory import dispatch_store
+from software_factory.cli import main
 
 
 def build_dispatch(database, *, ready=True, scope_override=None):
@@ -372,3 +374,35 @@ def test_failure_finish_persists_reason(tmp_path):
     stored = dispatch_store.get_dispatch_attempt(database, attempt_id=created["attempt_id"])
     assert stored["status"] == "Failed"
     assert stored["failure_reason"] == "pytest failed"
+
+
+
+def test_dispatch_store_cli_create_list_and_cancel(tmp_path, capsys):
+    database = tmp_path / "factory.sqlite3"
+    item, _, contract = build_dispatch(database)
+    contract_file = tmp_path / "dispatch.json"
+    contract_file.write_text(json.dumps(contract), encoding="utf-8")
+
+    assert main([
+        "--db", str(database), "dispatch", "create",
+        "--file", str(contract_file),
+    ]) == 0
+    created = json.loads(capsys.readouterr().out)
+    attempt_id = created["attempt_id"]
+    assert created["status"] == "Created"
+
+    assert main([
+        "--db", str(database), "dispatch", "list",
+        "--work-item", item["work_item_id"],
+    ]) == 0
+    listed = json.loads(capsys.readouterr().out)
+    assert len(listed) == 1
+    assert listed[0]["attempt_id"] == attempt_id
+
+    assert main([
+        "--db", str(database), "dispatch", "cancel",
+        "--attempt-id", attempt_id,
+        "--reason", "Test cancellation",
+    ]) == 0
+    cancelled = json.loads(capsys.readouterr().out)
+    assert cancelled["status"] == "Cancelled"
