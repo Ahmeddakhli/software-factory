@@ -54,6 +54,7 @@ def test_successful_probe_uses_fixed_command_without_shell(monkeypatch):
     assert len(calls) == 3
     assert all("shell" not in call[1] or call[1]["shell"] is False for call in calls)
     assert all(call[1]["timeout"] == sandbox_preflight.TIMEOUT_SECONDS for call in calls)
+    assert all(call[1]["env"] == {"PATH": sandbox_preflight.os.defpath} for call in calls)
     assert all(call[0][-1] == "/bin/true" for call in calls)
     assert all(probe["available"] for probe in result["probes"].values())
     assert result["qualification_status"] == "not_qualified"
