@@ -204,6 +204,7 @@ def build_parser() -> argparse.ArgumentParser:
     delivery_authorize = delivery_commands.add_parser("authorize", help="Consume the exact approved Draft PR permission")
     delivery_authorize.add_argument("--id", required=True)
     delivery_authorize.add_argument("--approval-id", required=True)
+    delivery_authorize.add_argument("--artifact-root", type=Path, default=Path.home() / ".software-factory" / "artifacts")
     delivery_show = delivery_commands.add_parser("show", help="Inspect a delivery package")
     delivery_show.add_argument("--id", required=True)
     delivery_payload = delivery_commands.add_parser("payload", help="Generate a Draft PR payload without creating a PR")
@@ -460,7 +461,10 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.command == "delivery" and args.delivery_command == "authorize":
             result = authorize_delivery(
-                args.db, delivery_id=args.id, approval_id=args.approval_id
+                args.db,
+                delivery_id=args.id,
+                approval_id=args.approval_id,
+                artifact_root=args.artifact_root,
             )
             print(json.dumps(result, ensure_ascii=False, indent=2))
             return 0
