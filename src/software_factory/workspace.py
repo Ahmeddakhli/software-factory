@@ -169,7 +169,12 @@ class WorkspaceSnapshotBuilder:
             os.close(descriptor)
 
     def build(self, root: str | Path) -> WorkspaceSnapshot:
-        if os.name != "posix" or not hasattr(os, "O_NOFOLLOW") or not os.supports_dir_fd:
+        if (
+            os.name != "posix"
+            or not hasattr(os, "O_NOFOLLOW")
+            or os.open not in os.supports_dir_fd
+            or os.scandir not in os.supports_fd
+        ):
             raise WorkspaceSnapshotError("secure workspace snapshots require POSIX dir_fd and O_NOFOLLOW support")
         raw_root = Path(root).expanduser()
         try:
