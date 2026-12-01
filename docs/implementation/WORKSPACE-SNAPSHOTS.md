@@ -2,7 +2,7 @@
 
 ## Purpose
 
-`WorkspaceSnapshotBuilder` converts a trusted, already-checked-out project directory into a deterministic tar archive stored in the content-addressed `ArtifactStore`. It does not clone repositories, execute project code, extract archives, or connect to a sandbox.
+`WorkspaceSnapshotBuilder` converts a trusted, already-checked-out project directory into a deterministic gzip-compressed tar archive stored in the content-addressed `ArtifactStore`. It does not clone repositories, execute project code, extract archives, or connect to a sandbox.
 
 The snapshot exposes a bounded dispatch descriptor. `verify_workspace_artifact` retrieves the object from ArtifactStore, rechecks its SHA-256 and size, and checks the embedded manifest digest and metadata. Dispatch schema v1 accepts the descriptor and includes it in the canonical contract digest; dispatch approval scope also binds both the archive and manifest digests so an approved task cannot silently substitute another source snapshot. When a contract includes a workspace, `create_dispatch_attempt` requires the matching ArtifactStore and verifies the object before consuming any approval.
 
@@ -27,7 +27,7 @@ The exclusion list is intentionally conservative. A required dependency or file 
 - Requires an explicit allowed workspace root, POSIX descriptor-relative traversal, `O_NOFOLLOW`, and directory file descriptors; otherwise it fails closed. The filesystem root cannot be used as the allowlist.
 - Rejects root or nested symlinks, hardlinks, special files, path control characters, reserved manifest paths, and files that change while being read.
 - Uses `openat`-style descriptor-relative file and directory access to reduce path replacement races.
-- Enforces a default maximum of 20,000 files, 10 MiB per file, 100 MiB uncompressed total, and the configured ArtifactStore archive limit (25 MiB by default).
+- Enforces a default maximum of 20,000 files, 10 MiB per file, 100 MiB uncompressed file content, 200 MiB uncompressed tar stream, and 25 MiB compressed ArtifactStore archive.
 - Produces deterministic tar metadata and content hashes; no project file is executed.
 
 ## Example
