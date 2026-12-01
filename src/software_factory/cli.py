@@ -17,6 +17,7 @@ from software_factory.context import build_context, context_builder_status
 from software_factory.skills import skill_status, verify_inventory, write_inventory
 from software_factory.sandbox import inspect_sandbox_environment, sandbox_status, validate_report_file
 from software_factory.tool_gateway import tool_gateway_status
+from software_factory.azure_sessions import azure_session_status
 from software_factory.artifacts import ArtifactStore
 from software_factory.delivery import (
     authorize_delivery,
@@ -254,6 +255,10 @@ def build_parser() -> argparse.ArgumentParser:
     tool = commands.add_parser("tool", help="Inspect Tool Gateway capability enforcement")
     tool_commands = tool.add_subparsers(dest="tool_command", required=True)
     tool_commands.add_parser("status", help="Show capability token and execution boundaries")
+
+    azure_session = commands.add_parser("azure-session", help="Inspect Azure Dynamic Sessions readiness")
+    azure_session_commands = azure_session.add_subparsers(dest="azure_session_command", required=True)
+    azure_session_commands.add_parser("status", help="Show provider and pool readiness")
     return parser
 
 
@@ -613,6 +618,10 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.command == "tool" and args.tool_command == "status":
             print(json.dumps(tool_gateway_status(), ensure_ascii=False, indent=2))
+            return 0
+
+        if args.command == "azure-session" and args.azure_session_command == "status":
+            print(json.dumps(azure_session_status(), ensure_ascii=False, indent=2))
             return 0
 
         parser.error("Unsupported command")
