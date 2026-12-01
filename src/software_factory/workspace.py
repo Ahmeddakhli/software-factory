@@ -269,6 +269,10 @@ class WorkspaceSnapshotBuilder:
         finally:
             os.close(allowed_fd)
 
+    def exclusion_reason(self, relative_path: str, *, is_directory: bool) -> str | None:
+        """Expose the immutable default/project exclusion policy to source importers."""
+        return self._exclude_reason(relative_path, is_directory=is_directory)
+
     def build(self, root: str | Path, *, source_revision: str | None = None) -> WorkspaceSnapshot:
         if source_revision is not None and (
             not isinstance(source_revision, str)
