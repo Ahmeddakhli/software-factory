@@ -40,7 +40,7 @@ def add_file(archive, name, content, mode=0o644):
     archive.addfile(info, io.BytesIO(content))
 
 
-def create_git_archive(path, *, unsafe_symlink=False):
+def create_git_archive(path, *, unsafe_symlink=False, lfs_pointer=False, gitmodules=False):
     with tarfile.open(path, mode="w", format=tarfile.PAX_FORMAT) as archive:
         for name in ("public/", "vendor/"):
             info = tarfile.TarInfo(name)
@@ -51,6 +51,10 @@ def create_git_archive(path, *, unsafe_symlink=False):
         add_file(archive, "app.py", b"print('safe')\n", mode=0o755)
         add_file(archive, ".env", b"SECRET=should-not-be-snapshotted\n")
         add_file(archive, "private.pem", b"PRIVATE KEY")
+        if lfs_pointer:
+            add_file(archive, "assets/model.bin", b"version https://git-lfs.github.com/spec/v1\\noid sha256:" + b"0" * 64 + b"\\nsize 1024\\n")
+        if gitmodules:
+            add_file(archive, ".gitmodules", b"[submodule \"vendor/lib\"]\\n")
         add_file(archive, "vendor/autoload.php", b"<?php // generated")
         link = tarfile.TarInfo("public/storage" if not unsafe_symlink else "outside-link")
         link.type = tarfile.SYMTYPE
@@ -59,7 +63,7 @@ def create_git_archive(path, *, unsafe_symlink=False):
         archive.addfile(link)
 
 
-def setup_provider(tmp_path, monkeypatch, *, unsafe_symlink=False, resolved=COMMIT):
+def setup_provider(tmp_path, monkeypatch, *, unsafe_symlink=False, lfs_pointer=False, gitmodules=False, resolved=COMMIT):
     allowed_root = tmp_path / "workspaces"
     allowed_root.mkdir()
     artifact_store = ArtifactStore(tmp_path / "artifacts")
@@ -79,7 +83,12 @@ def setup_provider(tmp_path, monkeypatch, *, unsafe_symlink=False, resolved=COMM
             return subprocess.CompletedProcess(command, 0, stdout=(resolved + "\n").encode())
         elif "archive" in command:
             output = next(arg.split("=", 1)[1] for arg in command if arg.startswith("--output="))
-            create_git_archive(Path(output), unsafe_symlink=unsafe_symlink)
+            create_git_archive(
+                Path(output),
+                unsafe_symlink=unsafe_symlink,
+                lfs_pointer=lfs_pointer,
+                gitmodules=gitmodules,
+            )
         return subprocess.CompletedProcess(command, 0, stdout=b"")
 
     monkeypatch.setattr("software_factory.github_source.subprocess.run", fake_run)
@@ -321,3 +330,18 @@ def test_github_app_provider_rejects_write_permissions_and_redirect_responses():
     )
     with pytest.raises(GitHubSourceError, match="request was rejected"):
         redirecting.get_token("Ahmeddakhli/TransitX")
+
+
+@pytest.mark.parametrize(
+    "flags,message",
+    [
+        ({"lfs_pointer": True}, "Git LFS pointer"),
+        ({"gitmodules": True}, "Git submodules"),
+    ],
+)
+def test_github_source_provider_rejects_unmaterialized_source_features(
+    tmp_path, monkeypatch, flags, message
+):
+    provider, builder, _, _, _ = setup_provider(tmp_path, monkeypatch, **flags)
+    with pytest.raises(GitHubSourceError, match=message):
+        provider.fetch_snapshot("Ahmeddakhli/TransitX", COMMIT, builder)
