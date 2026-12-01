@@ -76,12 +76,13 @@ def setup_provider(tmp_path, monkeypatch, *, unsafe_symlink=False, lfs_pointer=F
     )
     commands = []
 
-    def fake_run(command, **kwargs):
+    def fake_popen(command, **kwargs):
         commands.append((command, kwargs))
+        stdout = b""
         if "clone" in command:
             Path(command[-1]).mkdir()
         elif "rev-parse" in command:
-            return subprocess.CompletedProcess(command, 0, stdout=(resolved + "\n").encode())
+            stdout = (resolved + "\n").encode()
         elif "archive" in command:
             output = next(arg.split("=", 1)[1] for arg in command if arg.startswith("--output="))
             create_git_archive(
@@ -90,9 +91,20 @@ def setup_provider(tmp_path, monkeypatch, *, unsafe_symlink=False, lfs_pointer=F
                 lfs_pointer=lfs_pointer,
                 gitmodules=gitmodules,
             )
-        return subprocess.CompletedProcess(command, 0, stdout=b"")
 
-    monkeypatch.setattr("software_factory.github_source.subprocess.run", fake_run)
+        class FakeProcess:
+            pid = 12345
+            returncode = 0
+
+            def communicate(self, timeout=None):
+                return stdout, b""
+
+            def poll(self):
+                return self.returncode
+
+        return FakeProcess()
+
+    monkeypatch.setattr("software_factory.github_source.subprocess.Popen", fake_popen)
     return provider, builder, artifact_store, tokens, commands
 
 
@@ -150,6 +162,9 @@ def test_github_source_provider_fetches_commit_and_filters_secrets_before_snapsh
     assert "https://github.com/Ahmeddakhli/TransitX.git" in clone_command
     assert TOKEN not in " ".join(clone_command)
     assert clone_kwargs["shell"] is False
+    assert clone_kwargs["start_new_session"] is True
+    assert clone_kwargs["close_fds"] is True
+    assert callable(clone_kwargs["preexec_fn"])
     env = clone_kwargs["env"]
     assert env["GIT_CONFIG_KEY_0"] == "http.https://github.com/.extraheader"
     assert TOKEN not in env["GIT_CONFIG_VALUE_0"]
@@ -199,17 +214,29 @@ def test_github_source_provider_rejects_repository_archive_over_limit(tmp_path, 
         max_source_archive_bytes=1,
     )
 
-    def fake_run(command, **kwargs):
+    def fake_popen(command, **kwargs):
+        stdout = b""
         if "clone" in command:
             Path(command[-1]).mkdir()
         elif "rev-parse" in command:
-            return subprocess.CompletedProcess(command, 0, stdout=(COMMIT + "\n").encode())
+            stdout = (COMMIT + "\n").encode()
         elif "archive" in command:
             output = next(arg.split("=", 1)[1] for arg in command if arg.startswith("--output="))
             create_git_archive(Path(output))
-        return subprocess.CompletedProcess(command, 0, stdout=b"")
 
-    monkeypatch.setattr("software_factory.github_source.subprocess.run", fake_run)
+        class FakeProcess:
+            pid = 12345
+            returncode = 0
+
+            def communicate(self, timeout=None):
+                return stdout, b""
+
+            def poll(self):
+                return self.returncode
+
+        return FakeProcess()
+
+    monkeypatch.setattr("software_factory.github_source.subprocess.Popen", fake_popen)
     with pytest.raises(GitHubSourceError, match="archive exceeds"):
         provider.fetch_snapshot("Ahmeddakhli/TransitX", COMMIT, builder)
 
@@ -437,3 +464,66 @@ def test_github_app_provider_can_issue_checks_only_read_token():
         "repositories": ["TransitX"],
         "permissions": {"checks": "read"},
     }
+
+
+def test_git_source_runner_enforces_per_file_size_limit(tmp_path):
+    import os
+
+    fake_git = tmp_path / "fake-git"
+    output = tmp_path / "oversized.pack"
+    fake_git.write_text(
+        "#!/usr/bin/env python3\\n"
+        "import os\\n"
+        "with open(os.environ['TEST_OUTPUT'], 'wb') as stream:\\n"
+        "    stream.write(b'x' * 4096)\\n",
+        encoding="utf-8",
+    )
+    fake_git.chmod(0o755)
+    provider = GitHubRepositorySourceProvider(
+        FakeTokenProvider(),
+        allowed_repositories={"Ahmeddakhli/TransitX"},
+        git_executable=str(fake_git),
+        timeout_seconds=5,
+        max_source_archive_bytes=1024,
+    )
+
+    with pytest.raises(GitHubSourceError, match="failed"):
+        provider._run_git(
+            ["ignored"],
+            cwd=tmp_path,
+            env={"PATH": os.environ.get("PATH", ""), "TEST_OUTPUT": str(output)},
+            operation="bounded output",
+        )
+
+    assert output.stat().st_size <= 1024
+
+
+def test_git_source_runner_kills_process_group_on_timeout(tmp_path):
+    import os
+    import time
+
+    fake_git = tmp_path / "fake-git"
+    fake_git.write_text(
+        "#!/bin/sh\\n"
+        "sleep 20 &\\n"
+        "wait\\n",
+        encoding="utf-8",
+    )
+    fake_git.chmod(0o755)
+    provider = GitHubRepositorySourceProvider(
+        FakeTokenProvider(),
+        allowed_repositories={"Ahmeddakhli/TransitX"},
+        git_executable=str(fake_git),
+        timeout_seconds=1,
+        max_source_archive_bytes=1024 * 1024,
+    )
+
+    started = time.monotonic()
+    with pytest.raises(GitHubSourceError, match="timed out"):
+        provider._run_git(
+            ["ignored"],
+            cwd=tmp_path,
+            env={"PATH": os.environ.get("PATH", "")},
+            operation="timeout cleanup",
+        )
+    assert time.monotonic() - started < 5
