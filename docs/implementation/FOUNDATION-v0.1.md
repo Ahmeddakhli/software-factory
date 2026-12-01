@@ -3,7 +3,7 @@
 **Status:** Initial implementation slice; not the complete Software Factory  
 **Runtime:** Python 3.12+  
 **Persistence:** SQLite (WAL, foreign keys, busy timeout, versioned migrations)  
-**Execution:** Intake and registry only; no coding Worker is enabled
+**Execution:** Intake, registry, and lifecycle control; no coding Worker is enabled
 
 ## Included behavior
 
