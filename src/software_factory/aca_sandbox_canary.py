@@ -258,6 +258,8 @@ class AcaSandboxGACanary:
         sandbox_created = False
         policy_summary: dict[str, Any] | None = None
         policy_verified = False
+        cpu: str | None = None
+        memory: str | None = None
         probe: dict[str, Any] | None = None
         resource_observation: dict[str, Any] = {"cpu": None, "memory": None}
         errors: list[str] = []
@@ -274,7 +276,6 @@ class AcaSandboxGACanary:
             image_id = _get(image, "id")
             if not isinstance(image_id, str) or not image_id:
                 raise AcaSandboxCanaryError("ACA did not return a disk image ID")
-            disk_created = True
             image_detail = self.group_client.get_disk_image(image_id)
             image_state = str(_get(image_detail, "status", "state", default="")).split(".")[-1]
             image_base = _get(image_detail, "image", "base", default=None)
@@ -291,8 +292,10 @@ class AcaSandboxGACanary:
             sandbox_id = _get(sandbox, "id")
             if not isinstance(sandbox_id, str) or not sandbox_id:
                 raise AcaSandboxCanaryError("ACA did not return a sandbox ID")
-            sandbox_created = True
-            resource_observation = _resource_observation(sandbox)
+            try:
+                resource_observation = _resource_observation(sandbox)
+            except Exception:
+                errors.append("sandbox_resource_observation_failed")
 
             policy = self.egress_policy_factory(
                 default_action="Deny",
@@ -340,6 +343,8 @@ class AcaSandboxGACanary:
                     )
                 except Exception as error:
                     errors.append("sandbox_list_" + type(error).__name__)
+            else:
+                cleanup["sandbox_absent"] = True
             if image_id:
                 try:
                     if cleanup["sandbox_absent"]:
@@ -349,6 +354,8 @@ class AcaSandboxGACanary:
                         errors.append("disk_image_retained_because_sandbox_may_still_exist")
                 except Exception as error:
                     errors.append("disk_image_delete_" + type(error).__name__)
+            else:
+                cleanup["image_absent"] = True
             if image_id and cleanup["sandbox_absent"]:
                 try:
                     cleanup["image_absent"] = not _contains_id(
@@ -407,7 +414,7 @@ class AcaSandboxGACanary:
                 "evidence": {"sandbox_resources": resource_observation, "cgroup_limits": probe.get("cgroup_limits") if isinstance(probe, dict) else None},
             },
             "network_egress_denied": {
-                "status": "Passed" if network_passed else ("Failed" if policy_summary is not None or probe is not None else "NotRun"),
+                "status": "Passed" if network_passed else ("Failed" if sandbox_id is not None else "NotRun"),
                 "evidence": {"policy": policy_summary, "policy_verified": policy_verified, "network_probes": probe.get("network_probes") if isinstance(probe, dict) else None},
             },
             "policy_integrity": {
@@ -419,7 +426,7 @@ class AcaSandboxGACanary:
                 "evidence": {"before": protected_before, "after": protected_after, "untrusted_code_executed": False},
             },
             "cleanup": {
-                "status": "Passed" if cleanup["sandbox_deleted"] and cleanup["sandbox_absent"] and cleanup["image_deleted"] and cleanup["image_absent"] else "Failed",
+                "status": "Passed" if cleanup["sandbox_absent"] and cleanup["image_absent"] and (not sandbox_id or cleanup["sandbox_deleted"]) and (not image_id or cleanup["image_deleted"]) else "Failed",
                 "evidence": cleanup,
             },
         }
