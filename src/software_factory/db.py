@@ -265,6 +265,7 @@ _MIGRATIONS = {
     CREATE TABLE delivery_packages (
         delivery_id TEXT PRIMARY KEY,
         work_item_id TEXT NOT NULL REFERENCES work_items(work_item_id),
+        work_item_version INTEGER NOT NULL CHECK (work_item_version >= 0),
         attempt_id TEXT NOT NULL REFERENCES dispatch_attempts(attempt_id),
         verification_id TEXT NOT NULL REFERENCES verification_runs(verification_id),
         review_id TEXT NOT NULL REFERENCES review_runs(review_id),
