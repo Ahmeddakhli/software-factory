@@ -165,7 +165,7 @@ def test_load_contract_reports_invalid_json(tmp_path):
 
 def test_contract_rejects_nul_bytes_in_process_arguments():
     data = valid_contract()
-    data["capabilities"]["process"]["allowed_argv"] = [["python", "bad\\x00argument"]]
+    data["capabilities"]["process"]["allowed_argv"] = [["python", "bad\x00argument"]]
 
     with pytest.raises(DispatchContractError, match="non-empty strings"):
         validate_dispatch_contract(data)
