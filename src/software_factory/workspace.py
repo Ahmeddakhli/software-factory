@@ -521,10 +521,13 @@ def verify_workspace_artifact(
     }
     if not isinstance(artifact_store, ArtifactStore):
         raise WorkspaceSnapshotError("artifact_store must be an ArtifactStore")
-    if not isinstance(descriptor, dict) or frozenset(descriptor) not in {
+    allowed_descriptor_keys = {
         frozenset(expected_keys),
         frozenset(expected_keys | {"source_revision"}),
-    }:
+        frozenset(expected_keys | {"source_repository"}),
+        frozenset(expected_keys | {"source_revision", "source_repository"}),
+    }
+    if not isinstance(descriptor, dict) or frozenset(descriptor) not in allowed_descriptor_keys:
         raise WorkspaceSnapshotError("workspace artifact descriptor has an invalid schema")
 
     artifact_digest = descriptor["artifact_digest"]
@@ -533,6 +536,9 @@ def verify_workspace_artifact(
     file_count = descriptor["file_count"]
     uncompressed_size = descriptor["uncompressed_size_bytes"]
     source_revision = descriptor.get("source_revision")
+    source_repository = descriptor.get("source_repository")
+    if "source_repository" in descriptor and source_repository is None:
+        raise WorkspaceSnapshotError("workspace source repository must not be null")
     if "source_revision" in descriptor and source_revision is None:
         raise WorkspaceSnapshotError("workspace source revision must not be null")
     if not isinstance(artifact_digest, str) or not re.fullmatch(r"[0-9a-f]{64}", artifact_digest):
@@ -550,6 +556,12 @@ def verify_workspace_artifact(
         or not re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", source_revision)
     ):
         raise WorkspaceSnapshotError("workspace source revision is invalid")
+    if source_repository is not None and (
+        not isinstance(source_repository, str)
+        or not _SOURCE_REPOSITORY.fullmatch(source_repository)
+        or any(part in {".", ".."} for part in source_repository.split("/"))
+    ):
+        raise WorkspaceSnapshotError("workspace source repository is invalid")
 
     try:
         archive_bytes = artifact_store.get_bytes(artifact_digest)
@@ -595,7 +607,7 @@ def verify_workspace_artifact(
         raise WorkspaceSnapshotError("workspace archive manifest is invalid JSON") from error
     if (
         not isinstance(manifest, dict)
-        or set(manifest) != ({"schema_version", "format", "files", "file_count", "uncompressed_size_bytes", "excluded_count", "excluded_reason_counts"} | ({"source_revision"} if source_revision is not None else set()))
+        or set(manifest) != ({"schema_version", "format", "files", "file_count", "uncompressed_size_bytes", "excluded_count", "excluded_reason_counts"} | ({"source_revision"} if source_revision is not None else set()) | ({"source_repository"} if source_repository is not None else set()))
         or type(manifest.get("schema_version")) is not int
         or manifest["schema_version"] != 1
         or manifest.get("format") != "software-factory-workspace"
@@ -614,6 +626,8 @@ def verify_workspace_artifact(
         raise WorkspaceSnapshotError("workspace manifest metadata does not match the dispatch descriptor")
     if source_revision is not None and manifest.get("source_revision") != source_revision:
         raise WorkspaceSnapshotError("workspace source revision does not match the dispatch descriptor")
+    if source_repository is not None and manifest.get("source_repository") != source_repository:
+        raise WorkspaceSnapshotError("workspace source repository does not match the dispatch descriptor")
     return archive_bytes
 
 
