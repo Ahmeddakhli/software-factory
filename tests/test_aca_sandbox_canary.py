@@ -594,7 +594,9 @@ def test_owner_signed_image_attestation_rejects_stale_timestamp_and_unsafe_key_p
 def test_sdk_client_factory_uses_region_endpoint_and_scoped_clients(monkeypatch):
     import sys
     import types
+    import software_factory.aca_sandbox_canary as canary_module
 
+    monkeypatch.setattr(canary_module, "package_version", lambda name: "0.1.0b4")
     calls = []
     azure = types.ModuleType("azure")
     azure.__path__ = []
