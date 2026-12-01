@@ -110,7 +110,7 @@ class WorkspaceSnapshotBuilder:
             if not isinstance(value, str) or not value:
                 raise WorkspaceSnapshotError("additional exclude paths must be non-empty strings")
             path = PurePosixPath(value)
-            if path.is_absolute() or ".." in path.parts or "\\" in value or _CONTROL_CHARS.search(value):
+            if path.is_absolute() or value in {".", ".."} or ".." in path.parts or "\\" in value or _CONTROL_CHARS.search(value):
                 raise WorkspaceSnapshotError(f"unsafe additional exclude path: {value!r}")
             normalized.add(path.as_posix().rstrip("/"))
         return tuple(sorted(normalized))
