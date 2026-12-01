@@ -70,7 +70,18 @@ runtime = GitHubActionsChecksRuntime(
 
 The runtime can be passed to `RuntimeSupervisor` as a verification adapter
 after the project PR and required workflows already exist. It does not trigger
-those workflows.
+those workflows. The same read-only operation is available from the CLI:
+
+```bash
+sf github checks \\
+  --repository Ahmeddakhli/TransitX \\
+  --commit FULL_IMMUTABLE_COMMIT_SHA \\
+  --required-check CI \\
+  --required-check PHPUnit \\
+  --allowed-repository Ahmeddakhli/TransitX \\
+  --timeout 900 \\
+  --poll-interval 5
+```
 
 ## Workflow requirements
 
