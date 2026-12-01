@@ -53,9 +53,9 @@ def create_git_archive(path, *, unsafe_symlink=False, lfs_pointer=False, gitmodu
         add_file(archive, ".env", b"SECRET=should-not-be-snapshotted\n")
         add_file(archive, "private.pem", b"PRIVATE KEY")
         if lfs_pointer:
-            add_file(archive, "assets/model.bin", b"version https://git-lfs.github.com/spec/v1\\noid sha256:" + b"0" * 64 + b"\\nsize 1024\\n")
+            add_file(archive, "assets/model.bin", b"version https://git-lfs.github.com/spec/v1\noid sha256:" + b"0" * 64 + b"\nsize 1024\n")
         if gitmodules:
-            add_file(archive, ".gitmodules", b"[submodule \"vendor/lib\"]\\n")
+            add_file(archive, ".gitmodules", b"[submodule \"vendor/lib\"]\n")
         add_file(archive, "vendor/autoload.php", b"<?php // generated")
         link = tarfile.TarInfo("public/storage" if not unsafe_symlink else "outside-link")
         link.type = tarfile.SYMTYPE
@@ -472,10 +472,10 @@ def test_git_source_runner_enforces_per_file_size_limit(tmp_path):
     fake_git = tmp_path / "fake-git"
     output = tmp_path / "oversized.pack"
     fake_git.write_text(
-        "#!/usr/bin/env python3\\n"
-        "import os\\n"
-        "with open(os.environ['TEST_OUTPUT'], 'wb') as stream:\\n"
-        "    stream.write(b'x' * 4096)\\n",
+        "#!/usr/bin/env python3\n"
+        "import os\n"
+        "with open(os.environ['TEST_OUTPUT'], 'wb') as stream:\n"
+        "    stream.write(b'x' * 4096)\n",
         encoding="utf-8",
     )
     fake_git.chmod(0o755)
@@ -504,9 +504,9 @@ def test_git_source_runner_kills_process_group_on_timeout(tmp_path):
 
     fake_git = tmp_path / "fake-git"
     fake_git.write_text(
-        "#!/bin/sh\\n"
-        "sleep 20 &\\n"
-        "wait\\n",
+        "#!/bin/sh\n"
+        "sleep 20 &\n"
+        "wait\n",
         encoding="utf-8",
     )
     fake_git.chmod(0o755)
