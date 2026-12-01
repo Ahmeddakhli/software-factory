@@ -347,6 +347,7 @@ def test_delivery_authorization_rejects_wrong_approval_and_changed_scope(tmp_pat
             database,
             delivery_id=package["delivery_id"],
             approval_id=str(uuid.uuid4()),
+            artifact_root=context["artifact_root"],
         )
 
     service.decide_approval(
@@ -365,6 +366,7 @@ def test_delivery_authorization_rejects_wrong_approval_and_changed_scope(tmp_pat
             database,
             delivery_id=package["delivery_id"],
             approval_id=package["approval_id"],
+            artifact_root=context["artifact_root"],
         )
 
 
