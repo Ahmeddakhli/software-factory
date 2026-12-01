@@ -117,12 +117,12 @@ class GitHubAppInstallationTokenProvider:
             from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
             private_key = serialization.load_pem_private_key(private_key_pem, password=None)
-            if not isinstance(private_key, rsa.RSAPrivateKey):
-                raise GitHubSourceError("GitHub App private key must be RSA")
         except ImportError as error:
             raise GitHubSourceError("install the Software Factory security extra to use GitHub App authentication") from error
         except (TypeError, ValueError) as error:
             raise GitHubSourceError("GitHub App private key PEM could not be loaded") from error
+        if not isinstance(private_key, rsa.RSAPrivateKey):
+            raise GitHubSourceError("GitHub App private key must be RSA")
 
         self.app_id = app_id
         self.installation_id = installation_id
