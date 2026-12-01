@@ -66,3 +66,27 @@ workspace, repository, Worker environment, or CI artifact. A signer should
 review the proof evidence and sign the canonical bytes returned by
 attestation_signing_payload(report). The report must then include the
 base64 signature and SHA-256 digest before its final report_digest is computed.
+
+
+### Owner attestor workflow
+
+The Factory can create an encrypted owner-held key outside the repository and
+pin its public key in the local trust store:
+
+    sf sandbox init-attestor
+
+After all required checks have Passed, the report has been reviewed, and its
+evidence is acceptable, the owner can sign it:
+
+    sf sandbox attest-report --file <qualification-report.json> --reviewed
+
+The command prompts for the private-key passphrase, confirms that the private
+key matches the pinned public key, refuses incomplete reports, and writes the
+signature atomically. The private key is encrypted and mode 0600; the key and
+trust store are kept under ~/.software-factory, not in the project workspace.
+
+An owner-generated key represents **owner approval**, not an independent
+third-party security audit. If policy requires independent attestation, pin a
+public key supplied out of band by that independent reviewer and do not use
+the owner key as a substitute. No key is generated automatically and no
+report is signed by a Worker.
