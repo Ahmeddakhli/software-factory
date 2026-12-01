@@ -38,6 +38,8 @@ class ModelProviderDescriptor:
             raise ValueError("is_local and available must be booleans")
         if type(self.supports_source_code) is not bool:
             raise ValueError("supports_source_code must be a boolean")
+        if isinstance(self.eligible_classifications, list):
+            object.__setattr__(self, "eligible_classifications", tuple(self.eligible_classifications))
         if not isinstance(self.eligible_classifications, tuple) or any(
             not isinstance(item, str) or item not in _CLASSIFICATIONS
             for item in self.eligible_classifications
