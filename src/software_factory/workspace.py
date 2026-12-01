@@ -24,6 +24,7 @@ _MAX_DISPATCH_FILES = 20_000
 _MAX_DISPATCH_FILE_BYTES = 10 * 1024 * 1024
 _MAX_DISPATCH_TOTAL_BYTES = 100 * 1024 * 1024
 _MAX_DISPATCH_ARCHIVE_BYTES = 25 * 1024 * 1024
+_MAX_WORKSPACE_MANIFEST_BYTES = 4 * 1024 * 1024
 
 _DEFAULT_EXCLUDED_DIRS = frozenset(
     {
@@ -390,6 +391,8 @@ class WorkspaceSnapshotBuilder:
         manifest_bytes = json.dumps(
             manifest, sort_keys=True, separators=(",", ":"), ensure_ascii=False
         ).encode("utf-8")
+        if len(manifest_bytes) > _MAX_WORKSPACE_MANIFEST_BYTES:
+            raise WorkspaceSnapshotError("workspace manifest exceeds configured size limit")
         manifest_digest = hashlib.sha256(manifest_bytes).hexdigest()
 
         buffer = io.BytesIO()
@@ -486,14 +489,14 @@ def verify_workspace_artifact(
             ):
                 raise WorkspaceSnapshotError("workspace archive member list does not match its descriptor")
             manifest_member = members[-1]
-            if not manifest_member.isfile() or manifest_member.mode != 0o644 or manifest_member.size > 4 * 1024 * 1024:
+            if not manifest_member.isfile() or manifest_member.mode != 0o644 or manifest_member.size > _MAX_WORKSPACE_MANIFEST_BYTES:
                 raise WorkspaceSnapshotError("workspace archive manifest member is invalid")
             stream = archive.extractfile(manifest_member)
             if stream is None:
                 raise WorkspaceSnapshotError("workspace archive manifest cannot be read")
             with stream:
                 manifest_bytes = stream.read(4 * 1024 * 1024 + 1)
-            if len(manifest_bytes) != manifest_member.size or len(manifest_bytes) > 4 * 1024 * 1024:
+            if len(manifest_bytes) != manifest_member.size or len(manifest_bytes) > _MAX_WORKSPACE_MANIFEST_BYTES:
                 raise WorkspaceSnapshotError("workspace archive manifest exceeds its size limit")
     except WorkspaceSnapshotError:
         raise
