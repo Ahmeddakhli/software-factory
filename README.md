@@ -16,6 +16,7 @@ The first executable foundation is available as a Python 3.12+ CLI:
 - Validate digest-bound Worker dispatch contracts without executing project code.
 - Persist idempotent dispatch attempts with one-time approvals, leases, fencing, and cancellation.
 - Coordinate fixture-only execution through a Runtime Supervisor while the real local sandbox remains disabled.
+- Record append-only per-criterion verification evidence while keeping fixture results untrusted.
 - Record append-only domain events for project registration, WorkItem creation and status changes, and approval decisions.
 - Run the automated test suite in GitHub Actions.
 
@@ -26,6 +27,7 @@ See [Policy resolver](docs/implementation/POLICY-RESOLVER.md) for deny-always-wi
 See [Dispatch contract](docs/implementation/DISPATCH-CONTRACT.md) for the Worker handoff schema and execution boundaries.
 See [Dispatch attempts](docs/implementation/DISPATCH-ATTEMPTS.md) for idempotency, lease, fencing, and cancellation semantics.
 See [Runtime supervisor](docs/implementation/RUNTIME-SUPERVISOR.md) for fixture-only operation and the G-A execution gate.
+See [Verification evidence](docs/implementation/VERIFICATION-EVIDENCE.md) for per-criterion evidence and the trusted delivery gate.
 
 ## Development with GitHub Codespaces
 

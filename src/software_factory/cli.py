@@ -12,6 +12,12 @@ from software_factory.manifest import diagnose_manifest, load_manifest
 from software_factory.policy import load_policy, resolve_policy
 from software_factory.dispatch import load_dispatch_contract
 from software_factory.runtime import runtime_status
+from software_factory.verification import (
+    list_verifications,
+    record_fixture_verification,
+    verification_gate,
+    verifier_status,
+)
 from software_factory.dispatch_store import (
     cancel_dispatch_attempt,
     create_dispatch_attempt,
@@ -127,6 +133,23 @@ def build_parser() -> argparse.ArgumentParser:
     runtime = commands.add_parser("runtime", help="Inspect available execution runtimes")
     runtime_commands = runtime.add_subparsers(dest="runtime_command", required=True)
     runtime_commands.add_parser("status", help="Show runtime qualification status")
+
+    verify = commands.add_parser("verify", help="Record or inspect verification evidence")
+    verify_commands = verify.add_subparsers(dest="verify_command", required=True)
+    verify_fixture = verify_commands.add_parser(
+        "fixture", help="Record explicitly untrusted fixture evidence"
+    )
+    verify_fixture.add_argument("--attempt-id", required=True)
+    verify_fixture.add_argument("--file", type=Path, required=True)
+    verify_list = verify_commands.add_parser(
+        "list", help="List verification evidence for a WorkItem"
+    )
+    verify_list.add_argument("--work-item", required=True)
+    verify_gate = verify_commands.add_parser(
+        "gate", help="Inspect the trusted verification delivery gate"
+    )
+    verify_gate.add_argument("--work-item", required=True)
+    verify_commands.add_parser("status", help="Show trusted verifier qualification status")
     return parser
 
 
@@ -297,6 +320,29 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.command == "runtime" and args.runtime_command == "status":
             print(json.dumps(runtime_status(), ensure_ascii=False, indent=2))
+            return 0
+
+        if args.command == "verify" and args.verify_command == "fixture":
+            with args.file.open("r", encoding="utf-8") as stream:
+                results = json.load(stream)
+            report = record_fixture_verification(
+                args.db, attempt_id=args.attempt_id, results=results
+            )
+            print(json.dumps(report, ensure_ascii=False, indent=2))
+            return 0
+
+        if args.command == "verify" and args.verify_command == "list":
+            report = list_verifications(args.db, work_item_id=args.work_item)
+            print(json.dumps(report, ensure_ascii=False, indent=2))
+            return 0
+
+        if args.command == "verify" and args.verify_command == "gate":
+            report = verification_gate(args.db, work_item_id=args.work_item)
+            print(json.dumps(report, ensure_ascii=False, indent=2))
+            return 0
+
+        if args.command == "verify" and args.verify_command == "status":
+            print(json.dumps(verifier_status(), ensure_ascii=False, indent=2))
             return 0
 
         parser.error("Unsupported command")
