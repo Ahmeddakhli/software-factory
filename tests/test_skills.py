@@ -163,3 +163,17 @@ def test_skill_cli_returns_nonzero_on_inventory_drift(tmp_path, capsys):
     ]) == 1
     report = json.loads(capsys.readouterr().out)
     assert report["valid"] is False
+
+
+
+def test_inventory_output_rejects_dangling_symlink(tmp_path):
+    project = tmp_path / "project"
+    project.mkdir()
+    output = tmp_path / "inventory.json"
+    try:
+        output.symlink_to(tmp_path / "missing-target.json")
+    except OSError:
+        pytest.skip("symlinks are not available on this runner")
+
+    with pytest.raises(SkillInventoryError, match="must not be a symlink"):
+        write_inventory(project, output)
