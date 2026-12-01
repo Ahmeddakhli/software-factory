@@ -330,8 +330,10 @@ def safe_extract_workspace_archive(
         raise
     temporary_name = f".{target.name}.tmp-{uuid.uuid4().hex}"
     temporary_fd: int | None = None
+    temporary_created = False
     try:
         os.mkdir(temporary_name, mode=0o700, dir_fd=parent_fd)
+        temporary_created = True
         directory_flags = (
             os.O_RDONLY
             | getattr(os, "O_DIRECTORY", 0)
@@ -357,10 +359,11 @@ def safe_extract_workspace_archive(
         if temporary_fd is not None:
             os.close(temporary_fd)
             temporary_fd = None
-        try:
-            shutil.rmtree(parent / temporary_name)
-        except FileNotFoundError:
-            pass
+        if temporary_created:
+            try:
+                shutil.rmtree(parent / temporary_name)
+            except FileNotFoundError:
+                pass
         if isinstance(error, WorkspaceExtractionError):
             raise
         raise WorkspaceExtractionError("workspace extraction failed") from error
