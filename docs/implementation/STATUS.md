@@ -18,8 +18,8 @@ The implementation currently encodes the transition graph proposed in Blueprint 
 
 ## Verification status
 
-- Tests are committed but have **not** been executed in this authoring environment.
-- CI is configured to run on branch pushes and pull requests. The PR check must be observed before this slice is considered verified.
+- The four committed unit tests were executed against an exact local mirror of the committed package/test contents: **4 passed** under Python 3.13.5.
+- The CI workflow is configured for Python 3.12, but GitHub has not yet reported a workflow run or check status for this PR. Python 3.12 CI remains pending.
 - No sandbox, model provider, coding-agent, or real-project execution has been enabled.
 - No external project repository has been modified.
 
