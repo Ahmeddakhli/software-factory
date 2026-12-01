@@ -9,13 +9,16 @@ ceiling. A partial report is never treated as G-A qualification.
 from __future__ import annotations
 
 import base64
+import binascii
 import hashlib
 import json
 import os
+import re
 import socket
 import stat
 import time
 import uuid
+from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any, Callable
@@ -24,9 +27,216 @@ from software_factory.aca_sandbox_plan import validate_aca_sandbox_plan
 from software_factory.artifacts import ArtifactStore
 from software_factory.sandbox import (
     REQUIRED_CHECKS,
+    TrustedEd25519AttestationVerifier,
     build_proof_report,
     collect_host_fingerprint,
 )
+
+
+def _unique_json_pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate JSON key")
+        result[key] = value
+    return result
+
+
+def image_attestation_signing_payload(attestation: dict[str, Any]) -> bytes:
+    if not isinstance(attestation, dict):
+        raise ValueError("image attestation must be an object")
+    unsigned = dict(attestation)
+    signature = unsigned.get("attestation")
+    if not isinstance(signature, dict):
+        raise ValueError("image attestation signature metadata is missing")
+    unsigned["attestation"] = {
+        "signer_id": signature.get("signer_id"),
+        "algorithm": signature.get("algorithm"),
+    }
+    return _canonical(unsigned)
+
+
+def sign_image_attestation(
+    *,
+    image_reference: str,
+    image_digest: str,
+    repository: str,
+    workflow: str,
+    commit_sha: str,
+    run_id: str,
+    signer_id: str,
+    private_key_path: str | Path,
+    created_at: str | None = None,
+) -> dict[str, Any]:
+    """Create an owner-reviewed Ed25519 attestation for one exact OCI digest."""
+    key_path = Path(private_key_path).expanduser()
+    if key_path.is_symlink() or not key_path.is_file() or key_path.stat().st_size > 16 * 1024:
+        raise AcaSandboxCanaryError("image attestation private key must be a small regular file")
+    key_stat = key_path.stat()
+    parent_stat = key_path.parent.stat()
+    if (
+        stat.S_IMODE(key_stat.st_mode) & 0o077
+        or stat.S_IMODE(parent_stat.st_mode) & 0o022
+        or (hasattr(os, "geteuid") and key_stat.st_uid != os.geteuid())
+    ):
+        raise AcaSandboxCanaryError("image attestation private key permissions or ownership are unsafe")
+    if not re.fullmatch(r"^[a-z0-9][a-z0-9.-]*(?::[0-9]{1,5})?/[a-z0-9._/-]+@sha256:[0-9a-f]{64}$", image_reference):
+        raise AcaSandboxCanaryError("image reference must be a credential-free digest-pinned OCI reference")
+    if not re.fullmatch(r"sha256:[0-9a-f]{64}", image_digest) or not image_reference.endswith("@" + image_digest):
+        raise AcaSandboxCanaryError("image digest does not match the OCI reference")
+    if (
+        not isinstance(repository, str)
+        or not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repository)
+        or not isinstance(workflow, str)
+        or not workflow.startswith(".github/workflows/")
+        or ".." in workflow
+        or not isinstance(commit_sha, str)
+        or not re.fullmatch(r"[0-9a-f]{40,64}", commit_sha)
+        or not isinstance(run_id, str)
+        or not run_id.isdigit()
+        or not isinstance(signer_id, str)
+        or not re.fullmatch(r"[A-Za-z0-9._:-]{1,128}", signer_id)
+    ):
+        raise AcaSandboxCanaryError("image attestation builder or signer metadata is invalid")
+    timestamp = created_at or datetime.now(timezone.utc).isoformat()
+    try:
+        parsed = datetime.fromisoformat(timestamp.replace("Z", "+00:00"))
+    except (AttributeError, ValueError) as error:
+        raise AcaSandboxCanaryError("image attestation timestamp must be ISO-8601") from error
+    if parsed.tzinfo is None:
+        raise AcaSandboxCanaryError("image attestation timestamp must include a timezone")
+
+    try:
+        from cryptography.hazmat.primitives import serialization
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        private_key = serialization.load_pem_private_key(key_path.read_bytes(), password=None)
+    except ImportError as error:
+        raise AcaSandboxCanaryError("image attestation signing requires the optional security dependency") from error
+    except (ValueError, TypeError) as error:
+        raise AcaSandboxCanaryError("image attestation private key is invalid") from error
+    if not isinstance(private_key, Ed25519PrivateKey):
+        raise AcaSandboxCanaryError("image attestation key must be Ed25519")
+
+    unsigned = {
+        "schema_version": 1,
+        "image_reference": image_reference,
+        "image_digest": image_digest,
+        "builder": {
+            "repository": repository,
+            "workflow": workflow,
+            "commit_sha": commit_sha,
+            "run_id": run_id,
+        },
+        "created_at": timestamp,
+        "attestation": {"signer_id": signer_id, "algorithm": "Ed25519"},
+    }
+    signature = private_key.sign(image_attestation_signing_payload(unsigned))
+    signed = dict(unsigned)
+    signed["attestation"] = {
+        "signer_id": signer_id,
+        "algorithm": "Ed25519",
+        "signature": base64.b64encode(signature).decode("ascii"),
+        "signature_digest": hashlib.sha256(signature).hexdigest(),
+    }
+    return signed
+
+
+class OwnerSignedImageAttestationVerifier:
+    """Verify owner-reviewed image attestations against a pinned Ed25519 trust store."""
+
+    def __init__(
+        self,
+        *,
+        attestation_path: str | Path,
+        trust_store: TrustedEd25519AttestationVerifier,
+        expected_repository: str,
+        expected_workflow: str,
+    ) -> None:
+        if (
+            not isinstance(trust_store, TrustedEd25519AttestationVerifier)
+            or not isinstance(expected_repository, str)
+            or not isinstance(expected_workflow, str)
+            or not expected_repository
+            or not expected_workflow.startswith(".github/workflows/")
+        ):
+            raise ValueError("trusted Ed25519 store and exact builder repository/workflow are required")
+        self.attestation_path = Path(attestation_path).expanduser()
+        self.trust_store = trust_store
+        self.expected_repository = expected_repository
+        self.expected_workflow = expected_workflow
+
+    def verify(self, image_reference: str, image_digest: str) -> dict[str, Any]:
+        path = self.attestation_path
+        if path.is_symlink() or not path.is_file() or path.stat().st_size > 64 * 1024:
+            raise AcaSandboxCanaryError("image attestation must be a small regular file")
+        try:
+            raw = path.read_text(encoding="utf-8")
+            item = json.loads(raw, object_pairs_hook=_unique_json_pairs)
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError) as error:
+            raise AcaSandboxCanaryError("image attestation file is unreadable or invalid JSON") from error
+        if not isinstance(item, dict) or set(item) != {
+            "schema_version", "image_reference", "image_digest", "builder", "created_at", "attestation",
+        }:
+            raise AcaSandboxCanaryError("image attestation schema is invalid")
+        builder = item["builder"]
+        attestation = item["attestation"]
+        if (
+            type(item["schema_version"]) is not int
+            or item["schema_version"] != 1
+            or item["image_reference"] != image_reference
+            or item["image_digest"] != image_digest
+            or not isinstance(builder, dict)
+            or set(builder) != {"repository", "workflow", "commit_sha", "run_id"}
+            or builder.get("repository") != self.expected_repository
+            or builder.get("workflow") != self.expected_workflow
+            or not isinstance(builder.get("commit_sha"), str)
+            or not re.fullmatch(r"[0-9a-f]{40,64}", builder["commit_sha"])
+            or not isinstance(builder.get("run_id"), str)
+            or not builder["run_id"].isdigit()
+            or not isinstance(attestation, dict)
+            or set(attestation) != {"signer_id", "algorithm", "signature", "signature_digest"}
+            or attestation.get("algorithm") != "Ed25519"
+        ):
+            raise AcaSandboxCanaryError("image attestation does not match the expected builder and image")
+        try:
+            timestamp = datetime.fromisoformat(item["created_at"].replace("Z", "+00:00"))
+        except (AttributeError, ValueError) as error:
+            raise AcaSandboxCanaryError("image attestation timestamp is invalid") from error
+        now = datetime.now(timezone.utc)
+        if timestamp.tzinfo is None or (now - timestamp).total_seconds() < -300 or (now - timestamp).days > 30:
+            raise AcaSandboxCanaryError("image attestation is future-dated or stale")
+        signer_id = attestation["signer_id"]
+        public_key = self.trust_store.public_key_for(signer_id)
+        if public_key is None:
+            raise AcaSandboxCanaryError("image attestation signer is not trusted")
+        try:
+            signature = base64.b64decode(attestation["signature"], validate=True)
+        except (binascii.Error, ValueError) as error:
+            raise AcaSandboxCanaryError("image attestation signature encoding is invalid") from error
+        if (
+            len(signature) != 64
+            or hashlib.sha256(signature).hexdigest() != attestation["signature_digest"]
+        ):
+            raise AcaSandboxCanaryError("image attestation signature digest is invalid")
+        try:
+            from cryptography.exceptions import InvalidSignature
+            from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+            Ed25519PublicKey.from_public_bytes(public_key).verify(
+                signature, image_attestation_signing_payload(item)
+            )
+        except ImportError as error:
+            raise AcaSandboxCanaryError("image attestation verification requires the optional security dependency") from error
+        except (InvalidSignature, ValueError) as error:
+            raise AcaSandboxCanaryError("image attestation signature verification failed") from error
+        return {
+            "verified": True,
+            "subject_digest": image_digest,
+            "attestation_digest": hashlib.sha256(_canonical(item)).hexdigest(),
+            "signer_id": signer_id,
+            "builder_commit_sha": builder["commit_sha"],
+            "builder_workflow": builder["workflow"],
+            "builder_run_id": builder["run_id"],
+        }
 
 
 class AcaSandboxCanaryError(RuntimeError):
