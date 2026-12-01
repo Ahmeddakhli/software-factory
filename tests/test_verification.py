@@ -172,7 +172,7 @@ def test_fixture_verification_does_not_open_trusted_delivery_gate(tmp_path):
     )
 
     gate = verification_gate(database, work_item_id=item["work_item_id"])
-    assert gate["trusted_passed_for_current_version"] is False
+    assert gate["trusted_passed_for_current_phase"] is False
     assert gate["ready_for_independent_review"] is False
     assert gate["delivery_eligible"] is False
     assert gate["delivery_gate"] == "not_implemented"
@@ -361,17 +361,27 @@ def test_trusted_verification_gate_requires_current_version_and_successful_attem
         )
 
     gate = verification_gate(database, work_item_id=item["work_item_id"])
-    assert gate["trusted_passed_for_current_version"] is True
-    assert gate["ready_for_independent_review"] is True
+    assert gate["trusted_passed_for_current_phase"] is True
+    assert gate["ready_for_independent_review"] is False
     assert gate["delivery_eligible"] is False
 
     service.transition_work_item(
         database,
         work_item_id=item["work_item_id"],
-        target_status="InProgress",
+        target_status="InReview",
         expected_version=6,
     )
+    review_gate = verification_gate(database, work_item_id=item["work_item_id"])
+    assert review_gate["trusted_passed_for_current_phase"] is True
+    assert review_gate["ready_for_independent_review"] is True
+
+    service.transition_work_item(
+        database,
+        work_item_id=item["work_item_id"],
+        target_status="InProgress",
+        expected_version=7,
+    )
     stale_gate = verification_gate(database, work_item_id=item["work_item_id"])
-    assert stale_gate["trusted_passed_for_current_version"] is False
+    assert stale_gate["trusted_passed_for_current_phase"] is False
     assert stale_gate["ready_for_independent_review"] is False
     assert stale_gate["delivery_eligible"] is False
