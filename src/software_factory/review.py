@@ -54,7 +54,8 @@ def record_fixture_review(
             if not isinstance(path, str) or not path or len(path) > 512 or "\\" in path or "\x00" in path:
                 raise ValueError("finding path must be a safe relative POSIX path")
             parsed = PurePosixPath(path)
-            if parsed.is_absolute() or any(part in {"", ".", ".."} for part in parsed.parts):
+            raw_parts = path.split("/")
+            if parsed.is_absolute() or any(part in {"", ".", ".."} for part in raw_parts):
                 raise ValueError("finding path must not be absolute or traverse directories")
         line_start = finding["line_start"]
         line_end = finding["line_end"]
@@ -274,10 +275,20 @@ def review_gate(database_path: str | Path, *, work_item_id: str) -> dict[str, An
             raise ValueError(f"Unknown WorkItem: {work_item_id}")
         trusted = connection.execute(
             """
-            SELECT review_id, result_status, work_item_version, patch_digest
-            FROM review_runs
-            WHERE work_item_id = ? AND trusted = 1
-            ORDER BY created_at DESC, review_id DESC
+            SELECT rr.review_id, rr.result_status, rr.work_item_version, rr.patch_digest
+            FROM review_runs AS rr
+            JOIN verification_runs AS vr
+              ON vr.verification_id = rr.verification_id
+             AND vr.work_item_id = rr.work_item_id
+             AND vr.contract_digest = rr.contract_digest
+             AND vr.trusted = 1
+             AND vr.result_status = 'Passed'
+            JOIN dispatch_attempts AS da
+              ON da.attempt_id = rr.attempt_id
+             AND da.contract_digest = rr.contract_digest
+             AND da.status = 'Succeeded'
+            WHERE rr.work_item_id = ? AND rr.trusted = 1
+            ORDER BY rr.created_at DESC, rr.review_id DESC
             LIMIT 1
             """,
             (work_item_id,),
