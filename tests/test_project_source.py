@@ -4,7 +4,7 @@ import pytest
 
 from software_factory import service
 from software_factory.artifacts import ArtifactStore
-from software_factory.project_source import ProjectSourceResolver
+from software_factory.project_source import ProjectSourceError, ProjectSourceResolver
 from software_factory.workspace import WorkspaceSnapshotBuilder
 
 
@@ -12,8 +12,9 @@ COMMIT = "a" * 40
 
 
 class FakeSourceProvider:
-    def __init__(self, root):
+    def __init__(self, root, repository="Ahmeddakhli/TransitX"):
         self.root = root
+        self.repository = repository
         self.calls = []
 
     def fetch_snapshot(self, repository, commit_sha, workspace_builder):
@@ -21,10 +22,10 @@ class FakeSourceProvider:
         workspace = workspace_builder.build(
             self.root,
             source_revision=commit_sha,
-            source_repository="Ahmeddakhli/TransitX",
+            source_repository=self.repository,
         )
         return SimpleNamespace(
-            repository="Ahmeddakhli/TransitX",
+            repository=self.repository,
             commit_sha=commit_sha,
             workspace=workspace,
             to_dispatch_descriptor=workspace.to_dispatch_descriptor,
@@ -77,3 +78,28 @@ def test_project_source_resolver_rejects_unknown_project_before_provider_call(tm
         resolver.fetch_snapshot("missing", COMMIT)
 
     assert provider.calls == []
+
+
+def test_project_source_resolver_rejects_provider_repository_mismatch(tmp_path):
+    database = tmp_path / "factory.sqlite3"
+    service.initialize(database)
+    service.register_project(
+        database,
+        project_id="transitx",
+        name="TransitX",
+        repository="Ahmeddakhli/TransitX",
+    )
+    workspace_root = tmp_path / "workspaces"
+    workspace_root.mkdir()
+    source_root = workspace_root / "checkout"
+    source_root.mkdir()
+    (source_root / "app.py").write_text("print('not executed')", encoding="utf-8")
+    provider = FakeSourceProvider(source_root, repository="another-owner/other-repo")
+    builder = WorkspaceSnapshotBuilder(
+        ArtifactStore(tmp_path / "artifacts"),
+        allowed_root=workspace_root,
+    )
+    resolver = ProjectSourceResolver(database, provider, builder)
+
+    with pytest.raises(ProjectSourceError, match="different repository"):
+        resolver.fetch_snapshot("transitx", COMMIT)
