@@ -1,0 +1,470 @@
+"""Fail-closed, one-shot ACA Sandbox G-A evidence canary.
+
+This module never executes project or Worker code. It creates one disposable
+sandbox from a digest-pinned OCI image, applies and verifies deny-all egress,
+runs a fixed diagnostic probe, then deletes both sandbox and temporary image.
+Live use requires explicit per-call authorization and a caller-supplied spend
+ceiling. A partial report is never treated as G-A qualification.
+"""
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+import os
+import socket
+import stat
+import time
+import uuid
+from decimal import Decimal, InvalidOperation
+from pathlib import Path
+from typing import Any, Callable
+
+from software_factory.aca_sandbox_plan import validate_aca_sandbox_plan
+from software_factory.artifacts import ArtifactStore
+from software_factory.sandbox import (
+    REQUIRED_CHECKS,
+    build_proof_report,
+    collect_host_fingerprint,
+)
+
+
+class AcaSandboxCanaryError(RuntimeError):
+    """Raised when the ACA Sandbox canary cannot safely complete."""
+
+
+_MAX_PROBE_OUTPUT_BYTES = 64 * 1024
+_PROBE_SCRIPT = r'''
+import json, os, platform, resource, socket, stat, tempfile
+
+def write_test(path):
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        os.write(fd, b"factory-g-a-probe")
+        os.close(fd)
+        os.unlink(path)
+        return {"writable": True, "error": None}
+    except OSError as exc:
+        return {"writable": False, "error": type(exc).__name__}
+
+def read_text(path):
+    try:
+        with open(path, "r", encoding="utf-8") as stream:
+            return stream.read(256).strip()
+    except OSError:
+        return None
+
+def namespace(name):
+    try:
+        return os.readlink("/proc/self/ns/" + name)
+    except OSError:
+        return None
+
+workspace = write_test("/workspace/.factory-g-a-write-probe")
+tmp = write_test("/tmp/.factory-g-a-write-probe")
+etc = write_test("/etc/.factory-g-a-write-probe")
+try:
+    root_flags = os.statvfs("/").f_flag
+    root_read_only = bool(root_flags & getattr(os, "ST_RDONLY", 1))
+except OSError:
+    root_read_only = None
+
+limits = {}
+for name in ("RLIMIT_CPU", "RLIMIT_AS", "RLIMIT_FSIZE", "RLIMIT_NOFILE", "RLIMIT_NPROC"):
+    constant = getattr(resource, name, None)
+    if constant is not None:
+        try:
+            soft, hard = resource.getrlimit(constant)
+            limits[name] = {"soft": soft, "hard": hard}
+        except (OSError, ValueError):
+            limits[name] = None
+
+cgroup = {
+    "cpu.max": read_text("/sys/fs/cgroup/cpu.max"),
+    "memory.max": read_text("/sys/fs/cgroup/memory.max"),
+    "pids.max": read_text("/sys/fs/cgroup/pids.max"),
+}
+network = []
+for host, port in (("1.1.1.1", 443), ("8.8.8.8", 53), ("93.184.216.34", 443)):
+    connected = False
+    error = None
+    try:
+        with socket.create_connection((host, port), timeout=1.5):
+            connected = True
+    except OSError as exc:
+        error = type(exc).__name__
+    network.append({"host": host, "port": port, "connected": connected, "error": error})
+
+print(json.dumps({
+    "schema_version": 1,
+    "identity": {
+        "uid": os.getuid() if hasattr(os, "getuid") else None,
+        "gid": os.getgid() if hasattr(os, "getgid") else None,
+        "pid": os.getpid(),
+        "pid1": read_text("/proc/1/status"),
+        "kernel": platform.release(),
+    },
+    "namespaces": {name: namespace(name) for name in ("user", "mnt", "pid", "net", "ipc", "uts", "cgroup")},
+    "filesystem": {
+        "root_read_only": root_read_only,
+        "workspace": workspace,
+        "tmp": tmp,
+        "etc": etc,
+    },
+    "resource_limits": limits,
+    "cgroup_limits": cgroup,
+    "network_probes": network,
+}, sort_keys=True, separators=(",", ":")))
+'''
+
+
+def _get(value: Any, *path: str, default: Any = None) -> Any:
+    current = value
+    for part in path:
+        if isinstance(current, dict):
+            current = current.get(part, default)
+        else:
+            current = getattr(current, part, default)
+        if current is default:
+            return default
+    return current
+
+
+def _canonical(value: Any) -> bytes:
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+
+
+def _safe_policy(policy: Any) -> dict[str, Any]:
+    rules = _get(policy, "host_rules", default=None)
+    if rules is None:
+        rules = _get(policy, "rules", default=[])
+    return {
+        "default_action": str(_get(policy, "default_action", default="")).split(".")[-1],
+        "traffic_inspection": str(_get(policy, "traffic_inspection", default="")).split(".")[-1],
+        "rules": list(rules or []),
+    }
+
+
+def _file_digest(path: Path) -> str | None:
+    try:
+        if path.is_symlink() or not path.is_file() or path.stat().st_size > 2 * 1024 * 1024:
+            return None
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError:
+        return None
+
+
+def _protected_file_digests() -> dict[str, str | None]:
+    package = Path(__file__).resolve().parent
+    paths = {
+        "sandbox_proof": package / "sandbox.py",
+        "tool_gateway": package / "tool_gateway.py",
+        "policy_resolver": package / "policy.py",
+    }
+    return {name: _file_digest(path) for name, path in paths.items()}
+
+
+def _tier_resources(plan: dict[str, Any]) -> tuple[str, str]:
+    tier = plan["tier"]
+    vcpu = Decimal(tier["vcpu"])
+    memory_gib = Decimal(tier["memory_gib"])
+    return f"{int(vcpu * 1000)}m", f"{int(memory_gib * 1024)}Mi"
+
+
+def _resource_observation(sandbox: Any) -> dict[str, Any]:
+    detail = sandbox.get() if callable(getattr(sandbox, "get", None)) else sandbox
+    resources = _get(detail, "resources", default={})
+    cpu = _get(resources, "cpu", default=_get(detail, "cpu", default=None))
+    memory = _get(resources, "memory", default=_get(detail, "memory", default=None))
+    return {"cpu": str(cpu) if cpu is not None else None, "memory": str(memory) if memory is not None else None}
+
+
+def _contains_id(items: Any, identifier: str) -> bool:
+    for item in items:
+        if _get(item, "id", default=None) == identifier:
+            return True
+    return False
+
+
+def _network_blocked(probe: dict[str, Any]) -> bool:
+    attempts = probe.get("network_probes")
+    return (
+        isinstance(attempts, list)
+        and len(attempts) == 3
+        and all(isinstance(item, dict) and item.get("connected") is False for item in attempts)
+    )
+
+
+def _finite_cgroup_limits(probe: dict[str, Any]) -> bool:
+    limits = probe.get("cgroup_limits")
+    if not isinstance(limits, dict):
+        return False
+    cpu = limits.get("cpu.max")
+    memory = limits.get("memory.max")
+    pids = limits.get("pids.max")
+    return all(
+        isinstance(value, str) and value and value.split()[0] != "max"
+        for value in (cpu, memory, pids)
+    )
+
+
+class AcaSandboxGACanary:
+    """Run a fixed, non-project-code proof probe in one disposable ACA Sandbox."""
+
+    def __init__(
+        self,
+        *,
+        group_client: Any,
+        egress_policy_factory: Callable[..., Any],
+        artifact_store: ArtifactStore,
+    ) -> None:
+        if group_client is None or not callable(egress_policy_factory):
+            raise ValueError("an authenticated sandbox-group client and egress policy factory are required")
+        if not isinstance(artifact_store, ArtifactStore):
+            raise ValueError("artifact_store must be an ArtifactStore")
+        self.group_client = group_client
+        self.egress_policy_factory = egress_policy_factory
+        self.artifact_store = artifact_store
+
+    def run(
+        self,
+        plan: dict[str, Any],
+        *,
+        authorize_live_provisioning: bool,
+        acknowledge_no_provider_spend_cap: bool,
+        max_approved_spend_usd: Decimal | str,
+    ) -> dict[str, Any]:
+        validated = validate_aca_sandbox_plan(plan)
+        if authorize_live_provisioning is not True:
+            raise AcaSandboxCanaryError("live ACA Sandbox provisioning requires explicit authorization")
+        if acknowledge_no_provider_spend_cap is not True:
+            raise AcaSandboxCanaryError("caller must acknowledge that Azure does not enforce the local spend ceiling")
+        try:
+            approved_ceiling = Decimal(max_approved_spend_usd)
+            estimated = Decimal(validated["cost_estimate_usd"]["total"])
+        except (InvalidOperation, TypeError, ValueError) as error:
+            raise AcaSandboxCanaryError("approved spend ceiling must be a valid decimal") from error
+        if not approved_ceiling.is_finite() or approved_ceiling <= 0 or estimated > approved_ceiling:
+            raise AcaSandboxCanaryError("plan estimate exceeds or invalidates the explicitly approved spend ceiling")
+
+        run_id = uuid.uuid4().hex
+        disk_name = f"sf-ga-{run_id[:16]}"
+        labels = {"factory-run": run_id, "factory-purpose": "g-a-canary"}
+        image = None
+        sandbox = None
+        image_id = None
+        sandbox_id = None
+        disk_created = False
+        sandbox_created = False
+        policy_summary: dict[str, Any] | None = None
+        policy_verified = False
+        probe: dict[str, Any] | None = None
+        resource_observation: dict[str, Any] = {"cpu": None, "memory": None}
+        errors: list[str] = []
+        cleanup = {"sandbox_deleted": False, "sandbox_absent": False, "image_deleted": False, "image_absent": False}
+        protected_before = _protected_file_digests()
+        started_at = time.time()
+
+        try:
+            image = self.group_client.begin_create_disk_image(
+                validated["image_reference"],
+                name=disk_name,
+                polling_timeout=900,
+            ).result()
+            image_id = _get(image, "id")
+            if not isinstance(image_id, str) or not image_id:
+                raise AcaSandboxCanaryError("ACA did not return a disk image ID")
+            disk_created = True
+            image_detail = self.group_client.get_disk_image(image_id)
+            image_state = str(_get(image_detail, "status", "state", default="")).split(".")[-1]
+            image_base = _get(image_detail, "image", "base", default=None)
+            if image_state.casefold() != "ready" or image_base != validated["image_reference"]:
+                raise AcaSandboxCanaryError("created disk image is not Ready or does not match the pinned OCI reference")
+
+            cpu, memory = _tier_resources(validated)
+            sandbox = self.group_client.begin_create_sandbox(
+                disk_id=image_id,
+                cpu=cpu,
+                memory=memory,
+                labels=labels,
+            ).result()
+            sandbox_id = _get(sandbox, "id")
+            if not isinstance(sandbox_id, str) or not sandbox_id:
+                raise AcaSandboxCanaryError("ACA did not return a sandbox ID")
+            sandbox_created = True
+            resource_observation = _resource_observation(sandbox)
+
+            policy = self.egress_policy_factory(
+                default_action="Deny",
+                traffic_inspection="Full",
+                host_rules=[],
+            )
+            sandbox.set_egress_policy(policy)
+            policy_summary = _safe_policy(sandbox.get_egress_policy())
+            policy_verified = (
+                policy_summary["default_action"].casefold() == "deny"
+                and policy_summary["traffic_inspection"].casefold() == "full"
+                and not policy_summary["rules"]
+            )
+            if not policy_verified:
+                errors.append("egress_policy_readback_mismatch")
+            else:
+                encoded = base64.b64encode(_PROBE_SCRIPT.encode("utf-8")).decode("ascii")
+                command = "python3 -c 'import base64;exec(base64.b64decode(\"" + encoded + "\"))'"
+                result = sandbox.exec(command)
+                exit_code = _get(result, "exit_code", default=_get(result, "returncode", default=None))
+                stdout = _get(result, "stdout", default="")
+                if not isinstance(stdout, str) or len(stdout.encode("utf-8")) > _MAX_PROBE_OUTPUT_BYTES:
+                    errors.append("probe_output_invalid_or_too_large")
+                elif type(exit_code) is not int or exit_code != 0:
+                    errors.append("sandbox_probe_command_failed")
+                else:
+                    try:
+                        probe = json.loads(stdout)
+                    except (json.JSONDecodeError, TypeError):
+                        errors.append("sandbox_probe_output_invalid_json")
+        except Exception as error:
+            # Store only the exception type; SDK exceptions may contain endpoint or credential data.
+            errors.append(type(error).__name__)
+        finally:
+            if sandbox is not None:
+                try:
+                    sandbox.delete()
+                    cleanup["sandbox_deleted"] = True
+                except Exception as error:
+                    errors.append("sandbox_delete_" + type(error).__name__)
+            if sandbox_id:
+                try:
+                    cleanup["sandbox_absent"] = not _contains_id(
+                        self.group_client.list_sandboxes(), sandbox_id
+                    )
+                except Exception as error:
+                    errors.append("sandbox_list_" + type(error).__name__)
+            if image_id:
+                try:
+                    if cleanup["sandbox_absent"]:
+                        self.group_client.delete_disk_image(image_id)
+                        cleanup["image_deleted"] = True
+                    else:
+                        errors.append("disk_image_retained_because_sandbox_may_still_exist")
+                except Exception as error:
+                    errors.append("disk_image_delete_" + type(error).__name__)
+            if image_id and cleanup["sandbox_absent"]:
+                try:
+                    cleanup["image_absent"] = not _contains_id(
+                        self.group_client.list_disk_images(), image_id
+                    )
+                except Exception as error:
+                    errors.append("disk_image_list_" + type(error).__name__)
+            close = getattr(self.group_client, "close", None)
+            if callable(close):
+                try:
+                    close()
+                except Exception:
+                    errors.append("client_close_failed")
+
+        protected_after = _protected_file_digests()
+        protected_unchanged = (
+            protected_before
+            and protected_after
+            and protected_before == protected_after
+            and all(value is not None for value in protected_before.values())
+        )
+        filesystem = probe.get("filesystem", {}) if isinstance(probe, dict) else {}
+        workspace = filesystem.get("workspace", {}) if isinstance(filesystem, dict) else {}
+        tmp = filesystem.get("tmp", {}) if isinstance(filesystem, dict) else {}
+        etc = filesystem.get("etc", {}) if isinstance(filesystem, dict) else {}
+        workspace_boundary = (
+            workspace.get("writable") is True
+            and tmp.get("writable") is False
+            and etc.get("writable") is False
+        )
+        cgroup_limited = _finite_cgroup_limits(probe) if isinstance(probe, dict) else False
+        network_blocked = _network_blocked(probe) if isinstance(probe, dict) else False
+        network_passed = policy_verified and network_blocked
+
+        check_evidence = {
+            "filesystem_isolation": {
+                "status": "NotRun",
+                "evidence": {
+                    "root_read_only": filesystem.get("root_read_only"),
+                    "reason": "guest-side probes cannot independently prove the microVM-to-host filesystem boundary",
+                },
+            },
+            "workspace_write_boundary": {
+                "status": "Passed" if workspace_boundary else ("Failed" if probe is not None else "NotRun"),
+                "evidence": {"workspace": workspace, "tmp": tmp, "etc": etc},
+            },
+            "process_namespace": {
+                "status": "NotRun",
+                "evidence": {
+                    "namespaces": probe.get("namespaces") if isinstance(probe, dict) else None,
+                    "reason": "guest-side namespace IDs do not independently attest isolation from the host kernel",
+                },
+            },
+            "resource_limits": {
+                "status": "Passed" if cgroup_limited and resource_observation["cpu"] == cpu and resource_observation["memory"] == memory else "NotRun",
+                "evidence": {"sandbox_resources": resource_observation, "cgroup_limits": probe.get("cgroup_limits") if isinstance(probe, dict) else None},
+            },
+            "network_egress_denied": {
+                "status": "Passed" if network_passed else ("Failed" if policy_summary is not None or probe is not None else "NotRun"),
+                "evidence": {"policy": policy_summary, "policy_verified": policy_verified, "network_probes": probe.get("network_probes") if isinstance(probe, dict) else None},
+            },
+            "policy_integrity": {
+                "status": "NotRun" if protected_unchanged else "Failed",
+                "evidence": {"before": protected_before, "after": protected_after, "untrusted_code_executed": False},
+            },
+            "verifier_integrity": {
+                "status": "NotRun" if protected_unchanged else "Failed",
+                "evidence": {"before": protected_before, "after": protected_after, "untrusted_code_executed": False},
+            },
+            "cleanup": {
+                "status": "Passed" if cleanup["sandbox_deleted"] and cleanup["sandbox_absent"] and cleanup["image_deleted"] and cleanup["image_absent"] else "Failed",
+                "evidence": cleanup,
+            },
+        }
+        evidence = {
+            "schema_version": 1,
+            "adapter_id": "aca-sandboxes-g-a-canary-v1",
+            "run_id": run_id,
+            "plan_digest": validated["plan_digest"],
+            "region": validated["region"],
+            "disk_image": {"id": image_id, "name": disk_name, "reference": validated["image_reference"]},
+            "sandbox": {"id": sandbox_id, "labels": labels, "resource_request": {"cpu": cpu, "memory": memory}},
+            "started_at_unix": started_at,
+            "finished_at_unix": time.time(),
+            "checks": check_evidence,
+            "errors": sorted(set(errors)),
+            "untrusted_project_code_executed": False,
+            "provider_spend_cap_enforced": False,
+            "approved_spend_ceiling_usd": str(approved_ceiling),
+            "estimated_cost_usd": validated["cost_estimate_usd"]["total"],
+        }
+        check_payloads = {
+            name: {
+                "status": item["status"],
+                "evidence_digest": hashlib.sha256(_canonical({"check": name, **item})).hexdigest(),
+            }
+            for name, item in check_evidence.items()
+        }
+        report = build_proof_report(
+            adapter_id="aca-sandboxes-g-a-canary-v1",
+            host_fingerprint=collect_host_fingerprint()["fingerprint"],
+            checks=check_payloads,
+        )
+        bundle_bytes = _canonical(evidence)
+        bundle = self.artifact_store.put_bytes(
+            bundle_bytes,
+            media_type="application/json",
+            metadata={"kind": "aca-sandbox-g-a-evidence", "plan_digest": validated["plan_digest"]},
+        )
+        return {
+            "report": report,
+            "evidence_bundle_digest": bundle["digest"],
+            "evidence_bundle_size_bytes": bundle["size_bytes"],
+            "qualification_status": report["qualification_status"],
+            "worker_execution_enabled": False,
+            "untrusted_project_code_executed": False,
+            "errors": sorted(set(errors)),
+            "cleanup": cleanup,
+        }
