@@ -89,6 +89,8 @@ def build_aca_sandbox_plan(
 ) -> dict[str, Any]:
     """Validate and estimate a one-sandbox, default-deny pilot without side effects."""
     normalized_region = region.strip().lower() if isinstance(region, str) else ""
+    if isinstance(subscription_allowed_regions, (str, bytes)):
+        raise ValueError("subscription_allowed_regions must be an iterable of region names")
     allowed = {
         item.strip().lower()
         for item in subscription_allowed_regions
@@ -102,8 +104,8 @@ def build_aca_sandbox_plan(
         raise ValueError("image_reference must be a non-empty immutable image reference")
     if not isinstance(image_digest, str) or not _IMAGE_DIGEST.fullmatch(image_digest):
         raise ValueError("image_digest must be a lowercase sha256:<64 hex> digest")
-    if image_digest not in image_reference:
-        raise ValueError("image_reference must include the exact pinned image_digest")
+    if not image_reference.strip().endswith("@" + image_digest):
+        raise ValueError("image_reference must end with @ and the exact pinned image_digest")
     if tier_name not in TIERS:
         raise ValueError(f"tier_name must be one of {', '.join(TIERS)}")
     if type(max_runtime_seconds) is not int or not 1 <= max_runtime_seconds <= _MAX_PILOT_SECONDS:
@@ -111,8 +113,10 @@ def build_aca_sandbox_plan(
     if type(image_retention_hours) is not int or not 0 <= image_retention_hours <= 24:
         raise ValueError("image_retention_hours must be between 0 and 24")
     image_size = _decimal(image_storage_gib, "image_storage_gib")
-    if image_size > 100:
-        raise ValueError("image_storage_gib must not exceed 100 GiB for the pilot")
+    if not Decimal("0") < image_size <= Decimal("100"):
+        raise ValueError("image_storage_gib must be greater than 0 and at most 100 GiB")
+    if not 1 <= image_retention_hours <= 24:
+        raise ValueError("image_retention_hours must be between 1 and 24 for a retained custom image")
     if not isinstance(rates, SandboxCostRates):
         raise ValueError("rates must be a SandboxCostRates instance")
 
