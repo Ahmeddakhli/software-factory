@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 from software_factory import service
@@ -17,7 +18,7 @@ from software_factory.models import ModelProviderDescriptor, ModelEgressBroker, 
 from software_factory.inference import resource_aware_status
 from software_factory.context import build_context, context_builder_status
 from software_factory.skills import skill_status, verify_inventory, write_inventory
-from software_factory.aca_sandbox_plan import TIERS, SandboxCostRates, build_aca_sandbox_plan
+from software_factory.aca_sandbox_plan import TIERS, SandboxCostRates, build_aca_sandbox_plan, validate_aca_sandbox_plan
 from software_factory.aca_sandbox_canary import (
     AcaSandboxGACanary,
     AcaSandboxGroupSnapshotLoader,
@@ -895,6 +896,125 @@ def main(argv: list[str] | None = None) -> int:
             )
             print(json.dumps(result, ensure_ascii=False, indent=2))
             return 0
+
+        if args.command == "sandbox" and args.sandbox_command == "attest-image":
+            from getpass import getpass
+            passphrase = getpass("Image attestor key passphrase: ")
+            attestation = sign_image_attestation(
+                image_reference=args.image_reference,
+                image_digest=args.image_digest,
+                repository=args.repository,
+                workflow=args.workflow,
+                commit_sha=args.commit_sha,
+                run_id=args.run_id,
+                signer_id=args.signer_id,
+                private_key_path=args.private_key,
+                passphrase=passphrase,
+            )
+            _write_new_json_file(args.output, attestation)
+            print(json.dumps({
+                "attestation_file": str(args.output),
+                "image_reference": args.image_reference,
+                "image_digest": args.image_digest,
+                "signer_id": args.signer_id,
+                "owner_review_confirmed": True,
+            }, ensure_ascii=False, indent=2))
+            return 0
+
+        if args.command == "sandbox" and args.sandbox_command == "canary-aca":
+            plan = validate_aca_sandbox_plan(_load_json_object(args.plan_file))
+            try:
+                approved_ceiling = Decimal(args.max_approved_spend_usd)
+            except (InvalidOperation, TypeError, ValueError) as error:
+                raise ValueError("--max-approved-spend-usd must be a valid decimal") from error
+            if not approved_ceiling.is_finite() or approved_ceiling <= 0:
+                raise ValueError("--max-approved-spend-usd must be greater than zero")
+            if Decimal(plan["cost_estimate_usd"]["total"]) > approved_ceiling:
+                raise ValueError("plan estimate exceeds --max-approved-spend-usd")
+            if args.report_output.exists() or args.report_output.is_symlink():
+                raise ValueError("--report-output must be a new, non-symlink file")
+            args.report_output.parent.mkdir(parents=True, exist_ok=True)
+            if args.report_output.parent.is_symlink():
+                raise ValueError("--report-output directory must not be a symlink")
+
+            trust_store = load_attestation_trust_store(args.trust_store)
+            image_verifier = OwnerSignedImageAttestationVerifier(
+                attestation_path=args.image_attestation,
+                trust_store=trust_store,
+                expected_repository=args.expected_repository,
+                expected_workflow=args.expected_workflow,
+            )
+            credential = None
+            group_client = None
+            management_client = None
+            try:
+                try:
+                    from azure.identity import DefaultAzureCredential
+                except ImportError as error:
+                    raise ValueError(
+                        "install the reviewed azure-identity dependency before using the live ACA canary"
+                    ) from error
+                credential = DefaultAzureCredential(exclude_interactive_browser_credential=True)
+                group_client, management_client, egress_policy_factory = create_aca_sandbox_clients(
+                    region=plan["region"],
+                    credential=credential,
+                    subscription_id=args.subscription_id,
+                    resource_group=args.resource_group,
+                    sandbox_group=args.sandbox_group,
+                )
+                resource_id = (
+                    f"/subscriptions/{args.subscription_id}/resourceGroups/{args.resource_group}"
+                    f"/providers/Microsoft.App/sandboxGroups/{args.sandbox_group}"
+                )
+                snapshot_loader = AcaSandboxGroupSnapshotLoader(
+                    management_client,
+                    group_client,
+                    group_name=args.sandbox_group,
+                )
+                group_verifier = AcaSandboxGroupSnapshotVerifier(
+                    snapshot_loader,
+                    expected_resource_id=resource_id,
+                )
+                canary = AcaSandboxGACanary(
+                    group_client=group_client,
+                    egress_policy_factory=egress_policy_factory,
+                    group_policy_verifier=group_verifier,
+                    image_attestation_verifier=image_verifier.verify,
+                    artifact_store=ArtifactStore(args.artifact_root),
+                )
+                result = canary.run(
+                    plan,
+                    authorize_live_provisioning=args.authorize_live_provisioning,
+                    acknowledge_no_provider_spend_cap=args.acknowledge_no_provider_spend_cap,
+                    max_approved_spend_usd=args.max_approved_spend_usd,
+                )
+                output = {
+                    "canary_operation_succeeded": (
+                        not result["errors"]
+                        and all(result["cleanup"].values())
+                        and not any(
+                            item["status"] == "Failed"
+                            for item in result["report"]["checks"].values()
+                        )
+                    ),
+                    "g_a_qualified": result["qualification_status"] == "qualified",
+                    "qualification_status": result["qualification_status"],
+                    "report": result["report"],
+                    "evidence_bundle_digest": result["evidence_bundle_digest"],
+                    "evidence_bundle_size_bytes": result["evidence_bundle_size_bytes"],
+                    "cleanup": result["cleanup"],
+                    "errors": result["errors"],
+                    "azure_hard_spend_cap_enforced": False,
+                    "untrusted_project_code_executed": False,
+                }
+                _write_new_json_file(args.report_output, output)
+                print(json.dumps(output, ensure_ascii=False, indent=2))
+                return 0 if output["canary_operation_succeeded"] else 1
+            finally:
+                for client in (management_client, group_client, credential):
+                    close = getattr(client, "close", None) if client is not None else None
+                    if callable(close):
+                        close()
 
         if args.command == "sandbox" and args.sandbox_command == "validate-report":
             verifier = load_attestation_trust_store(args.trust_store) if args.trust_store else None
