@@ -16,6 +16,7 @@ from software_factory.models import ModelProviderDescriptor, ModelEgressBroker, 
 from software_factory.context import build_context, context_builder_status
 from software_factory.skills import skill_status, verify_inventory, write_inventory
 from software_factory.sandbox import inspect_sandbox_environment, sandbox_status, validate_report_file
+from software_factory.tool_gateway import tool_gateway_status
 from software_factory.artifacts import ArtifactStore
 from software_factory.delivery import (
     authorize_delivery,
@@ -249,6 +250,10 @@ def build_parser() -> argparse.ArgumentParser:
     sandbox_commands.add_parser("status", help="Show the current fail-closed sandbox gate")
     sandbox_validate = sandbox_commands.add_parser("validate-report", help="Validate a sandbox proof report")
     sandbox_validate.add_argument("--file", type=Path, required=True)
+
+    tool = commands.add_parser("tool", help="Inspect Tool Gateway capability enforcement")
+    tool_commands = tool.add_subparsers(dest="tool_command", required=True)
+    tool_commands.add_parser("status", help="Show capability token and execution boundaries")
     return parser
 
 
@@ -605,6 +610,10 @@ def main(argv: list[str] | None = None) -> int:
             result = validate_report_file(args.file)
             print(json.dumps(result, ensure_ascii=False, indent=2))
             return 0 if result["qualified"] else 1
+
+        if args.command == "tool" and args.tool_command == "status":
+            print(json.dumps(tool_gateway_status(), ensure_ascii=False, indent=2))
+            return 0
 
         parser.error("Unsupported command")
     except ValueError as error:

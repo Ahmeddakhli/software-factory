@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator
 
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 
 _MIGRATIONS = {
     1: """
@@ -292,6 +292,63 @@ _MIGRATIONS = {
         ON delivery_packages(status, updated_at);
     CREATE UNIQUE INDEX idx_delivery_packages_idempotency
         ON delivery_packages(review_id, artifact_digest, base_branch);
+    """,
+    8: """
+    CREATE TABLE capability_tokens (
+        token_id TEXT PRIMARY KEY,
+        token_hash TEXT NOT NULL UNIQUE CHECK (length(token_hash) = 64),
+        attempt_id TEXT NOT NULL REFERENCES dispatch_attempts(attempt_id),
+        project_id TEXT NOT NULL,
+        work_item_id TEXT NOT NULL REFERENCES work_items(work_item_id),
+        worker_id TEXT NOT NULL,
+        operation TEXT NOT NULL CHECK (operation IN (
+            'filesystem.read', 'filesystem.write', 'process.exec'
+        )),
+        resource TEXT NOT NULL,
+        route TEXT NOT NULL CHECK (route = 'local'),
+        fencing_token INTEGER NOT NULL CHECK (fencing_token > 0),
+        expires_at TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'Issued' CHECK (status IN (
+            'Issued', 'Consumed', 'Revoked', 'Expired'
+        )),
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        consumed_at TEXT,
+        revoked_at TEXT,
+        version INTEGER NOT NULL DEFAULT 0 CHECK (version >= 0)
+    );
+
+    CREATE INDEX idx_capability_tokens_attempt
+        ON capability_tokens(attempt_id, status, expires_at);
+    CREATE INDEX idx_capability_tokens_worker
+        ON capability_tokens(worker_id, status, expires_at);
+
+    CREATE TRIGGER capability_tokens_scope_immutable
+    BEFORE UPDATE OF token_hash, attempt_id, project_id, work_item_id,
+                     worker_id, operation, resource, route, fencing_token,
+                     expires_at, created_at
+    ON capability_tokens
+    BEGIN
+        SELECT RAISE(ABORT, 'capability token scope is immutable');
+    END;
+
+    CREATE TRIGGER capability_tokens_no_delete
+    BEFORE DELETE ON capability_tokens
+    BEGIN
+        SELECT RAISE(ABORT, 'capability token records cannot be deleted');
+    END;
+
+    CREATE TRIGGER dispatch_attempt_fence_capabilities
+    AFTER UPDATE OF status, fencing_token ON dispatch_attempts
+    WHEN NEW.status <> 'Running' OR NEW.fencing_token <> OLD.fencing_token
+    BEGIN
+        UPDATE capability_tokens
+        SET status = 'Revoked',
+            revoked_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
+            updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
+            version = version + 1
+        WHERE attempt_id = NEW.attempt_id AND status = 'Issued';
+    END;
     """,
 }
 
