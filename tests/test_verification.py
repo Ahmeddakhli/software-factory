@@ -7,6 +7,7 @@ import pytest
 from software_factory import dispatch_store, service
 from software_factory.db import session
 from software_factory.runtime import ExecutionResult, FixtureRuntime, RuntimeSupervisor
+from software_factory.cli import main
 from software_factory.verification import (
     record_fixture_verification,
     list_verifications,
@@ -287,4 +288,33 @@ def test_trusted_verifier_is_disabled_and_fails_closed():
     status = verifier_status()
     assert status["trusted_verifier"] == "disabled"
     assert status["qualification"] == "not_qualified"
+    assert status["project_code_executed"] is False
+
+
+
+def test_verify_fixture_cli_records_untrusted_evidence(tmp_path, capsys):
+    database = tmp_path / "factory.sqlite3"
+    _, attempt = make_succeeded_attempt(database)
+    results_file = tmp_path / "fixture-results.json"
+    import json
+    results_file.write_text(json.dumps(passing_results()), encoding="utf-8")
+
+    assert main([
+        "--db", str(database), "verify", "fixture",
+        "--attempt-id", attempt["attempt_id"],
+        "--file", str(results_file),
+    ]) == 0
+
+    import json as json_module
+    report = json_module.loads(capsys.readouterr().out)
+    assert report["result_status"] == "Passed"
+    assert report["trusted"] == 0
+    assert report["verifier_kind"] == "fixture"
+
+
+def test_verify_status_cli_exposes_disabled_trusted_verifier(capsys):
+    assert main(["verify", "status"]) == 0
+    import json
+    status = json.loads(capsys.readouterr().out)
+    assert status["trusted_verifier"] == "disabled"
     assert status["project_code_executed"] is False
