@@ -16,7 +16,7 @@ from software_factory.azure_sessions import AzureSessionError, HttpTransport, To
 _ARM_AUDIENCE = "https://management.azure.com/"
 _ARM_API_VERSION = "2026-01-01"
 _HOST_SUFFIX = ".dynamicsessions.io"
-_RESOURCE_GROUP = re.compile(r"^[A-Za-z0-9_.()\\-]{1,90}$")
+_RESOURCE_GROUP = re.compile(r"^[A-Za-z0-9_.()-]{1,90}$")
 _POOL_NAME = re.compile(r"^[a-z][a-z0-9]{2,62}$")
 
 
