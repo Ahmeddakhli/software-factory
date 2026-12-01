@@ -29,7 +29,8 @@ response, endpoint mismatch, or policy mismatch fails closed.
   https://management.azure.com/.
 - The token is sent only in the Factory's ARM request and is never returned to
   or passed into the execution session.
-- Use a read-only Azure RBAC role scoped to the single session-pool resource.
+- ARM verification needs read access to the exact session-pool resource.
+- Data-plane upload/execute/download/delete calls require the Azure ContainerApps Session Executor role scoped to that pool; the provisioning script assigns only this role to the signed-in user when it is not already inherited.
 - No Azure resource provisioning or mutation is performed by this verifier.
 
 ## Integration boundary

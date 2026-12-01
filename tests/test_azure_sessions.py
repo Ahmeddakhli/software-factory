@@ -113,8 +113,10 @@ def test_execute_code_uses_entra_audience_and_220_second_limit():
     }
     assert call["headers"]["Authorization"] == "Bearer fake-entra-token"
     body = json.loads(call["body"])
-    assert body["properties"]["codeInputType"] == "inline"
-    assert body["properties"]["executionType"] == "synchronous"
+    assert body["codeInputType"] == "Inline"
+    assert body["executionType"] == "Synchronous"
+    assert body["timeoutInSeconds"] == 220
+    assert body["outputStreamsMaxLength"] == 8192
     assert call["timeout"] == 235
 
 
