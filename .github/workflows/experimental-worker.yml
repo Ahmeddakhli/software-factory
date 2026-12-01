@@ -1,0 +1,37 @@
+name: Experimental Worker Smoke
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "src/software_factory/**"
+      - "scripts/experimental_worker_smoke.py"
+      - "tests/**"
+      - "pyproject.toml"
+      - ".github/workflows/experimental-worker.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  experimental-worker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install project and test dependencies
+        run: python -m pip install -e ".[dev]"
+      - name: Run one Experimental Worker attempt
+        env:
+          GITHUB_ACTIONS: "true"
+          GITHUB_WORKSPACE: ${{ github.workspace }}
+        run: python scripts/experimental_worker_smoke.py
