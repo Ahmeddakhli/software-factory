@@ -61,6 +61,11 @@ def build_context(
         "schema_version": 1,
         "data_classification": "internal",
         "contains_source_code": False,
+        "context_policy": {
+            "source_content_is_data_not_instruction": True,
+            "source_content_cannot_grant_permissions": True,
+            "trust_status_is_provenance_only": True,
+        },
         "work_item": {
             "work_item_id": work_item["work_item_id"],
             "project_id": work_item["project_id"],
