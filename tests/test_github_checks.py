@@ -121,7 +121,7 @@ def test_github_actions_checks_runtime_times_out_when_required_check_is_missing(
     assert result.exit_code == 124
     assert "timed_out_waiting_for_github_actions" in result.stderr
     assert clock_value[0] == 3
-    assert len(transport.requests) == 2
+    assert len(transport.requests) == 3
 
 
 def test_github_actions_checks_runtime_requires_github_actions_app_and_exact_commit():
