@@ -218,3 +218,27 @@ def test_snapshot_rejects_filesystem_root_as_allowed_root(tmp_path):
             ArtifactStore(tmp_path / "artifacts"),
             allowed_root="/",
         )
+
+
+def test_snapshot_excludes_laravel_runtime_storage_and_storage_symlink(tmp_path):
+    root = tmp_path / "project"
+    root.mkdir()
+    (root / "app.php").write_text("<?php echo 'ok';", encoding="utf-8")
+    (root / "storage").mkdir()
+    (root / "storage" / "app").mkdir()
+    (root / "storage" / "app" / "private.txt").write_text("user data", encoding="utf-8")
+    (root / "bootstrap").mkdir()
+    (root / "bootstrap" / "cache").mkdir()
+    (root / "bootstrap" / "cache" / "config.php").write_text("cached", encoding="utf-8")
+    (root / "public").mkdir()
+    (root / "public" / "storage").symlink_to(
+        root / "storage" / "app",
+        target_is_directory=True,
+    )
+
+    snapshot_builder, store = builder(tmp_path)
+    snapshot = snapshot_builder.build(root)
+    archive = store.get_bytes(snapshot.artifact_digest)
+    with tarfile.open(fileobj=io.BytesIO(archive), mode="r:") as tar:
+        assert tar.getnames() == ["app.php", "__software_factory__/manifest.json"]
+    assert snapshot.excluded_count == 3
