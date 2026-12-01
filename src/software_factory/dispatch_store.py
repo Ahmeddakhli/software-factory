@@ -189,6 +189,19 @@ def claim_dispatch_attempt(
             raise ValueError(
                 f"worker already has a running attempt: {other_running['attempt_id']}"
             )
+        global_running = connection.execute(
+            """
+            SELECT attempt_id, worker_id FROM dispatch_attempts
+            WHERE status = 'Running' AND attempt_id != ?
+            ORDER BY created_at, attempt_id LIMIT 1
+            """,
+            (attempt_id,),
+        ).fetchone()
+        if global_running is not None:
+            raise ValueError(
+                f"global worker concurrency limit (1) is occupied by "
+                f"{global_running['worker_id']}:{global_running['attempt_id']}"
+            )
         if row["status"] not in {"Created", "Running"}:
             raise ValueError(f"dispatch attempt cannot be claimed from {row['status']}")
         return _claim_row(connection, row, worker_id, now, lease_seconds)
@@ -234,6 +247,23 @@ def claim_next_dispatch_attempt(
                         "active_attempt_id": running["attempt_id"],
                     }
                 return _claim_row(connection, running, worker_id, now, lease_seconds)
+
+        global_running = connection.execute(
+            """
+            SELECT attempt_id, worker_id FROM dispatch_attempts
+            WHERE status = 'Running'
+            ORDER BY created_at, attempt_id LIMIT 1
+            """
+        ).fetchone()
+        if global_running is not None:
+            return {
+                "attempt_id": global_running["attempt_id"],
+                "status": "Busy",
+                "claimed": False,
+                "active_attempt_id": global_running["attempt_id"],
+                "active_worker_id": global_running["worker_id"],
+                "reason": "global_worker_concurrency_limit",
+            }
 
         queued = connection.execute(
             """
