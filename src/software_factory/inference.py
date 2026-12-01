@@ -65,7 +65,7 @@ class TaskRequirements:
             raise ValueError("minimum_quality must be a finite number between 0 and 1")
         if type(self.context_tokens) is not int or self.context_tokens < 1:
             raise ValueError("context_tokens must be a positive integer")
-        if self.data_classification not in _CLASSIFICATIONS:
+        if not isinstance(self.data_classification, str) or self.data_classification not in _CLASSIFICATIONS:
             raise ValueError("data_classification is not supported")
         if type(self.contains_source_code) is not bool:
             raise ValueError("contains_source_code must be a boolean")
@@ -129,12 +129,16 @@ class ModelCandidate:
             value = getattr(self, field_name)
             if type(value) is not int or value < 0:
                 raise ValueError(f"{field_name} must be a non-negative integer")
-        if self.required_accelerator is not None and self.required_accelerator not in _ACCELERATORS:
+        if self.required_accelerator is not None and (
+            not isinstance(self.required_accelerator, str)
+            or self.required_accelerator not in _ACCELERATORS
+        ):
             raise ValueError("required_accelerator is not supported")
         if isinstance(self.eligible_classifications, list):
             object.__setattr__(self, "eligible_classifications", tuple(self.eligible_classifications))
         if not isinstance(self.eligible_classifications, tuple) or any(
-            item not in _CLASSIFICATIONS for item in self.eligible_classifications
+            not isinstance(item, str) or item not in _CLASSIFICATIONS
+            for item in self.eligible_classifications
         ):
             raise ValueError("eligible_classifications contains an unknown classification")
         if type(self.supports_source_code) is not bool:
