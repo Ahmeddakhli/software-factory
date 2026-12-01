@@ -28,6 +28,8 @@ from software_factory.azure_sessions import AzureCodeInterpreterClient, AzureSes
 from software_factory.azure_canary import run_azure_code_interpreter_canary
 from software_factory.azure_arm_pool_policy import AzureArmPoolPolicyVerifier, AzureCliTokenProvider
 from software_factory.artifacts import ArtifactStore
+from software_factory.workspace import WorkspaceSnapshotBuilder
+from software_factory.github_source import GitHubAppInstallationTokenProvider, GitHubRepositorySourceProvider
 from software_factory.delivery import (
     authorize_delivery,
     draft_pr_payload,
@@ -145,6 +147,22 @@ def build_parser() -> argparse.ArgumentParser:
     resolve = policy_commands.add_parser("resolve", help="Resolve one exact action against a policy file")
     resolve.add_argument("--file", type=Path, required=True)
     resolve.add_argument("--action", required=True)
+
+    source = commands.add_parser("source", help="Acquire immutable project source snapshots")
+    source_commands = source.add_subparsers(dest="source_command", required=True)
+    source_snapshot = source_commands.add_parser(
+        "snapshot", help="Fetch an allowlisted GitHub commit and create a secret-filtered workspace"
+    )
+    source_snapshot.add_argument("--repository", required=True)
+    source_snapshot.add_argument("--commit", required=True, help="Full immutable Git commit SHA")
+    source_snapshot.add_argument("--artifact-store", type=Path, required=True)
+    source_snapshot.add_argument("--workspace-root", type=Path, required=True)
+    source_snapshot.add_argument(
+        "--allowed-repository",
+        action="append",
+        required=True,
+        help="Explicit owner/repo allowlist entry; repeat for additional repositories",
+    )
 
     dispatch = commands.add_parser("dispatch", help="Validate Worker dispatch contracts")
     dispatch_commands = dispatch.add_subparsers(dest="dispatch_command", required=True)
@@ -418,6 +436,33 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "policy" and args.policy_command == "resolve":
             report = resolve_policy(load_policy(args.file), args.action)
             print(json.dumps(report, ensure_ascii=False, indent=2))
+            return 0
+
+        if args.command == "source" and args.source_command == "snapshot":
+            if not args.workspace_root.is_dir() or args.workspace_root.is_symlink():
+                raise ValueError("workspace-root must be an existing non-symlink directory")
+            artifact_store = ArtifactStore(args.artifact_store)
+            workspace_builder = WorkspaceSnapshotBuilder(
+                artifact_store,
+                allowed_root=args.workspace_root,
+            )
+            token_provider = GitHubAppInstallationTokenProvider.from_environment()
+            source_provider = GitHubRepositorySourceProvider(
+                token_provider,
+                allowed_repositories=set(args.allowed_repository),
+            )
+            result = source_provider.fetch_snapshot(
+                args.repository,
+                args.commit,
+                workspace_builder,
+            )
+            print(json.dumps({
+                "repository": result.repository,
+                "commit_sha": result.commit_sha,
+                "workspace": result.to_dispatch_descriptor(),
+                "source_acquisition_only": True,
+                "execution_performed": False,
+            }, ensure_ascii=False, indent=2))
             return 0
 
         if args.command == "dispatch" and args.dispatch_command == "validate":
