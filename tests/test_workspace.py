@@ -33,7 +33,7 @@ def test_snapshot_is_deterministic_and_contains_manifest(tmp_path):
     assert first.excluded_count == 0
 
     archive = store.get_bytes(first.artifact_digest)
-    with tarfile.open(fileobj=io.BytesIO(archive), mode="r:") as tar:
+    with tarfile.open(fileobj=io.BytesIO(archive), mode="r:gz") as tar:
         assert tar.getnames() == [
             "README.md",
             "run.sh",
@@ -60,7 +60,7 @@ def test_snapshot_excludes_git_dependencies_env_and_secret_files(tmp_path):
     snapshot = snapshot_builder.build(root)
     archive = store.get_bytes(snapshot.artifact_digest)
 
-    with tarfile.open(fileobj=__import__("io").BytesIO(archive), mode="r:") as tar:
+    with tarfile.open(fileobj=__import__("io").BytesIO(archive), mode="r:gz") as tar:
         names = tar.getnames()
     assert names == ["app.py", "__software_factory__/manifest.json"]
     assert snapshot.excluded_count >= 10
@@ -137,7 +137,7 @@ def test_snapshot_supports_additional_project_policy_excludes(tmp_path):
     snapshot_builder, store = builder(tmp_path, additional_excludes=["customer-data.csv"])
     snapshot = snapshot_builder.build(root)
     archive = store.get_bytes(snapshot.artifact_digest)
-    with tarfile.open(fileobj=__import__("io").BytesIO(archive), mode="r:") as tar:
+    with tarfile.open(fileobj=__import__("io").BytesIO(archive), mode="r:gz") as tar:
         assert tar.getnames() == ["README.md", "__software_factory__/manifest.json"]
     assert snapshot.excluded_count == 1
 
@@ -170,7 +170,7 @@ def test_snapshot_excludes_additional_credential_file_patterns(tmp_path):
     snapshot_builder, store = builder(tmp_path)
     snapshot = snapshot_builder.build(root)
     archive = store.get_bytes(snapshot.artifact_digest)
-    with tarfile.open(fileobj=io.BytesIO(archive), mode="r:") as tar:
+    with tarfile.open(fileobj=io.BytesIO(archive), mode="r:gz") as tar:
         assert tar.getnames() == ["main.py", "__software_factory__/manifest.json"]
     assert snapshot.excluded_count == 3
 
@@ -239,7 +239,7 @@ def test_snapshot_excludes_laravel_runtime_storage_and_storage_symlink(tmp_path)
     snapshot_builder, store = builder(tmp_path)
     snapshot = snapshot_builder.build(root)
     archive = store.get_bytes(snapshot.artifact_digest)
-    with tarfile.open(fileobj=io.BytesIO(archive), mode="r:") as tar:
+    with tarfile.open(fileobj=io.BytesIO(archive), mode="r:gz") as tar:
         assert tar.getnames() == ["app.php", "__software_factory__/manifest.json"]
     assert snapshot.excluded_count == 3
 
@@ -254,7 +254,7 @@ def test_snapshot_manifest_and_tar_order_are_globally_canonical(tmp_path):
     snapshot_builder, store = builder(tmp_path)
     snapshot = snapshot_builder.build(root)
     archive = store.get_bytes(snapshot.artifact_digest)
-    with tarfile.open(fileobj=io.BytesIO(archive), mode="r:") as tar:
+    with tarfile.open(fileobj=io.BytesIO(archive), mode="r:gz") as tar:
         assert tar.getnames() == [
             "a.txt",
             "a/z.txt",
