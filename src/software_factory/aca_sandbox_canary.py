@@ -194,7 +194,9 @@ def verify_aca_sandbox_group_snapshot(
         raise AcaSandboxCanaryError("sandbox-group snapshot has missing or unknown fields")
     if (
         not isinstance(expected_resource_id, str)
+        or not isinstance(snapshot["resource_id"], str)
         or snapshot["resource_id"].casefold() != expected_resource_id.casefold()
+        or not isinstance(snapshot["location"], str)
         or snapshot["location"].casefold() != validated_plan["region"].casefold()
         or str(snapshot["provisioning_state"]).casefold() != "succeeded"
         or type(snapshot["max_sandbox_count"]) is not int
@@ -208,8 +210,11 @@ def verify_aca_sandbox_group_snapshot(
     ):
         raise AcaSandboxCanaryError("sandbox group does not satisfy the one-sandbox, no-VNet pilot policy")
     identity = snapshot["identity"]
-    if identity not in (None, {}, {"type": "None"}, {"type": "none"}):
-        raise AcaSandboxCanaryError("sandbox group has a managed identity attached")
+    if identity is not None:
+        identity_type = str(identity.get("type", "")).casefold() if isinstance(identity, dict) else "invalid"
+        assigned = identity.get("userAssignedIdentities") if isinstance(identity, dict) else None
+        if identity_type not in ("", "none") or assigned:
+            raise AcaSandboxCanaryError("sandbox group has a managed identity attached")
     public_snapshot = {
         "resource_id": snapshot["resource_id"],
         "location": snapshot["location"],
