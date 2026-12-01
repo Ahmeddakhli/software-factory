@@ -5,6 +5,7 @@ on:
     branches:
       - main
       - "implementation/**"
+      - "security/bound-git-source-acquisition"
   pull_request:
     branches:
       - main
