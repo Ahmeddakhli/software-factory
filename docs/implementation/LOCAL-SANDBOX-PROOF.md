@@ -27,6 +27,42 @@ inspect reads host capability metadata and runs only the existing bounded namesp
 
 ## Attestation gate
 
-A SHA-256 report digest detects accidental or unauthorized edits only when the report itself is trusted; it is not a signature. Even if every isolation check says Passed, the report remains NotQualified until a trusted attestation verifier validates the signer and signature. That attestation verifier is not implemented yet.
+A SHA-256 report digest detects accidental or unauthorized edits; it is not a signature. The Factory now implements Ed25519 signature verification against an explicit public-key trust store. The trust store must be pinned out of band, stored outside project workspaces, and must not be group/world writable. The Factory does not generate or store signer private keys.
+
+The attestation signature binds the complete proof report (excluding only the signature bytes, their digest, and the report digest itself) to the signer ID and Ed25519 algorithm. The report digest separately binds the final signature and signature digest. Schema version 2 invalidates older proof reports.
+
+Validate with:
+
+    sf sandbox validate-report --file <qualification-report.json> --trust-store <trusted-attestors.json>
+
+The trust store schema is version 1 and contains signer IDs mapped to an Ed25519 raw public key encoded as base64. The signer must independently review the evidence before signing the canonical payload returned by attestation_signing_payload(). No trusted signer or public key is provisioned in this repository, so reports remain NotQualified until the owner pins a trusted public key and an external signer produces a valid signature.
 
 LocalSandboxRuntime remains disabled and has no bypass flag. This report validator is not wired to enable it. G-B (Tool Gateway/broker integration) is also outstanding. No Worker code or TransitX project files are executed by this proof-suite implementation.
+
+
+### Trust store example
+
+Install the optional verifier dependency with:
+
+    python -m pip install "software-factory[security]"
+
+The trust store is a JSON file outside all project workspaces, for example
+~/.software-factory/trust/attestors.json:
+
+    {
+      "schema_version": 1,
+      "trusted_signers": {
+        "independent-reviewer-2026": {
+          "algorithm": "Ed25519",
+          "public_key": "<base64-encoded 32-byte raw public key>"
+        }
+      }
+    }
+
+Protect the file and its parent directory from group/world writes (for example
+chmod 600 attestors.json and chmod 700 the trust directory). The private key
+must remain with the independent signer and must never be placed in a project
+workspace, repository, Worker environment, or CI artifact. A signer should
+review the proof evidence and sign the canonical bytes returned by
+attestation_signing_payload(report). The report must then include the
+base64 signature and SHA-256 digest before its final report_digest is computed.
