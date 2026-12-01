@@ -84,6 +84,7 @@ def build_context(
         )
 
     normalized_sources = []
+    omitted: list[dict[str, str]] = []
     seen_ids: set[str] = set()
     for source in sources:
         normalized, skip_reason = _validate_source(
@@ -105,7 +106,6 @@ def build_context(
         key=lambda item: (-item["priority"], item["source_id"])
     )
     included: list[dict[str, Any]] = []
-    omitted: list[dict[str, str]] = []
 
     for source in normalized_sources:
         candidate = {
