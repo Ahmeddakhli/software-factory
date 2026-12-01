@@ -65,16 +65,20 @@ class WorkspaceSnapshot:
     uncompressed_size_bytes: int
     file_count: int
     excluded_count: int
+    source_revision: str | None = None
 
     def to_dispatch_descriptor(self) -> dict[str, int | str]:
         """Return the bounded immutable snapshot reference for a dispatch contract."""
-        return {
+        descriptor = {
             "artifact_digest": self.artifact_digest,
             "manifest_digest": self.manifest_digest,
             "archive_size_bytes": self.archive_size_bytes,
             "file_count": self.file_count,
             "uncompressed_size_bytes": self.uncompressed_size_bytes,
         }
+        if self.source_revision is not None:
+            descriptor["source_revision"] = self.source_revision
+        return descriptor
 
 
 class WorkspaceSnapshotBuilder:
@@ -265,7 +269,12 @@ class WorkspaceSnapshotBuilder:
         finally:
             os.close(allowed_fd)
 
-    def build(self, root: str | Path) -> WorkspaceSnapshot:
+    def build(self, root: str | Path, *, source_revision: str | None = None) -> WorkspaceSnapshot:
+        if source_revision is not None and (
+            not isinstance(source_revision, str)
+            or not re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", source_revision)
+        ):
+            raise WorkspaceSnapshotError("source_revision must be a lowercase Git commit SHA")
         if (
             os.name != "posix"
             or not hasattr(os, "O_NOFOLLOW")
@@ -394,6 +403,8 @@ class WorkspaceSnapshotBuilder:
             "excluded_count": sum(excluded_reasons.values()),
             "excluded_reason_counts": dict(sorted(excluded_reasons.items())),
         }
+        if source_revision is not None:
+            manifest["source_revision"] = source_revision
         manifest_bytes = json.dumps(
             manifest, sort_keys=True, separators=(",", ":"), ensure_ascii=False
         ).encode("utf-8")
@@ -441,6 +452,7 @@ class WorkspaceSnapshotBuilder:
             uncompressed_size_bytes=total_bytes,
             file_count=len(manifest_files),
             excluded_count=sum(excluded_reasons.values()),
+            source_revision=source_revision,
         )
 
 
