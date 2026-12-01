@@ -142,7 +142,7 @@ def build_aca_sandbox_plan(
         or pricing_port is not None
     ):
         raise ValueError("pricing_source_url must be an HTTPS Microsoft Azure pricing/documentation URL")
-    if not isinstance(pricing_checked_on, str) or not re.fullmatch(r"\\d{4}-\\d{2}-\\d{2}", pricing_checked_on):
+    if not isinstance(pricing_checked_on, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", pricing_checked_on):
         raise ValueError("pricing_checked_on must use YYYY-MM-DD")
     try:
         pricing_date = date.fromisoformat(pricing_checked_on)
