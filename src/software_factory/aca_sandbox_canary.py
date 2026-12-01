@@ -23,7 +23,7 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any, Callable
 
-from software_factory.aca_sandbox_plan import validate_aca_sandbox_plan
+from software_factory.aca_sandbox_plan import _SUPPORTED_REGIONS, validate_aca_sandbox_plan
 from software_factory.artifacts import ArtifactStore
 from software_factory.sandbox import (
     REQUIRED_CHECKS,
@@ -69,9 +69,15 @@ def create_aca_sandbox_clients(
     group_client = SandboxGroupClient(
         endpoint, credential, subscription_id, resource_group, sandbox_group
     )
-    management_client = SandboxGroupManagementClient(
-        endpoint, credential, subscription_id, resource_group
-    )
+    try:
+        management_client = SandboxGroupManagementClient(
+            endpoint, credential, subscription_id, resource_group
+        )
+    except Exception:
+        close = getattr(group_client, "close", None)
+        if callable(close):
+            close()
+        raise
     return group_client, management_client, EgressPolicy
 
 
