@@ -11,6 +11,7 @@ dependencies = []
 
 [project.optional-dependencies]
 dev = ["pytest>=8,<9"]
+azure = ["azure-identity>=1.17,<2"]
 
 [project.scripts]
 sf = "software_factory.cli:main"
