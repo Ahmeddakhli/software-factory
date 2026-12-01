@@ -233,7 +233,7 @@ def test_github_app_provider_mints_and_caches_repository_scoped_read_only_tokens
                 json.dumps({
                     "token": token_value,
                     "expires_at": expiry,
-                    "permissions": {"contents": "read", "metadata": "read"},
+                    "permissions": {"contents": "read"},
                 }).encode(),
             )
 
