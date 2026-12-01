@@ -54,9 +54,21 @@ def run_azure_code_interpreter_canary(
     if result.get("session_deletion_verified") is not True:
         raise AzureSessionError("Azure canary did not verify session deletion")
     execution = result.get("execution")
-    if not isinstance(execution, dict) or execution.get("status") != "Succeeded":
+    if not isinstance(execution, dict):
+        raise AzureSessionError("Azure canary execution returned an invalid response")
+    properties = execution.get("properties")
+    result_payload = execution.get("result")
+    nested = (
+        result_payload if isinstance(result_payload, dict)
+        else properties if isinstance(properties, dict)
+        else execution
+    )
+    status = execution.get("status")
+    if status is None and isinstance(properties, dict):
+        status = properties.get("status")
+    if status != "Succeeded":
         raise AzureSessionError("Azure canary execution did not succeed")
-    stdout = execution.get("stdout")
+    stdout = nested.get("stdout")
     if not isinstance(stdout, str):
         raise AzureSessionError("Azure canary returned no standard output")
     try:
