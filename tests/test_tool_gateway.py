@@ -1,10 +1,11 @@
 from datetime import datetime, timedelta, timezone
+import sqlite3
 import json
 import uuid
 
 import pytest
 
-from software_factory import dispatch_store, service
+from software_factory import dispatch_store, service, tool_gateway as gateway_module
 from software_factory.db import session
 from software_factory.tool_gateway import (
     ToolGatewayError,
@@ -379,12 +380,12 @@ def test_capability_scope_cannot_be_mutated_or_deleted(tmp_path):
     )
 
     with session(database) as connection:
-        with pytest.raises(Exception, match="scope is immutable"):
+        with pytest.raises(sqlite3.IntegrityError, match="scope is immutable"):
             connection.execute(
                 "UPDATE capability_tokens SET resource = 'src/other.py' WHERE token_id = ?",
                 (issued["token_id"],),
             )
-        with pytest.raises(Exception, match="cannot be deleted"):
+        with pytest.raises(sqlite3.IntegrityError, match="cannot be deleted"):
             connection.execute(
                 "DELETE FROM capability_tokens WHERE token_id = ?",
                 (issued["token_id"],),
@@ -398,3 +399,33 @@ def test_tool_gateway_status_is_authorization_only():
     assert status["fencing_revocation"] == "automatic"
     assert status["tool_execution"] == "not_implemented"
     assert status["worker_execution_enabled"] is False
+
+
+
+def test_capability_token_expiry_is_enforced_before_lease_expiry(tmp_path, monkeypatch):
+    database = tmp_path / "factory.sqlite3"
+    item, attempt, lease = make_running_attempt(database, lease_seconds=60)
+    issued = issue_capability(
+        database,
+        attempt_id=attempt["attempt_id"],
+        worker_id="implementer-01",
+        lease_token=lease["lease_token"],
+        fencing_token=lease["fencing_token"],
+        operation="filesystem.read",
+        resource="src/routes.py",
+        ttl_seconds=1,
+    )
+    expired_at = datetime.fromisoformat(issued["expires_at"]) + timedelta(seconds=1)
+    monkeypatch.setattr(gateway_module, "_now", lambda: expired_at.isoformat())
+
+    denied = authorize_tool_call(
+        database,
+        capability_token=issued["capability_token"],
+        attempt_id=attempt["attempt_id"],
+        worker_id="implementer-01",
+        operation="filesystem.read",
+        resource="src/routes.py",
+    )
+    assert denied["authorized"] is False
+    assert denied["reason"] == "capability_expired"
+    assert list_capabilities(database, attempt_id=attempt["attempt_id"])[0]["status"] == "Expired"
