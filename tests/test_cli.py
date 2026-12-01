@@ -194,3 +194,54 @@ def test_work_item_transition_cli(tmp_path, capsys):
     transition_output = capsys.readouterr().out
     assert "Created -> Clarifying" in transition_output
     assert "version 1" in transition_output
+
+
+
+def test_approval_cli_request_approve_and_consume(tmp_path, capsys):
+    database = tmp_path / "factory.sqlite3"
+    main(["--db", str(database), "init"])
+    main([
+        "--db", str(database), "project", "add",
+        "--id", "transitx", "--name", "TransitX",
+        "--repository", "Ahmeddakhli/TransitX",
+    ])
+    main([
+        "--db", str(database), "work", "create",
+        "--project", "transitx",
+        "--title", "Worker attempt",
+        "--description", "A bounded experimental worker attempt",
+        "--acceptance-criteria", "The attempt is tied to one digest",
+    ])
+    created_output = capsys.readouterr().out
+    work_item_id = created_output.split("Created WorkItem: ", 1)[1].split()[0]
+
+    assert main([
+        "--db", str(database), "approval", "request",
+        "--work-item", work_item_id,
+        "--action", "worker.execute",
+        "--digest", "a" * 64,
+        "--scope", "project_id=transitx",
+        "--scope", f"work_item_id={work_item_id}",
+        "--scope", "operation=worker-attempt-1",
+        "--ttl-seconds", "600",
+    ]) == 0
+    approval_output = capsys.readouterr().out
+    approval_id = approval_output.split("Approval requested: ", 1)[1].split()[0]
+
+    assert main([
+        "--db", str(database), "approval", "approve",
+        "--id", approval_id,
+        "--expected-version", "0",
+    ]) == 0
+    assert "Approved" in capsys.readouterr().out
+
+    assert main([
+        "--db", str(database), "approval", "consume",
+        "--id", approval_id,
+        "--action", "worker.execute",
+        "--digest", "a" * 64,
+        "--scope", "project_id=transitx",
+        "--scope", f"work_item_id={work_item_id}",
+        "--scope", "operation=worker-attempt-1",
+    ]) == 0
+    assert "consumed=True" in capsys.readouterr().out
