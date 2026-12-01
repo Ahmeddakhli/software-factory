@@ -175,6 +175,83 @@ def _validate_group_evidence(value: dict[str, Any], plan: dict[str, Any]) -> dic
     return evidence
 
 
+def verify_aca_sandbox_group_snapshot(
+    snapshot: dict[str, Any],
+    plan: dict[str, Any],
+    *,
+    expected_resource_id: str,
+) -> dict[str, Any]:
+    """Verify a read-only ARM snapshot of the pre-provisioned sandbox group."""
+    validated_plan = validate_aca_sandbox_plan(plan)
+    if not isinstance(snapshot, dict):
+        raise AcaSandboxCanaryError("sandbox-group snapshot must be an object")
+    required = {
+        "resource_id", "location", "provisioning_state", "identity",
+        "max_sandbox_count", "default_timeout_seconds", "vnet_connections",
+        "existing_sandboxes",
+    }
+    if set(snapshot) != required:
+        raise AcaSandboxCanaryError("sandbox-group snapshot has missing or unknown fields")
+    if (
+        not isinstance(expected_resource_id, str)
+        or snapshot["resource_id"].casefold() != expected_resource_id.casefold()
+        or snapshot["location"].casefold() != validated_plan["region"].casefold()
+        or str(snapshot["provisioning_state"]).casefold() != "succeeded"
+        or type(snapshot["max_sandbox_count"]) is not int
+        or snapshot["max_sandbox_count"] != 1
+        or type(snapshot["default_timeout_seconds"]) is not int
+        or not 1 <= snapshot["default_timeout_seconds"] <= validated_plan["limits"]["max_runtime_seconds"]
+        or not isinstance(snapshot["vnet_connections"], list)
+        or snapshot["vnet_connections"]
+        or not isinstance(snapshot["existing_sandboxes"], list)
+        or snapshot["existing_sandboxes"]
+    ):
+        raise AcaSandboxCanaryError("sandbox group does not satisfy the one-sandbox, no-VNet pilot policy")
+    identity = snapshot["identity"]
+    if identity not in (None, {}, {"type": "None"}, {"type": "none"}):
+        raise AcaSandboxCanaryError("sandbox group has a managed identity attached")
+    public_snapshot = {
+        "resource_id": snapshot["resource_id"],
+        "location": snapshot["location"],
+        "provisioning_state": snapshot["provisioning_state"],
+        "identity": {"managed_identity": False},
+        "max_sandbox_count": snapshot["max_sandbox_count"],
+        "default_timeout_seconds": snapshot["default_timeout_seconds"],
+        "vnet_connections": [],
+        "existing_sandboxes": [],
+    }
+    digest = hashlib.sha256(_canonical(public_snapshot)).hexdigest()
+    return {
+        "verified": True,
+        "resource_id": snapshot["resource_id"],
+        "region": validated_plan["region"],
+        "network": validated_plan["network"],
+        "identity": validated_plan["identity"],
+        "persistence": validated_plan["persistence"],
+        "policy_digest": digest,
+        "max_sandbox_count": snapshot["max_sandbox_count"],
+        "default_timeout_seconds": snapshot["default_timeout_seconds"],
+    }
+
+
+class AcaSandboxGroupSnapshotVerifier:
+    """Inject an authenticated, read-only ARM snapshot loader."""
+
+    def __init__(self, snapshot_loader: Callable[[], dict[str, Any]], *, expected_resource_id: str):
+        if not callable(snapshot_loader) or not isinstance(expected_resource_id, str) or not expected_resource_id:
+            raise ValueError("snapshot loader and expected sandbox-group resource ID are required")
+        self.snapshot_loader = snapshot_loader
+        self.expected_resource_id = expected_resource_id
+
+    def __call__(self, plan: dict[str, Any]) -> dict[str, Any]:
+        snapshot = self.snapshot_loader()
+        return verify_aca_sandbox_group_snapshot(
+            snapshot,
+            plan,
+            expected_resource_id=self.expected_resource_id,
+        )
+
+
 def _validate_image_evidence(value: dict[str, Any], image_digest: str) -> dict[str, Any]:
     evidence = _validate_public_evidence(value, "image attestation evidence")
     attestation_digest = evidence.get("attestation_digest")
