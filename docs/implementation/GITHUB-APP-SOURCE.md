@@ -62,6 +62,12 @@ a full lowercase 40- or 64-character commit SHA.
 
 - Git is invoked with argument arrays, `shell=False`, a timeout, no terminal
   prompts, no global/system Git configuration, and no LFS smudge execution.
+- Each Git command runs in a dedicated process group. Linux `prlimit` bounds
+  CPU time, address space, core dumps, and each individual file created by Git
+  before Git is exec'd. Timeout cleanup terminates the complete process group,
+  including Git helpers. Per-file limits are not a total temporary-filesystem
+  quota; deployment must still use a dedicated staging filesystem with a disk
+  quota.
 - The installation token is supplied only as a host-scoped Git HTTP
   extra-header in the trusted control-plane process environment; it is not
   embedded in the remote URL or command arguments.
