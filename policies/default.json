@@ -1,0 +1,8 @@
+{
+  "factory": {"allow": [], "deny": []},
+  "project": {"allow": [], "deny": []},
+  "role": {"allow": [], "deny": []},
+  "task": {"allow": [], "deny": []},
+  "environment": {"allow": [], "deny": []},
+  "skill": {"allow": [], "deny": []}
+}
