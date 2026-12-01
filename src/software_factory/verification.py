@@ -35,6 +35,19 @@ def record_fixture_verification(
 
     with session(database_path) as connection:
         connection.execute("BEGIN IMMEDIATE")
+        current_attempt = connection.execute(
+            "SELECT work_item_id, status, contract_digest FROM dispatch_attempts WHERE attempt_id = ?",
+            (attempt_id,),
+        ).fetchone()
+        if current_attempt is None:
+            raise ValueError(f"Unknown dispatch attempt: {attempt_id}")
+        if current_attempt["status"] != "Succeeded":
+            raise ValueError("verification requires a Succeeded dispatch attempt")
+        if (
+            current_attempt["work_item_id"] != attempt["work_item_id"]
+            or current_attempt["contract_digest"] != attempt["contract_digest"]
+        ):
+            raise ValueError("dispatch attempt changed while verification was being prepared")
         work_item = connection.execute(
             """
             SELECT work_item_id, project_id, acceptance_criteria_json, status, version
