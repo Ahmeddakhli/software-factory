@@ -92,12 +92,18 @@ class WorkspaceSnapshotBuilder:
         ):
             if type(value) is not int or value < 1:
                 raise WorkspaceSnapshotError(f"{name} must be a positive integer")
+        if max_files > _MAX_DISPATCH_FILES:
+            raise WorkspaceSnapshotError(f"max_files cannot exceed {_MAX_DISPATCH_FILES}")
+        if max_file_bytes > _MAX_DISPATCH_FILE_BYTES:
+            raise WorkspaceSnapshotError(f"max_file_bytes cannot exceed {_MAX_DISPATCH_FILE_BYTES}")
+        if max_total_bytes > _MAX_DISPATCH_TOTAL_BYTES:
+            raise WorkspaceSnapshotError(f"max_total_bytes cannot exceed {_MAX_DISPATCH_TOTAL_BYTES}")
         if max_file_bytes > max_total_bytes:
             raise WorkspaceSnapshotError("max_file_bytes cannot exceed max_total_bytes")
         if not isinstance(artifact_store, ArtifactStore):
             raise WorkspaceSnapshotError("artifact_store must be an ArtifactStore")
         archive_limit = (
-            artifact_store.max_artifact_bytes
+            min(artifact_store.max_artifact_bytes, _MAX_DISPATCH_ARCHIVE_BYTES)
             if max_archive_bytes is None
             else max_archive_bytes
         )
@@ -106,6 +112,10 @@ class WorkspaceSnapshotBuilder:
         if archive_limit > artifact_store.max_artifact_bytes:
             raise WorkspaceSnapshotError(
                 "max_archive_bytes cannot exceed ArtifactStore.max_artifact_bytes"
+            )
+        if archive_limit > _MAX_DISPATCH_ARCHIVE_BYTES:
+            raise WorkspaceSnapshotError(
+                f"max_archive_bytes cannot exceed {_MAX_DISPATCH_ARCHIVE_BYTES}"
             )
 
         self.artifact_store = artifact_store
