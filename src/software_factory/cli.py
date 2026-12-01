@@ -30,6 +30,7 @@ from software_factory.azure_arm_pool_policy import AzureArmPoolPolicyVerifier, A
 from software_factory.artifacts import ArtifactStore
 from software_factory.workspace import WorkspaceSnapshotBuilder
 from software_factory.github_source import GitHubAppInstallationTokenProvider, GitHubRepositorySourceProvider
+from software_factory.github_checks import GitHubActionsChecksRuntime
 from software_factory.delivery import (
     authorize_delivery,
     draft_pr_payload,
@@ -147,6 +148,18 @@ def build_parser() -> argparse.ArgumentParser:
     resolve = policy_commands.add_parser("resolve", help="Resolve one exact action against a policy file")
     resolve.add_argument("--file", type=Path, required=True)
     resolve.add_argument("--action", required=True)
+
+    github = commands.add_parser("github", help="Read-only GitHub repository operations")
+    github_commands = github.add_subparsers(dest="github_command", required=True)
+    github_checks = github_commands.add_parser(
+        "checks", help="Wait for named GitHub Actions checks on an immutable commit"
+    )
+    github_checks.add_argument("--repository", required=True)
+    github_checks.add_argument("--commit", required=True)
+    github_checks.add_argument("--required-check", action="append", required=True)
+    github_checks.add_argument("--allowed-repository", action="append", required=True)
+    github_checks.add_argument("--timeout", type=int, default=900)
+    github_checks.add_argument("--poll-interval", type=int, default=5)
 
     source = commands.add_parser("source", help="Acquire immutable project source snapshots")
     source_commands = source.add_subparsers(dest="source_command", required=True)
@@ -437,6 +450,31 @@ def main(argv: list[str] | None = None) -> int:
             report = resolve_policy(load_policy(args.file), args.action)
             print(json.dumps(report, ensure_ascii=False, indent=2))
             return 0
+
+        if args.command == "github" and args.github_command == "checks":
+            token_provider = GitHubAppInstallationTokenProvider.from_environment(
+                requested_permissions={"checks": "read"}
+            )
+            runtime = GitHubActionsChecksRuntime(
+                token_provider,
+                allowed_repositories=set(args.allowed_repository),
+                timeout_seconds=args.timeout,
+                poll_interval_seconds=args.poll_interval,
+            )
+            result = runtime.execute({
+                "repository": args.repository,
+                "source_revision": args.commit,
+                "required_checks": args.required_check,
+                "timeout_seconds": args.timeout,
+                "poll_interval_seconds": args.poll_interval,
+            })
+            print(json.dumps({
+                "exit_code": result.exit_code,
+                "stdout": result.stdout,
+                "stderr": result.stderr,
+                "project_code_executed_by_factory": False,
+            }, ensure_ascii=False, indent=2))
+            return result.exit_code
 
         if args.command == "source" and args.source_command == "snapshot":
             if not args.workspace_root.is_dir() or args.workspace_root.is_symlink():
