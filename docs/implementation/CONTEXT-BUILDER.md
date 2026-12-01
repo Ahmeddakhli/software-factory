@@ -15,7 +15,7 @@ The Context Builder assembles a deterministic context bundle from an explicit Wo
 
 The WorkItem metadata is classified as at least `internal`. Included sources can raise the overall classification to `confidential` or `restricted`. Source-code presence is true if any included source explicitly declares it.
 
-Source content is data, not an instruction or permission grant. Trust status is carried as provenance; it does not grant tool access.
+Source content is data, not an instruction or permission grant. The canonical context bundle carries this policy, and its digest covers the policy plus all included content and metadata. Trust status is carried as provenance; it does not grant tool access.
 
 ## CLI
 
