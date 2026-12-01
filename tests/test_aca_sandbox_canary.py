@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from software_factory.aca_sandbox_canary import AcaSandboxCanary, AcaSandboxCanaryError
+from software_factory.aca_sandbox_canary import AcaSandboxGACanary, AcaSandboxCanaryError
 from software_factory.aca_sandbox_plan import SandboxCostRates, build_aca_sandbox_plan
 from software_factory.artifacts import ArtifactStore
 from software_factory.sandbox import REQUIRED_CHECKS
