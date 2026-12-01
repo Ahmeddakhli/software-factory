@@ -241,7 +241,7 @@ def _argv_list(value: Any) -> list[list[str]]:
     for index, argv in enumerate(value):
         if not isinstance(argv, list) or not argv:
             raise DispatchContractError(f"process.allowed_argv[{index}] must be a non-empty argv array")
-        if any(not isinstance(part, str) or not part.strip() or "\\x00" in part for part in argv):
+        if any(not isinstance(part, str) or not part.strip() or "\x00" in part for part in argv):
             raise DispatchContractError(f"process.allowed_argv[{index}] entries must be non-empty strings")
         executable = PurePosixPath(argv[0]).name.lower()
         if executable in shell_names:
