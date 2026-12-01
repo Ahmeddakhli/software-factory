@@ -22,10 +22,13 @@ Defaults:
 - Managed identity: none assigned
 - Lifecycle: Timed, 300-second cooldown
 
-The script refuses to overwrite an existing pool, checks the ARM policy after
-creation, and deletes the pool it created if verification fails. It does not
-allocate a session. An empty resource group can remain after a failed run; it
-does not contain the pool if rollback succeeded.
+The script refuses to overwrite an existing pool, assigns the signed-in user
+only the Azure ContainerApps Session Executor role scoped to this pool (unless
+that role is already inherited), checks the ARM policy after creation, and
+deletes the role assignment and pool it created if verification fails. Role
+assignment requires permission to create role assignments at the pool scope.
+The script does not allocate a session. An empty resource group can remain
+after a failed run; it does not contain the pool if rollback succeeded.
 
 ## Billable canary
 
