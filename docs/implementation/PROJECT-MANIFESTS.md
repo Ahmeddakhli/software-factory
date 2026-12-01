@@ -17,6 +17,16 @@ Software Factory uses a strict JSON manifest as the declarative registration rec
 sf project validate-manifest --file projects/transitx/project.json
 ```
 
+## Diagnose onboarding readiness
+
+```bash
+sf project diagnose --file projects/transitx/project.json
+```
+
+The command emits a JSON report with blocking, warning, and informational findings. It reads only the manifest; it does not clone repositories, inspect source files, execute commands, or grant execution permission. A `needs_discovery` status means required project facts are still unknown.
+
+The repository root may be represented by `workspace.root: "."`. Use `null` only when the workspace root has not yet been established.
+
 ## TransitX discovery snapshot
 
 The TransitX manifest records the verified GitHub repository identity and its empty state. Its stack, workspace root, and commands are deliberately unspecified. Update the manifest only after inspecting real project source and establishing evidence for each value.

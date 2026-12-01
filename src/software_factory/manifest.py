@@ -79,7 +79,7 @@ def validate_manifest(data: Any) -> dict[str, Any]:
     root = workspace["root"]
     if root is not None:
         root = _string(root, "workspace.root")
-        _relative_path(root, "workspace.root")
+        _relative_path(root, "workspace.root", allow_dot=True)
 
     stack = data["stack"]
     if not isinstance(stack, dict):
@@ -194,8 +194,71 @@ def _optional_string(value: Any, field: str) -> str | None:
     return None if value is None else _string(value, field)
 
 
-def _relative_path(value: str, field: str) -> str:
+def diagnose_manifest(data: Any) -> dict[str, Any]:
+    """Return deterministic onboarding findings; never inspect or execute project code."""
+    manifest = validate_manifest(data)
+    findings: list[dict[str, str]] = []
+
+    source_state = manifest["discovery"]["source_state"]
+    if source_state == "empty":
+        findings.append({
+            "code": "repository_empty",
+            "severity": "blocking",
+            "message": "The repository is empty; project requirements and initial source structure must be established.",
+        })
+    elif source_state == "unknown":
+        findings.append({
+            "code": "repository_state_unknown",
+            "severity": "blocking",
+            "message": "Repository contents have not been inspected; source state must be established.",
+        })
+
+    if manifest["workspace"]["root"] is None:
+        findings.append({
+            "code": "workspace_root_unknown",
+            "severity": "blocking",
+            "message": "The project workspace root has not been identified.",
+        })
+
+    if manifest["stack"]["language"] is None or manifest["stack"]["runtime"] is None:
+        findings.append({
+            "code": "stack_incomplete",
+            "severity": "warning",
+            "message": "Language and runtime are not fully identified.",
+        })
+
+    if not manifest["commands"]["test"]:
+        findings.append({
+            "code": "test_command_unknown",
+            "severity": "warning",
+            "message": "No test command has been established.",
+        })
+
+    if not manifest["commands"]["build"]:
+        findings.append({
+            "code": "build_command_unknown",
+            "severity": "info",
+            "message": "No build command is registered; confirm whether this project requires one.",
+        })
+
+    status = (
+        "needs_discovery"
+        if any(item["severity"] == "blocking" for item in findings)
+        else "ready_for_specification"
+    )
+    return {
+        "project_id": manifest["project_id"],
+        "repository": f'{manifest["repository"]["owner"]}/{manifest["repository"]["name"]}',
+        "status": status,
+        "findings": findings,
+        "execution_performed": False,
+    }
+
+
+def _relative_path(value: str, field: str, *, allow_dot: bool = False) -> str:
     path = PurePosixPath(value)
+    if value == "." and allow_dot:
+        return "."
     if path.is_absolute() or value in {"", "."} or ".." in path.parts:
         raise ManifestError(f"{field} must be a safe, non-empty relative path")
     if "\\" in value or ":" in path.parts[0]:
