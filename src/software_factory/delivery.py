@@ -83,6 +83,8 @@ def prepare_delivery(
         repository = item["repository"]
         if not isinstance(repository, str) or not _REPOSITORY.fullmatch(repository):
             raise ValueError("project repository must use owner/name form")
+        if any(part in {".", ".."} for part in repository.split("/")):
+            raise ValueError("project repository contains an unsafe path segment")
 
         attempt = connection.execute(
             """
@@ -334,11 +336,13 @@ def authorize_delivery(
             SELECT review_id FROM review_runs
             WHERE review_id = ? AND work_item_id = ? AND attempt_id = ?
               AND verification_id = ? AND work_item_version = ?
-              AND patch_digest = ? AND trusted = 1 AND result_status = 'Accepted'
+              AND contract_digest = ? AND patch_digest = ?
+              AND trusted = 1 AND result_status = 'Accepted'
             """,
             (
                 package["review_id"], package["work_item_id"], package["attempt_id"],
                 package["verification_id"], package["work_item_version"],
+                current_attempt["contract_digest"] if current_attempt is not None else "",
                 package["artifact_digest"],
             ),
         ).fetchone()
