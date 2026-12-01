@@ -293,3 +293,36 @@ def test_snapshot_builder_cannot_exceed_dispatch_v1_artifact_limits(tmp_path):
             allowed_root=tmp_path,
             max_archive_bytes=25 * 1024 * 1024 + 1,
         )
+
+
+def test_verify_workspace_artifact_checks_content_and_manifest_reference(tmp_path):
+    from software_factory.workspace import verify_workspace_artifact
+
+    root = tmp_path / "project"
+    root.mkdir()
+    (root / "main.py").write_text("print('verified')", encoding="utf-8")
+    snapshot_builder, store = builder(tmp_path)
+    snapshot = snapshot_builder.build(root)
+
+    archive = verify_workspace_artifact(store, snapshot.to_dispatch_descriptor())
+    assert archive == store.get_bytes(snapshot.artifact_digest)
+
+
+def test_verify_workspace_artifact_rejects_descriptor_mismatch_and_missing_blob(tmp_path):
+    from software_factory.workspace import verify_workspace_artifact
+
+    root = tmp_path / "project"
+    root.mkdir()
+    (root / "main.py").write_text("print('verified')", encoding="utf-8")
+    snapshot_builder, store = builder(tmp_path)
+    snapshot = snapshot_builder.build(root)
+    descriptor = snapshot.to_dispatch_descriptor()
+
+    with pytest.raises(WorkspaceSnapshotError, match="archive size"):
+        verify_workspace_artifact(store, dict(descriptor, archive_size_bytes=descriptor["archive_size_bytes"] + 1))
+    with pytest.raises(WorkspaceSnapshotError, match="manifest digest"):
+        verify_workspace_artifact(store, dict(descriptor, manifest_digest="0" * 64))
+
+    empty_store = ArtifactStore(tmp_path / "empty")
+    with pytest.raises(WorkspaceSnapshotError, match="missing or failed"):
+        verify_workspace_artifact(empty_store, descriptor)
