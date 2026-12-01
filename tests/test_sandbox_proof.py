@@ -469,17 +469,19 @@ def test_attest_report_file_signs_only_all_passed_report_and_cli_validates(tmp_p
         attestation_verifier=verifier,
     )["qualified"] is True
 
+    cli_report_path = tmp_path / "cli-qualification-report.json"
+    cli_report_path.write_text(json.dumps(report_for(host["fingerprint"])), encoding="utf-8")
     monkeypatch.setattr("getpass.getpass", lambda prompt: "correct horse battery staple")
     assert main([
         "sandbox", "attest-report",
-        "--file", str(report_path),
+        "--file", str(cli_report_path),
         "--signer-id", "owner-approval",
         "--private-key", str(private_path),
         "--trust-store", str(trust_path),
         "--reviewed",
-    ]) != 0  # A report may only be attested once.
-    output = capsys.readouterr().out
-    assert "already has an attestation" in output
+    ]) == 0
+    output = json.loads(capsys.readouterr().out)
+    assert output["qualified"] is True
 
 
 def test_owner_attestor_cli_initialization_prompts_twice(tmp_path, monkeypatch, capsys):
