@@ -1,3 +1,4 @@
+import base64
 import hashlib
 import json
 
@@ -7,11 +8,14 @@ from software_factory import sandbox as sandbox_module
 from software_factory.sandbox import (
     REQUIRED_CHECKS,
     SandboxProofError,
+    attestation_signing_payload,
     build_proof_report,
+    load_attestation_trust_store,
     collect_host_fingerprint,
     inspect_sandbox_environment,
     proof_suite_digest,
     sandbox_status,
+    TrustedEd25519AttestationVerifier,
     validate_proof_report,
 )
 from software_factory.cli import main
@@ -218,3 +222,137 @@ def test_proof_report_rejects_unknown_top_level_fields():
             report,
             expected_host_fingerprint=host["fingerprint"],
         )
+
+
+
+def make_signed_report(host_fingerprint, signer_id="owner-approval"):
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+
+    private_key = Ed25519PrivateKey.generate()
+    public_key = private_key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
+    report = report_for(host_fingerprint)
+    report["qualification_status"] = "qualified"
+    report["attestation"] = {
+        "status": "Verified",
+        "signer_id": signer_id,
+        "algorithm": "Ed25519",
+        "signature": None,
+        "signature_digest": None,
+    }
+    signature = private_key.sign(attestation_signing_payload(report))
+    report["attestation"]["signature"] = base64.b64encode(signature).decode("ascii")
+    report["attestation"]["signature_digest"] = hashlib.sha256(signature).hexdigest()
+    resign(report)
+    return report, public_key
+
+
+def test_trusted_ed25519_attestation_verifier_qualifies_signed_report():
+    host = collect_host_fingerprint()
+    report, public_key = make_signed_report(host["fingerprint"])
+    verifier = TrustedEd25519AttestationVerifier({"owner-approval": public_key})
+
+    result = validate_proof_report(
+        report,
+        expected_host_fingerprint=host["fingerprint"],
+        attestation_verifier=verifier,
+    )
+    assert result["valid"] is True
+    assert result["qualified"] is True
+    assert result["reason"] == "verified_attestation"
+
+
+def test_trusted_ed25519_verifier_rejects_unknown_signer_and_signature_tampering():
+    host = collect_host_fingerprint()
+    report, public_key = make_signed_report(host["fingerprint"])
+    unknown = TrustedEd25519AttestationVerifier({"another-signer": public_key})
+    result = validate_proof_report(
+        report,
+        expected_host_fingerprint=host["fingerprint"],
+        attestation_verifier=unknown,
+    )
+    assert result["qualified"] is False
+    assert result["reason"] == "trusted_attestation_missing"
+
+    tampered = json.loads(json.dumps(report))
+    tampered["attestation"]["signature"] = base64.b64encode(b"not a valid signature").decode()
+    resign(tampered)
+    verifier = TrustedEd25519AttestationVerifier({"owner-approval": public_key})
+    result = validate_proof_report(
+        tampered,
+        expected_host_fingerprint=host["fingerprint"],
+        attestation_verifier=verifier,
+    )
+    assert result["qualified"] is False
+    assert result["reason"] == "trusted_attestation_missing"
+
+
+def test_ed25519_trust_store_loads_pinned_public_key_and_cli_verifies(tmp_path, capsys):
+    host = collect_host_fingerprint()
+    report, public_key = make_signed_report(host["fingerprint"])
+    trust_store = tmp_path / "attestors.json"
+    trust_store.write_text(
+        json.dumps({
+            "schema_version": 1,
+            "trusted_signers": {
+                "owner-approval": {
+                    "algorithm": "Ed25519",
+                    "public_key": base64.b64encode(public_key).decode("ascii"),
+                }
+            },
+        }),
+        encoding="utf-8",
+    )
+    trust_store.chmod(0o600)
+    report_file = tmp_path / "signed-report.json"
+    report_file.write_text(json.dumps(report), encoding="utf-8")
+
+    verifier = load_attestation_trust_store(trust_store)
+    direct = validate_proof_report(
+        report,
+        expected_host_fingerprint=host["fingerprint"],
+        attestation_verifier=verifier,
+    )
+    assert direct["qualified"] is True
+
+    assert main([
+        "sandbox", "validate-report",
+        "--file", str(report_file),
+        "--trust-store", str(trust_store),
+    ]) == 0
+    output = json.loads(capsys.readouterr().out)
+    assert output["qualified"] is True
+
+
+def test_ed25519_trust_store_rejects_world_writable_and_duplicate_key_files(tmp_path):
+    from software_factory.sandbox import SandboxProofError
+
+    world_writable = tmp_path / "world-writable.json"
+    world_writable.write_text(
+        json.dumps({"schema_version": 1, "trusted_signers": {}}),
+        encoding="utf-8",
+    )
+    world_writable.chmod(0o666)
+    with pytest.raises(SandboxProofError, match="not be group/world writable"):
+        load_attestation_trust_store(world_writable)
+
+    duplicate = tmp_path / "duplicate.json"
+    duplicate.write_text(
+        '{"schema_version":1,"schema_version":1,"trusted_signers":{}}',
+        encoding="utf-8",
+    )
+    duplicate.chmod(0o600)
+    with pytest.raises(SandboxProofError, match="invalid JSON"):
+        load_attestation_trust_store(duplicate)
+
+
+def test_trust_store_symlink_is_rejected(tmp_path):
+    from software_factory.sandbox import SandboxProofError
+
+    target = tmp_path / "target.json"
+    target.write_text('{"schema_version":1,"trusted_signers":{}}', encoding="utf-8")
+    target.chmod(0o600)
+    link = tmp_path / "link.json"
+    link.symlink_to(target)
+    with pytest.raises(SandboxProofError, match="regular file"):
+        load_attestation_trust_store(link)
