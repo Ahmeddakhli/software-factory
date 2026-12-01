@@ -1,3 +1,4 @@
+from datetime import date
 from decimal import Decimal
 
 import pytest
@@ -29,6 +30,8 @@ def plan(**overrides):
         "max_runtime_seconds": 120,
         "rates": rates(),
         "max_cost_usd": Decimal("0.01"),
+        "pricing_source_url": "https://azure.microsoft.com/pricing/calculator/",
+        "pricing_checked_on": date.today().isoformat(),
         "image_storage_gib": Decimal("5"),
         "image_retention_hours": 1,
     }
@@ -56,6 +59,8 @@ def test_plan_is_side_effect_free_and_defaults_to_strict_isolation():
     assert result["limits"]["max_concurrent_sandboxes"] == 1
     assert result["side_effects"] is False
     assert result["provisioning_authorized"] is False
+    assert result["spend_cap_enforced"] is False
+    assert result["pricing_source_url"].startswith("https://azure.microsoft.com/")
     assert result["plan_digest"].startswith("sha256:")
 
 
@@ -80,6 +85,8 @@ def test_plan_requires_region_to_be_both_service_supported_and_subscription_allo
         ({"image_storage_gib": Decimal("0")}, "image_storage_gib"),
         ({"max_cost_usd": 0.01}, "max_cost_usd"),
         ({"max_cost_usd": "0"}, "max_cost_usd"),
+        ({"pricing_source_url": "http://azure.microsoft.com/pricing"}, "pricing_source_url"),
+        ({"pricing_checked_on": "2020-01-01"}, "within the last 7 days"),
     ],
 )
 def test_plan_rejects_unsafe_or_incomplete_configuration(overrides, message):
