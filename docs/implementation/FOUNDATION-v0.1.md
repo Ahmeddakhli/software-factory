@@ -42,7 +42,7 @@ sf --db ~/.software-factory/factory.sqlite3 work list --project transitx
 
 ## Verification
 
-The current GitHub Actions run for commit `1503d1814a359835418e32dcd864e9936186657b` passed all 12 tests on Python 3.12. The tests cover CLI intake, validation, transaction rollback when event append fails, append-only event enforcement, project-scoped listing, duplicate project rejection, and schema migration version handling.
+The latest code-test commit `89302cacabe2eb070fd22c0a5a53f150fbe87096` passed the GitHub Actions Python 3.12 workflow, including dependency installation and pytest. The 15 tests cover CLI intake, validation, transactional rollback, append-only event enforcement, project-scoped listing, duplicate project rejection, schema migration version handling, concurrent project/work writes, committed-state survival after process termination, and intake recovery after a short-lived competing writer lock. See [Persistence Qualification](PERSISTENCE-QUALIFICATION.md) for the evidence boundaries and remaining gaps. GitHub Actions success does not replace the owner's interactive Codespaces verification.
 
 ## Safety and limitations
 
