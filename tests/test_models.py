@@ -341,3 +341,30 @@ def test_model_cli_local_route_and_status(tmp_path, capsys):
     status = json.loads(capsys.readouterr().out)
     assert status["remote_default"] == "deny"
     assert status["provider_invocation"] == "disabled"
+
+
+
+def test_model_route_cannot_downgrade_context_classification(tmp_path):
+    database = tmp_path / "factory.sqlite3"
+    request = request_data()
+    provider = remote_provider()
+    approval = setup_model_approval(database, request, provider)
+    downgraded = dict(request, data_classification="public")
+
+    result = route(
+        downgraded,
+        local_provider=None,
+        remote_provider=provider,
+        broker=ModelEgressBroker(),
+        database_path=str(database),
+        remote_approval_id=approval["approval_id"],
+    )
+
+    assert result["decision"] == "deny"
+    assert "does not match the verified context bundle" in result["reason"]
+    with session(database) as connection:
+        stored = connection.execute(
+            "SELECT status FROM approvals WHERE approval_id = ?",
+            (approval["approval_id"],),
+        ).fetchone()
+    assert stored["status"] == "Approved"
