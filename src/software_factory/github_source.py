@@ -684,6 +684,7 @@ class GitHubRepositorySourceProvider:
                 snapshot = workspace_builder.build(
                     checkout,
                     source_revision=commit_sha,
+                    source_repository=slug,
                     pre_excluded_counts=excluded_counts,
                 )
                 return GitHubSourceSnapshot(

@@ -171,3 +171,33 @@ def test_safe_extractor_checks_expected_source_revision(tmp_path):
             expected_manifest_digest=snapshot.manifest_digest,
             expected_source_revision="e" * 40,
         )
+
+def test_safe_extractor_binds_expected_source_repository(tmp_path):
+    root = tmp_path / "source-repository"
+    root.mkdir()
+    (root / "app.py").write_text("print('source')", encoding="utf-8")
+    store = ArtifactStore(tmp_path / "repository-artifacts")
+    snapshot = WorkspaceSnapshotBuilder(store, allowed_root=tmp_path).build(
+        root, source_revision="f" * 40, source_repository="Ahmeddakhli/TransitX"
+    )
+    archive = store.get_bytes(snapshot.artifact_digest)
+
+    with pytest.raises(WorkspaceExtractionError, match="source repository"):
+        safe_extract_workspace_archive(
+            archive,
+            tmp_path / "wrong-repository",
+            expected_archive_digest=snapshot.artifact_digest,
+            expected_manifest_digest=snapshot.manifest_digest,
+            expected_source_revision="f" * 40,
+            expected_source_repository="another-owner/other-repo",
+        )
+
+    result = safe_extract_workspace_archive(
+        archive,
+        tmp_path / "correct-repository",
+        expected_archive_digest=snapshot.artifact_digest,
+        expected_manifest_digest=snapshot.manifest_digest,
+        expected_source_revision="f" * 40,
+        expected_source_repository="Ahmeddakhli/TransitX",
+    )
+    assert result.source_repository == "Ahmeddakhli/TransitX"

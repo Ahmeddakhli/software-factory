@@ -12,6 +12,7 @@ from typing import Any
 
 _SCHEMA_VERSION = 1
 _DIGEST = re.compile(r"^[0-9a-f]{64}$")
+_SOURCE_REPOSITORY = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 _SLUG = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
 _ROLES = {"planner", "implementer", "verifier", "reviewer"}
 _TOP_LEVEL = {
@@ -163,7 +164,7 @@ def _workspace_descriptor(value: Any) -> dict[str, Any]:
         "file_count",
         "uncompressed_size_bytes",
     }
-    allowed = required | {"source_revision"}
+    allowed = required | {"source_revision", "source_repository"}
     if not isinstance(value, dict):
         raise DispatchContractError("workspace must be an object")
     _reject_unknown(value, allowed, "workspace descriptor")
@@ -187,6 +188,13 @@ def _workspace_descriptor(value: Any) -> dict[str, Any]:
         or not re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", source_revision)
     ):
         raise DispatchContractError("workspace.source_revision must be a lowercase Git commit SHA")
+    source_repository = value.get("source_repository")
+    if "source_repository" in value and (
+        not isinstance(source_repository, str)
+        or not _SOURCE_REPOSITORY.fullmatch(source_repository)
+        or any(part in {".", ".."} for part in source_repository.split("/"))
+    ):
+        raise DispatchContractError("workspace.source_repository must be an owner/repository identifier")
     normalized = {
         "artifact_digest": artifact_digest,
         "manifest_digest": manifest_digest,
@@ -196,6 +204,8 @@ def _workspace_descriptor(value: Any) -> dict[str, Any]:
     }
     if source_revision is not None:
         normalized["source_revision"] = source_revision
+    if source_repository is not None:
+        normalized["source_repository"] = source_repository
     return normalized
 
 

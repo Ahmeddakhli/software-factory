@@ -192,6 +192,7 @@ def test_contract_accepts_workspace_snapshot_and_binds_it_into_contract_digest()
         "file_count": 3,
         "uncompressed_size_bytes": 2048,
         "source_revision": "a" * 40,
+        "source_repository": "Ahmeddakhli/TransitX",
     }
 
     normalized = validate_dispatch_contract(data)
@@ -206,6 +207,17 @@ def test_contract_accepts_workspace_snapshot_and_binds_it_into_contract_digest()
     "workspace,message",
     [
         (None, "workspace must be an object"),
+        (
+            {
+                "artifact_digest": "c" * 64,
+                "manifest_digest": "d" * 64,
+                "archive_size_bytes": 4096,
+                "file_count": 3,
+                "uncompressed_size_bytes": 2048,
+                "source_repository": "../TransitX",
+            },
+            "source_repository",
+        ),
         ({}, "workspace must define"),
         (
             {
