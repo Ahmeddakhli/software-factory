@@ -2,7 +2,7 @@
 
 **Status:** Initial implementation slice; not the complete Software Factory  
 **Runtime:** Python 3.12+  
-**Persistence:** SQLite (WAL, foreign keys, busy timeout)  
+**Persistence:** SQLite (WAL, foreign keys, busy timeout, versioned migrations)  
 **Execution:** Intake and registry only; no coding Worker is enabled
 
 ## Included behavior
@@ -14,6 +14,7 @@
 - `sf work list` lists WorkItems, optionally filtered by project.
 - Project and WorkItem creation append domain events in the same database transaction.
 - Event records are protected from update and deletion by SQLite triggers.
+- SQLite schema changes are applied through ordered, versioned migrations; a database newer than the running Factory version is rejected.
 - SQLite connections are scoped to a transaction and always closed.
 
 ## Install
@@ -38,6 +39,10 @@ sf --db ~/.software-factory/factory.sqlite3 work create \
   --acceptance-criteria "The flow is documented with source references"
 sf --db ~/.software-factory/factory.sqlite3 work list --project transitx
 ```
+
+## Verification
+
+The current GitHub Actions run for commit `1503d1814a359835418e32dcd864e9936186657b` passed all 12 tests on Python 3.12. The tests cover CLI intake, validation, transaction rollback when event append fails, append-only event enforcement, project-scoped listing, duplicate project rejection, and schema migration version handling.
 
 ## Safety and limitations
 

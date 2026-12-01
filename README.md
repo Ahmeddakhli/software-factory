@@ -5,13 +5,13 @@ A local-first, spec-driven workspace for building and operating multiple softwar
 ## Current implementation
 
 The first executable foundation is available as a Python 3.12+ CLI:
-- Initialize a local SQLite Factory database.
+- Initialize a local SQLite Factory database with versioned schema migrations.
 - Register and list projects.
 - Create and list WorkItems with explicit acceptance criteria.
 - Record append-only domain events for project registration and WorkItem creation.
 - Run the automated test suite in GitHub Actions.
 
-See [Foundation v0.1](docs/implementation/FOUNDATION-v0.1.md) for installation, commands, and current limitations.
+See [Foundation v0.1](docs/implementation/FOUNDATION-v0.1.md) for installation, commands, verification, and current limitations.
 
 ## Working principles
 
