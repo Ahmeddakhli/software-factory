@@ -221,10 +221,15 @@ def verification_gate(database_path: str | Path, *, work_item_id: str) -> dict[s
             raise ValueError(f"Unknown WorkItem: {work_item_id}")
         trusted = connection.execute(
             """
-            SELECT verification_id, contract_digest, result_status, work_item_version
-            FROM verification_runs
-            WHERE work_item_id = ? AND trusted = 1
-            ORDER BY created_at DESC, verification_id DESC
+            SELECT vr.verification_id, vr.contract_digest, vr.result_status,
+                   vr.work_item_version, vr.attempt_id
+            FROM verification_runs AS vr
+            JOIN dispatch_attempts AS da
+              ON da.attempt_id = vr.attempt_id
+             AND da.contract_digest = vr.contract_digest
+             AND da.status = 'Succeeded'
+            WHERE vr.work_item_id = ? AND vr.trusted = 1
+            ORDER BY vr.created_at DESC, vr.verification_id DESC
             LIMIT 1
             """,
             (work_item_id,),
@@ -235,13 +240,16 @@ def verification_gate(database_path: str | Path, *, work_item_id: str) -> dict[s
         and trusted["result_status"] == "Passed"
         and trusted["work_item_version"] == item["version"]
     )
+    ready_for_review = passed and item["status"] == "Verifying"
     return {
         "work_item_id": work_item_id,
         "work_item_status": item["status"],
         "work_item_version": item["version"],
         "trusted_verification": dict(trusted) if trusted is not None else None,
         "trusted_passed_for_current_version": passed,
-        "delivery_eligible": passed,
+        "ready_for_independent_review": ready_for_review,
+        "delivery_eligible": False,
+        "delivery_gate": "not_implemented",
         "fixture_results_count_as_trusted": False,
     }
 
