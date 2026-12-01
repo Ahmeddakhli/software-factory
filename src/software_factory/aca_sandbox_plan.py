@@ -116,18 +116,15 @@ def build_aca_sandbox_plan(
         raise ValueError(f"tier_name must be one of {', '.join(TIERS)}")
     if type(max_runtime_seconds) is not int or not 1 <= max_runtime_seconds <= _MAX_PILOT_SECONDS:
         raise ValueError(f"max_runtime_seconds must be between 1 and {_MAX_PILOT_SECONDS}")
-    if type(image_retention_hours) is not int or not 0 <= image_retention_hours <= 24:
-        raise ValueError("image_retention_hours must be between 0 and 24")
+    if type(image_retention_hours) is not int or not 1 <= image_retention_hours <= 24:
+        raise ValueError("image_retention_hours must be between 1 and 24")
     image_size = _decimal(image_storage_gib, "image_storage_gib")
+    if not isinstance(rates, SandboxCostRates):
+        raise ValueError("rates must be a SandboxCostRates instance")
     if rates.storage_gib_month_usd <= 0:
         raise ValueError("storage_gib_month_usd must be greater than zero for a custom image")
     if not Decimal("0") < image_size <= Decimal("100"):
         raise ValueError("image_storage_gib must be greater than 0 and at most 100 GiB")
-    if not 1 <= image_retention_hours <= 24:
-        raise ValueError("image_retention_hours must be between 1 and 24 for a retained custom image")
-    if not isinstance(rates, SandboxCostRates):
-        raise ValueError("rates must be a SandboxCostRates instance")
-
     try:
         pricing_url = urlsplit(pricing_source_url) if isinstance(pricing_source_url, str) else None
         pricing_port = pricing_url.port if pricing_url is not None else None
