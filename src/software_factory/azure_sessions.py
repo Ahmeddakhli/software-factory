@@ -70,12 +70,17 @@ class AzureSessionConfig:
     max_concurrent_sessions: int = 1
 
     def __post_init__(self) -> None:
-        parsed = urlsplit(self.pool_endpoint)
+        try:
+            parsed = urlsplit(self.pool_endpoint)
+            parsed_port = parsed.port
+        except ValueError as error:
+            raise ValueError("pool_endpoint must be a valid HTTPS Azure Dynamic Sessions endpoint") from error
         path_parts = parsed.path.rstrip("/").split("/")
         if (
             parsed.scheme != "https"
             or not parsed.hostname
             or not parsed.hostname.endswith(".dynamicsessions.io")
+            or parsed_port is not None
             or parsed.username is not None
             or parsed.password is not None
             or parsed.query
