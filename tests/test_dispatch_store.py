@@ -544,4 +544,5 @@ def test_dispatch_cli_requires_artifact_store_for_workspace_contract(tmp_path, c
     ]) == 0
     created = json.loads(capsys.readouterr().out)
     assert created["status"] == "Created"
-    assert created["contract"]["workspace"] == workspace
+    stored = dispatch_store.get_dispatch_attempt(database, attempt_id=created["attempt_id"])
+    assert stored["contract"]["workspace"] == workspace
