@@ -134,6 +134,63 @@ def _canonical(value: Any) -> bytes:
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
 
 
+def _validate_public_evidence(value: dict[str, Any], label: str) -> dict[str, Any]:
+    forbidden = {"token", "secret", "password", "authorization", "private_key", "credential"}
+
+    def walk(item: Any) -> None:
+        if isinstance(item, dict):
+            for key, child in item.items():
+                if isinstance(key, str) and any(part in key.casefold() for part in forbidden):
+                    raise AcaSandboxCanaryError(f"{label} contains a sensitive field")
+                walk(child)
+        elif isinstance(item, list):
+            for child in item:
+                walk(child)
+
+    walk(value)
+    try:
+        encoded = _canonical(value)
+    except (TypeError, ValueError) as error:
+        raise AcaSandboxCanaryError(f"{label} is not canonical JSON evidence") from error
+    if len(encoded) > 32 * 1024:
+        raise AcaSandboxCanaryError(f"{label} exceeds the 32 KiB evidence limit")
+    return json.loads(encoded.decode("utf-8"))
+
+
+def _validate_group_evidence(value: dict[str, Any], plan: dict[str, Any]) -> dict[str, Any]:
+    evidence = _validate_public_evidence(value, "sandbox-group evidence")
+    digest = evidence.get("policy_digest")
+    if (
+        evidence.get("verified") is not True
+        or evidence.get("region") != plan["region"]
+        or evidence.get("network") != plan["network"]
+        or evidence.get("identity") != plan["identity"]
+        or evidence.get("persistence") != plan["persistence"]
+        or not isinstance(digest, str)
+        or len(digest) != 64
+        or any(char not in "0123456789abcdef" for char in digest)
+    ):
+        raise AcaSandboxCanaryError("sandbox-group evidence does not prove the planned deny-by-default configuration")
+    return evidence
+
+
+def _validate_image_evidence(value: dict[str, Any], image_digest: str) -> dict[str, Any]:
+    evidence = _validate_public_evidence(value, "image attestation evidence")
+    attestation_digest = evidence.get("attestation_digest")
+    signer_id = evidence.get("signer_id")
+    if (
+        evidence.get("verified") is not True
+        or evidence.get("subject_digest") != image_digest
+        or not isinstance(signer_id, str)
+        or not signer_id.strip()
+        or not isinstance(attestation_digest, str)
+        or len(attestation_digest) != 64
+        or any(char not in "0123456789abcdef" for char in attestation_digest)
+    ):
+        raise AcaSandboxCanaryError("image attestation does not bind a trusted signer to the exact OCI digest")
+    return evidence
+
+
 def _safe_policy(policy: Any) -> dict[str, Any]:
     rules = _get(policy, "host_rules", default=None)
     if rules is None:
@@ -260,16 +317,18 @@ class AcaSandboxGACanary:
             group_evidence = self.group_policy_verifier(validated)
         except Exception as error:
             raise AcaSandboxCanaryError("read-only sandbox-group policy verification failed") from error
-        if not isinstance(group_evidence, dict) or group_evidence.get("verified") is not True:
-            raise AcaSandboxCanaryError("actual sandbox-group configuration does not match the approved plan")
+        if not isinstance(group_evidence, dict):
+            raise AcaSandboxCanaryError("actual sandbox-group configuration evidence is malformed")
+        group_evidence = _validate_group_evidence(group_evidence, validated)
         try:
             image_evidence = self.image_attestation_verifier(
                 validated["image_reference"], validated["image_digest"]
             )
         except Exception as error:
             raise AcaSandboxCanaryError("pinned Worker image attestation verification failed") from error
-        if not isinstance(image_evidence, dict) or image_evidence.get("verified") is not True:
-            raise AcaSandboxCanaryError("Worker image lacks a trusted build attestation")
+        if not isinstance(image_evidence, dict):
+            raise AcaSandboxCanaryError("Worker image attestation evidence is malformed")
+        image_evidence = _validate_image_evidence(image_evidence, validated["image_digest"])
 
         run_id = uuid.uuid4().hex
         disk_name = f"sf-ga-{run_id[:16]}"
