@@ -473,8 +473,18 @@ class GitHubRepositorySourceProvider:
                     )
                     if normalized is None:
                         continue
-                    _name, is_directory = normalized
+                    normalized_name, is_directory = normalized
                     if not is_directory:
+                        if normalized_name == ".gitmodules":
+                            raise GitHubSourceError("Git submodules are not materialized by this source provider")
+                        if member.size <= 256:
+                            small_stream = archive.extractfile(member)
+                            if small_stream is None:
+                                raise GitHubSourceError("Git archive file content cannot be read")
+                            with small_stream:
+                                prefix = small_stream.read(128)
+                            if prefix.startswith(b"version https://git-lfs.github.com/spec/v1"):
+                                raise GitHubSourceError("Git LFS pointer detected; LFS content is not materialized")
                         file_count += 1
                         total_bytes += member.size
                         if file_count > _MAX_SOURCE_FILES:
