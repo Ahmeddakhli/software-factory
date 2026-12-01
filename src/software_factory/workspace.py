@@ -20,6 +20,7 @@ from pathlib import Path, PurePosixPath
 from typing import Iterable
 
 from software_factory.artifacts import ArtifactError, ArtifactStore
+from software_factory.workspace_archive import BoundedGzipWriter, WorkspaceArchiveError, open_workspace_tar
 
 _MAX_DISPATCH_FILES = 20_000
 _MAX_DISPATCH_FILE_BYTES = 10 * 1024 * 1024
@@ -422,8 +423,9 @@ class WorkspaceSnapshotBuilder:
             with gzip.GzipFile(
                 fileobj=buffer, mode="wb", compresslevel=6, mtime=0
             ) as compressed:
+                bounded_tar = BoundedGzipWriter(compressed)
                 with tarfile.open(
-                    fileobj=compressed, mode="w", format=tarfile.PAX_FORMAT
+                    fileobj=bounded_tar, mode="w", format=tarfile.PAX_FORMAT
                 ) as archive:
                     for relative, content, mode in entries:
                         info = tarfile.TarInfo(relative)
@@ -444,7 +446,7 @@ class WorkspaceSnapshotBuilder:
                     info.uname = ""
                     info.gname = ""
                     archive.addfile(info, io.BytesIO(manifest_bytes))
-        except (OSError, tarfile.TarError) as error:
+        except (OSError, tarfile.TarError, WorkspaceArchiveError) as error:
             raise WorkspaceSnapshotError("failed to create workspace archive") from error
 
         archive_bytes = buffer.getvalue()
@@ -518,7 +520,8 @@ def verify_workspace_artifact(
         raise WorkspaceSnapshotError("workspace archive size does not match the dispatch descriptor")
 
     try:
-        with tarfile.open(fileobj=io.BytesIO(archive_bytes), mode="r:gz") as archive:
+        with open_workspace_tar(archive_bytes) as (tar_stream, _tar_size):
+            with tarfile.open(fileobj=tar_stream, mode="r:") as archive:
             members = list(archive)
             if (
                 not members
