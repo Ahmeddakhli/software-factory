@@ -1,0 +1,47 @@
+# Secure workspace snapshots
+
+## Purpose
+
+`WorkspaceSnapshotBuilder` converts a trusted, already-checked-out project directory into a deterministic tar archive stored in the content-addressed `ArtifactStore`. It does not clone repositories, execute project code, extract archives, or connect to a sandbox.
+
+The snapshot digest is suitable for a future dispatch contract so the Worker receives an immutable source snapshot rather than a mutable host path.
+
+## Included data
+
+- Regular source and configuration files that pass the size and path checks.
+- A normalized executable bit (0644 or 0755); original ownership and timestamps are not preserved.
+- A generated `__software_factory__/manifest.json` with each included path, SHA-256, size, and normalized mode.
+
+## Excluded by default
+
+- VCS metadata: `.git`, `.hg`, `.svn`.
+- Dependency/build/cache directories: `vendor`, `node_modules`, `.venv`, `venv`, `dist`, `build`, `target`, test/lint caches, and similar generated output.
+- Environment and credential material: `.env*`, `*.env`, SSH/AWS/Azure/Kubernetes/Docker credential directories, `.npmrc`, `.pypirc`, `.netrc`, Git credentials, private-key/certificate formats, service-account files, and common local database/log files.
+- Additional project-specific paths supplied by the validated project policy.
+
+The exclusion list is intentionally conservative. A required dependency or file excluded by default must be supplied through a reviewed dependency/image process, not by weakening secret filters globally.
+
+## Filesystem safety
+
+- Requires POSIX descriptor-relative traversal, `O_NOFOLLOW`, and directory file descriptors; otherwise it fails closed.
+- Rejects root or nested symlinks, hardlinks, special files, path control characters, reserved manifest paths, and files that change while being read.
+- Uses `openat`-style descriptor-relative file and directory access to reduce path replacement races.
+- Enforces a default maximum of 20,000 files, 10 MiB per file, 100 MiB uncompressed total, and the configured ArtifactStore archive limit (25 MiB by default).
+- Produces deterministic tar metadata and content hashes; no project file is executed.
+
+## Example
+
+```python
+from software_factory.artifacts import ArtifactStore
+from software_factory.workspace import WorkspaceSnapshotBuilder
+
+store = ArtifactStore("/var/lib/software-factory/artifacts")
+snapshot = WorkspaceSnapshotBuilder(store).build("/srv/checkouts/project-a")
+print(snapshot.artifact_digest, snapshot.manifest_digest)
+```
+
+## Current boundary and next steps
+
+This is a snapshot producer only. It is not yet connected to GitHub App repository checkout, dispatch contracts, or an ACA Sandbox runtime. A separate safe archive extractor and workspace-transfer adapter must validate the manifest and digest before the snapshot can be mounted or unpacked in a sandbox. The Worker must never receive host paths, Git credentials, or the ArtifactStore root.
+
+Do not treat a valid snapshot as proof of sandbox isolation. G-A/G-B and trusted attestation remain mandatory before arbitrary project code is executed.
