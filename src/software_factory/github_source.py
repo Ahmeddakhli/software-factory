@@ -523,9 +523,11 @@ class GitHubRepositorySourceProvider:
         except Exception as error:
             raise GitHubSourceError("GitHub App installation token could not be obtained") from error
 
+        try:
+            workspace_builder.assert_allowed_root()
+        except WorkspaceSnapshotError as error:
+            raise GitHubSourceError("workspace staging root is not safe for source import") from error
         allowed_root = workspace_builder.allowed_root
-        if not allowed_root.is_dir():
-            raise GitHubSourceError("workspace builder allowed_root must exist before source import")
 
         try:
             with tempfile.TemporaryDirectory(
