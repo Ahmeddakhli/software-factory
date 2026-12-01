@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator
 
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 
 _MIGRATIONS = {
     1: """
@@ -260,6 +260,38 @@ _MIGRATIONS = {
     BEGIN
         SELECT RAISE(ABORT, 'review records are append-only');
     END;
+    """,
+    7: """
+    CREATE TABLE delivery_packages (
+        delivery_id TEXT PRIMARY KEY,
+        work_item_id TEXT NOT NULL REFERENCES work_items(work_item_id),
+        work_item_version INTEGER NOT NULL CHECK (work_item_version >= 0),
+        attempt_id TEXT NOT NULL REFERENCES dispatch_attempts(attempt_id),
+        verification_id TEXT NOT NULL REFERENCES verification_runs(verification_id),
+        review_id TEXT NOT NULL REFERENCES review_runs(review_id),
+        approval_id TEXT NOT NULL REFERENCES approvals(approval_id),
+        artifact_digest TEXT NOT NULL CHECK (length(artifact_digest) = 64),
+        artifact_size_bytes INTEGER NOT NULL CHECK (artifact_size_bytes > 0),
+        package_digest TEXT NOT NULL CHECK (length(package_digest) = 64),
+        repository TEXT NOT NULL,
+        base_branch TEXT NOT NULL,
+        proposed_branch TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'Prepared' CHECK (status IN (
+            'Prepared', 'Authorized', 'HandedOff', 'Cancelled', 'Expired'
+        )),
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        version INTEGER NOT NULL DEFAULT 0 CHECK (version >= 0),
+        handed_off_at TEXT,
+        external_pr_url TEXT
+    );
+
+    CREATE INDEX idx_delivery_packages_work_item
+        ON delivery_packages(work_item_id, created_at);
+    CREATE INDEX idx_delivery_packages_status
+        ON delivery_packages(status, updated_at);
+    CREATE UNIQUE INDEX idx_delivery_packages_idempotency
+        ON delivery_packages(review_id, artifact_digest, base_branch);
     """,
 }
 

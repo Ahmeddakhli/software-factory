@@ -12,6 +12,14 @@ from software_factory.manifest import diagnose_manifest, load_manifest
 from software_factory.policy import load_policy, resolve_policy
 from software_factory.dispatch import load_dispatch_contract
 from software_factory.runtime import runtime_status
+from software_factory.artifacts import ArtifactStore
+from software_factory.delivery import (
+    authorize_delivery,
+    draft_pr_payload,
+    get_delivery_package,
+    handoff_status,
+    prepare_delivery,
+)
 from software_factory.verification import (
     list_verifications,
     record_fixture_verification,
@@ -173,6 +181,35 @@ def build_parser() -> argparse.ArgumentParser:
     )
     review_gate_command.add_argument("--work-item", required=True)
     review_commands.add_parser("status", help="Show independent reviewer qualification status")
+
+    artifact = commands.add_parser("artifact", help="Manage immutable content-addressed artifacts")
+    artifact_commands = artifact.add_subparsers(dest="artifact_command", required=True)
+    artifact_put = artifact_commands.add_parser("put", help="Store a file by SHA-256 digest")
+    artifact_put.add_argument("--file", type=Path, required=True)
+    artifact_put.add_argument("--root", type=Path, default=Path.home() / ".software-factory" / "artifacts")
+    artifact_verify = artifact_commands.add_parser("verify", help="Verify an artifact digest")
+    artifact_verify.add_argument("--digest", required=True)
+    artifact_verify.add_argument("--root", type=Path, default=Path.home() / ".software-factory" / "artifacts")
+
+    delivery = commands.add_parser("delivery", help="Prepare and authorize final delivery")
+    delivery_commands = delivery.add_subparsers(dest="delivery_command", required=True)
+    delivery_prepare = delivery_commands.add_parser("prepare", help="Prepare a verified Draft PR package")
+    delivery_prepare.add_argument("--work-item", required=True)
+    delivery_prepare.add_argument("--attempt-id", required=True)
+    delivery_prepare.add_argument("--verification-id", required=True)
+    delivery_prepare.add_argument("--review-id", required=True)
+    delivery_prepare.add_argument("--artifact-digest", required=True)
+    delivery_prepare.add_argument("--base-branch", required=True)
+    delivery_prepare.add_argument("--artifact-root", type=Path, default=Path.home() / ".software-factory" / "artifacts")
+    delivery_authorize = delivery_commands.add_parser("authorize", help="Consume the exact approved Draft PR permission")
+    delivery_authorize.add_argument("--id", required=True)
+    delivery_authorize.add_argument("--approval-id", required=True)
+    delivery_authorize.add_argument("--artifact-root", type=Path, default=Path.home() / ".software-factory" / "artifacts")
+    delivery_show = delivery_commands.add_parser("show", help="Inspect a delivery package")
+    delivery_show.add_argument("--id", required=True)
+    delivery_payload = delivery_commands.add_parser("payload", help="Generate a Draft PR payload without creating a PR")
+    delivery_payload.add_argument("--id", required=True)
+    delivery_commands.add_parser("status", help="Show Draft PR handoff qualification")
     return parser
 
 
@@ -396,6 +433,54 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.command == "review" and args.review_command == "status":
             print(json.dumps(reviewer_status(), ensure_ascii=False, indent=2))
+            return 0
+
+        if args.command == "artifact" and args.artifact_command == "put":
+            result = ArtifactStore(args.root).put_file(args.file)
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+            return 0
+
+        if args.command == "artifact" and args.artifact_command == "verify":
+            result = ArtifactStore(args.root).verify(args.digest)
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+            return 0
+
+        if args.command == "delivery" and args.delivery_command == "prepare":
+            result = prepare_delivery(
+                args.db,
+                artifact_root=args.artifact_root,
+                work_item_id=args.work_item,
+                attempt_id=args.attempt_id,
+                verification_id=args.verification_id,
+                review_id=args.review_id,
+                artifact_digest=args.artifact_digest,
+                base_branch=args.base_branch,
+            )
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+            return 0
+
+        if args.command == "delivery" and args.delivery_command == "authorize":
+            result = authorize_delivery(
+                args.db,
+                delivery_id=args.id,
+                approval_id=args.approval_id,
+                artifact_root=args.artifact_root,
+            )
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+            return 0
+
+        if args.command == "delivery" and args.delivery_command == "show":
+            result = get_delivery_package(args.db, delivery_id=args.id)
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+            return 0
+
+        if args.command == "delivery" and args.delivery_command == "payload":
+            result = draft_pr_payload(args.db, delivery_id=args.id)
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+            return 0
+
+        if args.command == "delivery" and args.delivery_command == "status":
+            print(json.dumps(handoff_status(), ensure_ascii=False, indent=2))
             return 0
 
         parser.error("Unsupported command")

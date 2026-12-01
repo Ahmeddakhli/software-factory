@@ -18,6 +18,7 @@ The first executable foundation is available as a Python 3.12+ CLI:
 - Coordinate fixture-only execution through a Runtime Supervisor while the real local sandbox remains disabled.
 - Record append-only per-criterion verification evidence while keeping fixture results untrusted.
 - Record structured, read-only review evidence with distinct reviewer identity and an explicit untrusted-fixture mode.
+- Store immutable SHA-256 artifacts and prepare exact-scope owner-approved Draft PR handoff packages.
 - Record append-only domain events for project registration, WorkItem creation and status changes, and approval decisions.
 - Run the automated test suite in GitHub Actions.
 
@@ -30,6 +31,7 @@ See [Dispatch attempts](docs/implementation/DISPATCH-ATTEMPTS.md) for idempotenc
 See [Runtime supervisor](docs/implementation/RUNTIME-SUPERVISOR.md) for fixture-only operation and the G-A execution gate.
 See [Verification evidence](docs/implementation/VERIFICATION-EVIDENCE.md) for per-criterion evidence and the trusted verification gate.
 See [Independent review](docs/implementation/INDEPENDENT-REVIEW.md) for reviewer identity, structured findings, and the read-only trust boundary.
+See [Delivery handoff](docs/implementation/DELIVERY-HANDOFF.md) for immutable artifacts, final owner approval, and the disabled GitHub push boundary.
 
 ## Development with GitHub Codespaces
 
