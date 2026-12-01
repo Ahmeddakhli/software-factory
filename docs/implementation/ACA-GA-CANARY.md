@@ -1,0 +1,111 @@
+# ACA Sandbox G-A Evidence Canary
+
+## Scope
+
+\`AcaSandboxGACanary\` is a one-shot infrastructure evidence collector for the
+Azure Container Apps Sandboxes pilot. It is **not** the Worker runtime and it
+never executes project code. Its only guest command is a fixed diagnostic
+probe embedded in the Factory package.
+
+The canary creates one temporary disk image from the plan's digest-pinned OCI
+reference, creates one XS sandbox, applies deny-all egress with full traffic
+inspection, reads the policy back, runs the fixed probe, then deletes the
+sandbox and the temporary disk image. It verifies deletion through the group
+client's list operations. It does not create a resource group, sandbox group,
+role assignment, VNet, registry credential, managed identity, volume, or
+snapshot.
+
+## Mandatory gates
+
+Before any Azure side effect, the caller must:
+
+1. Pass \`validate_aca_sandbox_plan\`; the plan digest, subscription region
+   allowlist, immutable image reference, tier, one-sandbox limits, network,
+   identity, persistence, current pricing evidence, and recomputed cost
+   estimate are checked.
+2. Explicitly set \`authorize_live_provisioning=True\`.
+3. Explicitly acknowledge \`acknowledge_no_provider_spend_cap=True\`.
+4. Supply \`max_approved_spend_usd\` greater than or equal to the plan estimate.
+5. Supply a read-only group snapshot verifier. The snapshot must prove the
+   expected resource ID and region, succeeded provisioning state, exactly one
+   maximum sandbox, bounded default timeout, no managed identity, no VNet
+   connections, and no pre-existing sandboxes.
+6. Supply an image-attestation verifier that binds a trusted signer to the
+   exact OCI digest in the plan. Digest pinning alone is not image provenance.
+
+The caller-provided spend ceiling is a local approval check only. Azure does
+not enforce it as a hard billing cap. A live run can incur charges even when
+the sandbox is deleted promptly. No live Azure resources are created by CI.
+
+## Egress and lifecycle order
+
+The canary does not upload source or execute project code. After the trusted,
+digest-verified disk image is created and the sandbox starts, the first
+control-plane mutation is to set \`default_action=Deny\`, \`traffic_inspection=Full\`,
+and an empty host-rule list. The canary reads the policy back and refuses to
+run even its diagnostic probe if the readback differs.
+
+Cleanup is fail-closed:
+
+- The sandbox is deleted first.
+- The sandbox group is queried to confirm the sandbox ID is absent.
+- Only after sandbox absence is confirmed is the temporary disk image deleted.
+- The group is queried again to confirm the disk image ID is absent.
+- If sandbox deletion cannot be confirmed, the disk image is deliberately
+  retained rather than deleting a disk that may still be attached. The report
+  marks cleanup as failed.
+
+Unique run labels and disk-image names allow recovery if a create operation
+times out after Azure created the resource but before the SDK returned its ID.
+
+## Evidence interpretation
+
+The canary writes a content-addressed evidence bundle to \`ArtifactStore\` and
+creates an unsigned G-A proof report whose per-check evidence digests bind to
+the bundle contents. It does not sign the report.
+
+The following checks may pass from observed canary evidence:
+
+- \`network_egress_denied\`: deny/full policy readback and all fixed outbound
+  TCP probes blocked.
+- \`workspace_write_boundary\`: \`/workspace\` writable while \`/tmp\` and \`/etc\`
+  are not writable under the guest's effective execution identity.
+- \`resource_limits\`: sandbox CPU/memory readback matches the planned tier and
+  CPU, memory, and PID cgroup limits are finite.
+- \`cleanup\`: both sandbox and temporary disk image are deleted and absent.
+
+The following remain \`NotRun\` by design until stronger independent evidence
+exists:
+
+- \`filesystem_isolation\`: guest-side checks cannot independently prove the
+  microVM-to-host filesystem boundary.
+- \`process_namespace\`: namespace inode values inside the guest do not attest
+  separation from the host kernel.
+- \`policy_integrity\` and \`verifier_integrity\`: this canary executes no
+  untrusted project code, so it cannot prove those controls against a hostile
+  Worker.
+
+Therefore this canary alone can **never** qualify G-A. A \`not_qualified\`
+report is the expected and safe result until the remaining checks have
+independent evidence and an owner-held attestation.
+
+## SDK supply-chain note
+
+The Microsoft ACA Sandbox Python SDK is still distributed as a beta/pre-release
+package and its PyPI wheel currently has no provenance attestation. The
+referenced wheel is `azure-containerapps-sandbox==0.1.0b4` with SHA-256
+`a4eff5ffe8ef941132b517ef768064626d0f78c4c21ebd7268d74935e1444f0a`. Keep the
+SDK optional and out of the default Factory install. The hash pins the wheel
+bytes but does not replace source review or provenance verification. Before
+enabling a live adapter, review the SDK source and verify the exact API
+behavior used here. Do not install a floating version in CI or
+a production worker image.
+
+## Current status
+
+- Plan validation and canary orchestration are implemented with injected SDK,
+  group-policy, and image-attestation interfaces.
+- Unit tests use fake clients; they do not contact Azure and do not prove the
+  service's live isolation behavior.
+- No Azure sandbox or disk image has been provisioned by this change.
+- No project Worker execution is enabled.
