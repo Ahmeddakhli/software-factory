@@ -311,3 +311,33 @@ def test_model_route_status_is_local_first_and_remote_deny():
     assert status["remote_default"] == "deny"
     assert status["automatic_source_code_egress"] is False
     assert status["provider_invocation"] == "disabled"
+
+
+
+def test_model_cli_local_route_and_status(tmp_path, capsys):
+    request_file = tmp_path / "request.json"
+    provider_file = tmp_path / "local-provider.json"
+    request_file.write_text(json.dumps(request_data()), encoding="utf-8")
+    provider_file.write_text(
+        json.dumps({
+            "provider_id": "local-test",
+            "is_local": True,
+            "available": True,
+            "eligible_classifications": ["public", "internal", "confidential", "restricted"],
+        }),
+        encoding="utf-8",
+    )
+
+    assert main([
+        "model", "route",
+        "--request-file", str(request_file),
+        "--local-provider-file", str(provider_file),
+    ]) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["route"] == "local"
+    assert result["network_request_performed"] is False
+
+    assert main(["model", "status"]) == 0
+    status = json.loads(capsys.readouterr().out)
+    assert status["remote_default"] == "deny"
+    assert status["provider_invocation"] == "disabled"
