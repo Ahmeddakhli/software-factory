@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 
 _MIGRATIONS = {
     1: """
@@ -196,6 +196,69 @@ _MIGRATIONS = {
     BEFORE DELETE ON verification_checks
     BEGIN
         SELECT RAISE(ABORT, 'verification evidence is append-only');
+    END;
+    """,
+    6: """
+    CREATE TABLE review_runs (
+        review_id TEXT PRIMARY KEY,
+        work_item_id TEXT NOT NULL REFERENCES work_items(work_item_id),
+        attempt_id TEXT NOT NULL REFERENCES dispatch_attempts(attempt_id),
+        verification_id TEXT NOT NULL REFERENCES verification_runs(verification_id),
+        work_item_version INTEGER NOT NULL CHECK (work_item_version >= 0),
+        contract_digest TEXT NOT NULL CHECK (length(contract_digest) = 64),
+        patch_digest TEXT NOT NULL CHECK (length(patch_digest) = 64),
+        worker_id TEXT NOT NULL,
+        reviewer_id TEXT NOT NULL,
+        reviewer_kind TEXT NOT NULL CHECK (reviewer_kind IN ('fixture', 'trusted')),
+        trusted INTEGER NOT NULL CHECK (trusted IN (0, 1)),
+        result_status TEXT NOT NULL CHECK (result_status IN ('Accepted', 'ChangesRequested', 'Blocked')),
+        summary TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        CHECK (worker_id <> reviewer_id),
+        CHECK ((reviewer_kind = 'fixture' AND trusted = 0) OR
+               (reviewer_kind = 'trusted' AND trusted = 1))
+    );
+
+    CREATE INDEX idx_review_runs_work_item
+        ON review_runs(work_item_id, created_at);
+    CREATE INDEX idx_review_runs_attempt
+        ON review_runs(attempt_id, created_at);
+
+    CREATE TABLE review_findings (
+        finding_id TEXT PRIMARY KEY,
+        review_id TEXT NOT NULL REFERENCES review_runs(review_id),
+        severity TEXT NOT NULL CHECK (severity IN ('info', 'warning', 'blocker')),
+        category TEXT NOT NULL,
+        path TEXT,
+        line_start INTEGER CHECK (line_start IS NULL OR line_start > 0),
+        line_end INTEGER CHECK (line_end IS NULL OR line_end > 0),
+        title TEXT NOT NULL,
+        description TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        CHECK (line_start IS NULL OR line_end IS NULL OR line_end >= line_start)
+    );
+
+    CREATE INDEX idx_review_findings_run
+        ON review_findings(review_id, severity);
+    CREATE TRIGGER review_runs_no_update
+    BEFORE UPDATE ON review_runs
+    BEGIN
+        SELECT RAISE(ABORT, 'review records are append-only');
+    END;
+    CREATE TRIGGER review_runs_no_delete
+    BEFORE DELETE ON review_runs
+    BEGIN
+        SELECT RAISE(ABORT, 'review records are append-only');
+    END;
+    CREATE TRIGGER review_findings_no_update
+    BEFORE UPDATE ON review_findings
+    BEGIN
+        SELECT RAISE(ABORT, 'review records are append-only');
+    END;
+    CREATE TRIGGER review_findings_no_delete
+    BEFORE DELETE ON review_findings
+    BEGIN
+        SELECT RAISE(ABORT, 'review records are append-only');
     END;
     """,
 }
