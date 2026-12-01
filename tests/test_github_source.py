@@ -264,7 +264,7 @@ def test_github_app_provider_mints_and_caches_repository_scoped_read_only_tokens
     assert headers["Authorization"].startswith("Bearer ")
     assert body == {
         "repositories": ["TransitX"],
-        "permissions": {"contents": "read", "metadata": "read"},
+        "permissions": {"contents": "read"},
     }
     assert timeout == 15
 
