@@ -52,7 +52,7 @@ def test_successful_probe_uses_fixed_command_without_shell(monkeypatch):
     result = sandbox_preflight.build_preflight()
 
     assert len(calls) == 3
-    assert all(call[1]["shell"] is not True for call in calls)
+    assert all("shell" not in call[1] or call[1]["shell"] is False for call in calls)
     assert all(call[1]["timeout"] == sandbox_preflight.TIMEOUT_SECONDS for call in calls)
     assert all(call[0][-1] == "/bin/true" for call in calls)
     assert all(probe["available"] for probe in result["probes"].values())
