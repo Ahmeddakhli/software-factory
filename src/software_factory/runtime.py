@@ -128,33 +128,9 @@ class RuntimeSupervisor:
             result = self.runtime.execute(attempt["contract"], fixture_id=fixture_id)
             if not isinstance(result, ExecutionResult):
                 raise TypeError("runtime adapters must return ExecutionResult")
-            outcome = "Succeeded" if result.exit_code == 0 else "Failed"
-            failure_reason = None if outcome == "Succeeded" else (
-                result.stderr.strip() or f"runtime exited with code {result.exit_code}"
-            )
-            finished = dispatch_store.finish_dispatch_attempt(
-                self.database_path,
-                attempt_id=attempt_id,
-                worker_id=worker_id,
-                lease_token=lease["lease_token"],
-                fencing_token=lease["fencing_token"],
-                outcome=outcome,
-                failure_reason=failure_reason,
-            )
-            return {
-                "attempt_id": attempt_id,
-                "runtime": self.runtime.runtime_name,
-                "status": finished["status"],
-                "execution": {
-                    "exit_code": result.exit_code,
-                    "stdout": result.stdout,
-                    "stderr": result.stderr,
-                    "artifacts": list(result.artifacts),
-                },
-            }
         except Exception as error:
             # The attempt is failed only if this supervisor still owns its lease.
-            dispatch_store.finish_dispatch_attempt(
+            finished = dispatch_store.finish_dispatch_attempt(
                 self.database_path,
                 attempt_id=attempt_id,
                 worker_id=worker_id,
@@ -166,9 +142,34 @@ class RuntimeSupervisor:
             return {
                 "attempt_id": attempt_id,
                 "runtime": self.runtime.runtime_name,
-                "status": "Failed",
+                "status": finished["status"],
                 "error": f"{type(error).__name__}: {error}",
             }
+
+        outcome = "Succeeded" if result.exit_code == 0 else "Failed"
+        failure_reason = None if outcome == "Succeeded" else (
+            result.stderr.strip() or f"runtime exited with code {result.exit_code}"
+        )
+        finished = dispatch_store.finish_dispatch_attempt(
+            self.database_path,
+            attempt_id=attempt_id,
+            worker_id=worker_id,
+            lease_token=lease["lease_token"],
+            fencing_token=lease["fencing_token"],
+            outcome=outcome,
+            failure_reason=failure_reason,
+        )
+        return {
+            "attempt_id": attempt_id,
+            "runtime": self.runtime.runtime_name,
+            "status": finished["status"],
+            "execution": {
+                "exit_code": result.exit_code,
+                "stdout": result.stdout,
+                "stderr": result.stderr,
+                "artifacts": list(result.artifacts),
+            },
+        }
 
 
 def runtime_status() -> dict[str, Any]:
