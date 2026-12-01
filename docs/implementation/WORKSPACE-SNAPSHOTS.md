@@ -45,6 +45,6 @@ print(snapshot.artifact_digest, snapshot.manifest_digest)
 
 ## Current boundary and next steps
 
-This is a snapshot producer only. It is not yet connected to GitHub App repository checkout, dispatch contracts, or an ACA Sandbox runtime. A separate safe archive extractor and workspace-transfer adapter must validate the manifest and digest before the snapshot can be mounted or unpacked in a sandbox. The Worker must never receive host paths, Git credentials, or the ArtifactStore root.
+This is a snapshot producer only. It is not yet connected to GitHub App repository checkout, dispatch contracts, or an ACA Sandbox runtime. A digest- and manifest-verifying `safe_extract_workspace_archive` now rejects non-regular members, symlinks, hardlinks, traversal paths, duplicate JSON keys, and mismatched file hashes before extracting into a new directory using no-follow descriptor-relative writes. Run this extractor **inside the isolated sandbox only**, never on the Factory host. Workspace transfer and dispatch-contract wiring are still pending. The Worker must never receive host paths, Git credentials, or the ArtifactStore root.
 
 Do not treat a valid snapshot as proof of sandbox isolation. G-A/G-B and trusted attestation remain mandatory before arbitrary project code is executed.
