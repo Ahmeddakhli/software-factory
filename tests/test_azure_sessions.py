@@ -244,6 +244,7 @@ def test_api_error_does_not_echo_token_or_session_identifier_in_error():
 def test_azure_session_status_cli_keeps_runtime_disabled(capsys):
     status = azure_session_status()
     assert status["session_pool"] == "not_configured"
+    assert status["pool_policy_verifier"] == "azure_arm_verifier_available_requires_credentials"
     assert status["worker_execution_enabled"] is False
     assert status["cloud_resources_created"] is False
 
