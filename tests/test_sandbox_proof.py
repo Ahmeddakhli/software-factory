@@ -198,7 +198,7 @@ def test_sandbox_validate_report_cli_never_qualifies_without_attestation(tmp_pat
         encoding="utf-8",
     )
 
-    assert main(["sandbox", "validate-report", "--file", str(report_file)]) == 0
+    assert main(["sandbox", "validate-report", "--file", str(report_file)]) == 1
     result = json.loads(capsys.readouterr().out)
     assert result["valid"] is True
     assert result["qualified"] is False
