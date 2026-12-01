@@ -34,6 +34,7 @@ from software_factory.azure_arm_pool_policy import AzureArmPoolPolicyVerifier, A
 from software_factory.artifacts import ArtifactStore
 from software_factory.workspace import WorkspaceSnapshotBuilder
 from software_factory.github_source import GitHubAppInstallationTokenProvider, GitHubRepositorySourceProvider
+from software_factory.project_source import ProjectSourceResolver
 from software_factory.github_checks import GitHubActionsChecksRuntime
 from software_factory.delivery import (
     authorize_delivery,
@@ -175,6 +176,22 @@ def build_parser() -> argparse.ArgumentParser:
     source_snapshot.add_argument("--artifact-store", type=Path, required=True)
     source_snapshot.add_argument("--workspace-root", type=Path, required=True)
     source_snapshot.add_argument(
+        "--allowed-repository",
+        action="append",
+        required=True,
+        help="Explicit owner/repo allowlist entry; repeat for additional repositories",
+    )
+
+    source_snapshot_project = source_commands.add_parser(
+        "snapshot-project",
+        help="Snapshot the registered repository for a project at an explicit immutable commit",
+    )
+    source_snapshot_project.add_argument("--project-id", required=True)
+    source_snapshot_project.add_argument("--commit", required=True, help="Full immutable Git commit SHA")
+    source_snapshot_project.add_argument("--db", type=Path, default=_default_database())
+    source_snapshot_project.add_argument("--artifact-store", type=Path, required=True)
+    source_snapshot_project.add_argument("--workspace-root", type=Path, required=True)
+    source_snapshot_project.add_argument(
         "--allowed-repository",
         action="append",
         required=True,
@@ -524,6 +541,36 @@ def main(argv: list[str] | None = None) -> int:
                 workspace_builder,
             )
             print(json.dumps({
+                "repository": result.repository,
+                "commit_sha": result.commit_sha,
+                "workspace": result.to_dispatch_descriptor(),
+                "source_acquisition_only": True,
+                "execution_performed": False,
+            }, ensure_ascii=False, indent=2))
+            return 0
+
+        if args.command == "source" and args.source_command == "snapshot-project":
+            if not args.workspace_root.is_dir() or args.workspace_root.is_symlink():
+                raise ValueError("workspace-root must be an existing non-symlink directory")
+            artifact_store = ArtifactStore(args.artifact_store)
+            workspace_builder = WorkspaceSnapshotBuilder(
+                artifact_store,
+                allowed_root=args.workspace_root,
+            )
+            token_provider = GitHubAppInstallationTokenProvider.from_environment()
+            source_provider = GitHubRepositorySourceProvider(
+                token_provider,
+                allowed_repositories=set(args.allowed_repository),
+            )
+            resolver = ProjectSourceResolver(
+                args.db,
+                source_provider,
+                workspace_builder,
+            )
+            result = resolver.fetch_snapshot(args.project_id, args.commit)
+            print(json.dumps({
+                "project_id": result.project_id,
+                "project_name": result.project_name,
                 "repository": result.repository,
                 "commit_sha": result.commit_sha,
                 "workspace": result.to_dispatch_descriptor(),
