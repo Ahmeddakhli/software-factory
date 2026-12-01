@@ -17,7 +17,12 @@ from software_factory.models import ModelProviderDescriptor, ModelEgressBroker, 
 from software_factory.inference import resource_aware_status
 from software_factory.context import build_context, context_builder_status
 from software_factory.skills import skill_status, verify_inventory, write_inventory
-from software_factory.sandbox import inspect_sandbox_environment, sandbox_status, validate_report_file
+from software_factory.sandbox import (
+    inspect_sandbox_environment,
+    load_attestation_trust_store,
+    sandbox_status,
+    validate_report_file,
+)
 from software_factory.tool_gateway import tool_gateway_status
 from software_factory.azure_sessions import AzureCodeInterpreterClient, AzureSessionConfig, UrllibTransport, azure_session_status
 from software_factory.azure_canary import run_azure_code_interpreter_canary
@@ -255,6 +260,7 @@ def build_parser() -> argparse.ArgumentParser:
     sandbox_commands.add_parser("status", help="Show the current fail-closed sandbox gate")
     sandbox_validate = sandbox_commands.add_parser("validate-report", help="Validate a sandbox proof report")
     sandbox_validate.add_argument("--file", type=Path, required=True)
+    sandbox_validate.add_argument("--trust-store", type=Path, help="Pinned Ed25519 public-key trust store")
 
     tool = commands.add_parser("tool", help="Inspect Tool Gateway capability enforcement")
     tool_commands = tool.add_subparsers(dest="tool_command", required=True)
@@ -634,7 +640,8 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
         if args.command == "sandbox" and args.sandbox_command == "validate-report":
-            result = validate_report_file(args.file)
+            verifier = load_attestation_trust_store(args.trust_store) if args.trust_store else None
+            result = validate_report_file(args.file, attestation_verifier=verifier)
             print(json.dumps(result, ensure_ascii=False, indent=2))
             return 0 if result["qualified"] else 1
 
