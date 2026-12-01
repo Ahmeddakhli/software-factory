@@ -289,6 +289,8 @@ _MIGRATIONS = {
         ON delivery_packages(work_item_id, created_at);
     CREATE INDEX idx_delivery_packages_status
         ON delivery_packages(status, updated_at);
+    CREATE UNIQUE INDEX idx_delivery_packages_idempotency
+        ON delivery_packages(review_id, artifact_digest, base_branch);
     """,
 }
 
