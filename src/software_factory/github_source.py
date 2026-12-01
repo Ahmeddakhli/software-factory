@@ -13,6 +13,7 @@ import re
 import resource
 import signal
 import subprocess
+import sys
 import tarfile
 import threading
 import time
@@ -39,12 +40,22 @@ _MAX_GIT_MEMORY_BYTES = 2 * 1024 * 1024 * 1024
 _CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f]")
 
 
-def _apply_git_resource_limits(cpu_seconds: int, max_file_bytes: int) -> None:
-    """Apply inherited POSIX limits before Git or any of its helpers execute."""
-    resource.setrlimit(resource.RLIMIT_CPU, (cpu_seconds, cpu_seconds + 1))
-    resource.setrlimit(resource.RLIMIT_FSIZE, (max_file_bytes, max_file_bytes))
-    resource.setrlimit(resource.RLIMIT_AS, (_MAX_GIT_MEMORY_BYTES, _MAX_GIT_MEMORY_BYTES))
-    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+_GIT_LAUNCHER = (
+    "import os, sys\\n"
+    "if sys.stdin.buffer.read(1) != b'1':\\n"
+    "    raise SystemExit(126)\\n"
+    "os.execvpe(sys.argv[1], sys.argv[1:], os.environ)\\n"
+)
+
+
+def _apply_git_resource_limits(pid: int, cpu_seconds: int, max_file_bytes: int) -> None:
+    """Apply Linux limits to a gated child before it can exec Git."""
+    if not hasattr(resource, "prlimit"):
+        raise OSError("resource.prlimit is required for bounded Git execution")
+    resource.prlimit(pid, resource.RLIMIT_CPU, (cpu_seconds, cpu_seconds + 1))
+    resource.prlimit(pid, resource.RLIMIT_FSIZE, (max_file_bytes, max_file_bytes))
+    resource.prlimit(pid, resource.RLIMIT_AS, (_MAX_GIT_MEMORY_BYTES, _MAX_GIT_MEMORY_BYTES))
+    resource.prlimit(pid, resource.RLIMIT_CORE, (0, 0))
 
 
 def _terminate_git_process_group(process: subprocess.Popen) -> None:
@@ -411,33 +422,49 @@ class GitHubRepositorySourceProvider:
         process = None
         try:
             process = subprocess.Popen(
-                [self.git_executable, *arguments],
+                [
+                    sys.executable,
+                    "-c",
+                    _GIT_LAUNCHER,
+                    self.git_executable,
+                    *arguments,
+                ],
                 cwd=cwd,
                 env=env,
-                stdin=subprocess.DEVNULL,
+                stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE if capture_stdout else subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 close_fds=True,
                 start_new_session=True,
                 shell=False,
-                preexec_fn=lambda: _apply_git_resource_limits(
-                    self.timeout_seconds, self.max_source_archive_bytes
-                ),
             )
+        except OSError as error:
+            raise GitHubSourceError(f"GitHub source {operation} could not start") from error
+
+        try:
+            _apply_git_resource_limits(
+                process.pid, self.timeout_seconds, self.max_source_archive_bytes
+            )
+            assert process.stdin is not None
+            process.stdin.write(b"1")
+            process.stdin.flush()
+            process.stdin.close()
+            process.stdin = None
             stdout, _ = process.communicate(timeout=self.timeout_seconds)
         except subprocess.TimeoutExpired as error:
-            if process is not None:
-                _terminate_git_process_group(process)
-                try:
-                    process.communicate(timeout=2)
-                except subprocess.TimeoutExpired:
-                    process.kill()
-                    process.communicate()
+            _terminate_git_process_group(process)
+            try:
+                process.communicate(timeout=2)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.communicate()
             raise GitHubSourceError(f"GitHub source {operation} timed out") from error
         except OSError as error:
-            if process is not None and process.poll() is None:
+            if process.poll() is None:
                 _terminate_git_process_group(process)
-            raise GitHubSourceError(f"GitHub source {operation} could not start") from error
+            raise GitHubSourceError(
+                f"GitHub source {operation} resource limits could not be applied"
+            ) from error
         if process.returncode != 0:
             raise GitHubSourceError(f"GitHub source {operation} failed")
         if capture_stdout:
