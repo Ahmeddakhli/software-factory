@@ -63,7 +63,7 @@ a full lowercase 40- or 64-character commit SHA.
 - Git is invoked with argument arrays, `shell=False`, a timeout, no terminal
   prompts, no global/system Git configuration, and no LFS smudge execution.
 - Each Git command runs in its own process group. Wall-clock timeout cleanup
-  terminates the complete group, including Git helper processes. POSIX child
+  terminates the complete group, including Git helper processes. Linux `prlimit` child
   limits cap CPU time, address space, core dumps, and each individual file
   created by Git to the configured source-archive ceiling. This is a per-file
   limit, not a total temporary-filesystem quota; deployment must still provide
