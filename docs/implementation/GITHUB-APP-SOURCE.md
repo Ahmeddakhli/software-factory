@@ -62,6 +62,12 @@ a full lowercase 40- or 64-character commit SHA.
 
 - Git is invoked with argument arrays, `shell=False`, a timeout, no terminal
   prompts, no global/system Git configuration, and no LFS smudge execution.
+- Each Git command runs in its own process group. Wall-clock timeout cleanup
+  terminates the complete group, including Git helper processes. POSIX child
+  limits cap CPU time, address space, core dumps, and each individual file
+  created by Git to the configured source-archive ceiling. This is a per-file
+  limit, not a total temporary-filesystem quota; deployment must still provide
+  a bounded, dedicated staging filesystem with a disk quota.
 - The installation token is supplied only as a host-scoped Git HTTP
   extra-header in the trusted control-plane process environment; it is not
   embedded in the remote URL or command arguments.
