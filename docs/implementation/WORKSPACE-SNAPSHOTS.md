@@ -23,7 +23,7 @@ The exclusion list is intentionally conservative. A required dependency or file 
 
 ## Filesystem safety
 
-- Requires POSIX descriptor-relative traversal, `O_NOFOLLOW`, and directory file descriptors; otherwise it fails closed.
+- Requires an explicit allowed workspace root, POSIX descriptor-relative traversal, `O_NOFOLLOW`, and directory file descriptors; otherwise it fails closed. The filesystem root cannot be used as the allowlist.
 - Rejects root or nested symlinks, hardlinks, special files, path control characters, reserved manifest paths, and files that change while being read.
 - Uses `openat`-style descriptor-relative file and directory access to reduce path replacement races.
 - Enforces a default maximum of 20,000 files, 10 MiB per file, 100 MiB uncompressed total, and the configured ArtifactStore archive limit (25 MiB by default).
@@ -36,7 +36,9 @@ from software_factory.artifacts import ArtifactStore
 from software_factory.workspace import WorkspaceSnapshotBuilder
 
 store = ArtifactStore("/var/lib/software-factory/artifacts")
-snapshot = WorkspaceSnapshotBuilder(store).build("/srv/checkouts/project-a")
+snapshot = WorkspaceSnapshotBuilder(
+    store, allowed_root="/srv/checkouts"
+).build("/srv/checkouts/project-a")
 print(snapshot.artifact_digest, snapshot.manifest_digest)
 ```
 
