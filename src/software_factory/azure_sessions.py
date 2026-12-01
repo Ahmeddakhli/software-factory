@@ -23,6 +23,8 @@ _SESSION_API_VERSION = "2025-02-02-preview"
 _SESSION_ID = re.compile(r"^[A-Za-z0-9|&^%$#(){}\[\];<>-]{4,128}$")
 _FILENAME = re.compile(r"^[A-Za-z0-9 _.@$&=;,#%^()-]{1,180}$")
 _MAX_UPLOAD_BYTES = 128 * 1024 * 1024
+_MAX_RESPONSE_BYTES = 128 * 1024 * 1024
+_MAX_JSON_RESPONSE_BYTES = 1024 * 1024
 
 
 class AzureSessionError(RuntimeError):
@@ -111,13 +113,13 @@ class UrllibTransport:
                 return HttpResponse(
                     status=response.status,
                     headers={key.lower(): value for key, value in response.headers.items()},
-                    body=response.read(),
+                    body=response.read(_MAX_RESPONSE_BYTES + 1),
                 )
         except urllib.error.HTTPError as error:
             return HttpResponse(
                 status=error.code,
                 headers={key.lower(): value for key, value in error.headers.items()},
-                body=error.read(),
+                body=error.read(_MAX_RESPONSE_BYTES + 1),
             )
 
 
@@ -212,6 +214,8 @@ class AzureCodeInterpreterClient:
             api_version=_EXECUTION_API_VERSION,
             session_id=session_id,
         )
+        if len(response.body) > self.config.max_upload_bytes:
+            raise AzureSessionError("downloaded file exceeds the configured size limit")
         return response.body
 
     def list_files(self, session_id: str) -> dict[str, Any]:
@@ -255,28 +259,44 @@ class AzureCodeInterpreterClient:
     ) -> dict[str, Any]:
         """Allocate one fresh session and always attempt deletion after use."""
         session_id = self.new_session_identifier()
-        files = files or {}
+        files = {} if files is None else files
         if not isinstance(files, dict) or len(files) > 50:
             raise AzureSessionError("at most 50 files can be uploaded per scoped session")
-        total_upload_bytes = sum(
-            len(content) for content in files.values() if isinstance(content, bytes)
-        )
+        total_upload_bytes = 0
+        for filename, content in files.items():
+            _validate_filename(filename)
+            if not isinstance(content, bytes):
+                raise AzureSessionError("file content must be bytes")
+            total_upload_bytes += len(content)
         if total_upload_bytes > self.config.max_upload_bytes:
             raise AzureSessionError("combined upload size exceeds the configured session limit")
         if not isinstance(download_files, tuple) or len(download_files) > 50:
             raise AzureSessionError("download_files must be a tuple containing at most 50 names")
         for filename in download_files:
             _validate_filename(filename)
+        if not isinstance(code, str) or not code.strip():
+            raise AzureSessionError("code must be a non-empty string")
+        if len(code.encode("utf-8")) > 512 * 1024:
+            raise AzureSessionError("inline code exceeds 512 KiB")
+        if (
+            type(timeout_seconds) is not int
+            or not 1 <= timeout_seconds <= self.config.max_execution_seconds
+        ):
+            raise AzureSessionError("execution timeout exceeds the configured limit")
         try:
             for filename, content in files.items():
                 self.upload_file(session_id, filename, content)
             execution = self.execute_code(
                 session_id, code, timeout_seconds=timeout_seconds
             )
-            downloaded = {
-                filename: self.download_file(session_id, filename)
-                for filename in download_files
-            }
+            downloaded: dict[str, bytes] = {}
+            total_download_bytes = 0
+            for filename in download_files:
+                content = self.download_file(session_id, filename)
+                total_download_bytes += len(content)
+                if total_download_bytes > self.config.max_upload_bytes:
+                    raise AzureSessionError("combined download size exceeds the configured session limit")
+                downloaded[filename] = content
         except Exception as primary_error:
             try:
                 self.delete_session(session_id)
@@ -371,6 +391,8 @@ def _json_response(
 ) -> dict[str, Any]:
     if not response.body and allow_empty:
         return {"completed": True}
+    if len(response.body) > _MAX_JSON_RESPONSE_BYTES:
+        raise AzureSessionError(f"Azure {operation} response exceeds 1 MiB")
     try:
         payload = json.loads(response.body.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as error:
