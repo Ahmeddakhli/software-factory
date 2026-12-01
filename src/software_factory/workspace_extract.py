@@ -18,6 +18,8 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from software_factory.workspace_archive import WorkspaceArchiveError, open_workspace_tar
+
 _DIGEST = re.compile(r"^[0-9a-f]{64}$")
 _CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f]")
 _MANIFEST_PATH = "__software_factory__/manifest.json"
@@ -26,6 +28,7 @@ _MAX_MANIFEST_BYTES = 4 * 1024 * 1024
 _MAX_FILES = 20_000
 _MAX_FILE_BYTES = 10 * 1024 * 1024
 _MAX_TOTAL_BYTES = 100 * 1024 * 1024
+_MAX_TAR_UNCOMPRESSED_BYTES = 200 * 1024 * 1024
 
 
 class WorkspaceExtractionError(ValueError):
@@ -235,6 +238,7 @@ def safe_extract_workspace_archive(
     expected_source_revision: str | None = None,
     max_archive_bytes: int = _MAX_ARCHIVE_BYTES,
     max_manifest_bytes: int = _MAX_MANIFEST_BYTES,
+    max_tar_uncompressed_bytes: int = _MAX_TAR_UNCOMPRESSED_BYTES,
     max_files: int = _MAX_FILES,
     max_file_bytes: int = _MAX_FILE_BYTES,
     max_total_bytes: int = _MAX_TOTAL_BYTES,
@@ -258,78 +262,83 @@ def safe_extract_workspace_archive(
     if hashlib.sha256(archive_bytes).hexdigest() != expected_archive_digest:
         raise WorkspaceExtractionError("workspace archive digest mismatch")
 
-    if any(type(value) is not int or value < 1 for value in (max_manifest_bytes, max_files, max_file_bytes, max_total_bytes)):
+    if any(type(value) is not int or value < 1 for value in (max_manifest_bytes, max_tar_uncompressed_bytes, max_files, max_file_bytes, max_total_bytes)):
         raise WorkspaceExtractionError("extraction limits must be positive integers")
 
     try:
-        with tarfile.open(fileobj=io.BytesIO(archive_bytes), mode="r:gz") as archive:
-            members = []
-            for member in archive:
-                members.append(member)
-                if len(members) > max_files + 1:
-                    raise WorkspaceExtractionError("workspace archive contains too many members")
-            if not members or members[-1].name != _MANIFEST_PATH:
-                raise WorkspaceExtractionError("workspace manifest must be the final archive member")
-            if sum(1 for member in members if member.name == _MANIFEST_PATH) != 1:
-                raise WorkspaceExtractionError("workspace archive must contain exactly one manifest")
+        with open_workspace_tar(
+            archive_bytes,
+            max_archive_bytes=max_archive_bytes,
+            max_tar_uncompressed_bytes=max_tar_uncompressed_bytes,
+        ) as (tar_stream, _tar_size):
+            with tarfile.open(fileobj=tar_stream, mode="r:") as archive:
+                members = []
+                for member in archive:
+                    members.append(member)
+                    if len(members) > max_files + 1:
+                        raise WorkspaceExtractionError("workspace archive contains too many members")
+                if not members or members[-1].name != _MANIFEST_PATH:
+                    raise WorkspaceExtractionError("workspace manifest must be the final archive member")
+                if sum(1 for member in members if member.name == _MANIFEST_PATH) != 1:
+                    raise WorkspaceExtractionError("workspace archive must contain exactly one manifest")
 
-            manifest_member = members[-1]
-            if not manifest_member.isfile() or manifest_member.size > max_manifest_bytes or manifest_member.mode != 0o644:
-                raise WorkspaceExtractionError("workspace manifest member is invalid")
-            if manifest_member.pax_headers.keys() - {"path"}:
-                raise WorkspaceExtractionError("workspace manifest contains unsupported tar metadata")
-            manifest_stream = archive.extractfile(manifest_member)
-            if manifest_stream is None:
-                raise WorkspaceExtractionError("workspace manifest cannot be read")
-            with manifest_stream:
-                manifest_bytes = manifest_stream.read(max_manifest_bytes + 1)
-            if len(manifest_bytes) != manifest_member.size or len(manifest_bytes) > max_manifest_bytes:
-                raise WorkspaceExtractionError("workspace manifest exceeds its size limit")
-            try:
-                manifest = json.loads(manifest_bytes.decode("utf-8"), object_pairs_hook=_unique_object)
-            except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as error:
-                raise WorkspaceExtractionError("workspace manifest is invalid JSON") from error
+                manifest_member = members[-1]
+                if not manifest_member.isfile() or manifest_member.size > max_manifest_bytes or manifest_member.mode != 0o644:
+                    raise WorkspaceExtractionError("workspace manifest member is invalid")
+                if manifest_member.pax_headers.keys() - {"path"}:
+                    raise WorkspaceExtractionError("workspace manifest contains unsupported tar metadata")
+                manifest_stream = archive.extractfile(manifest_member)
+                if manifest_stream is None:
+                    raise WorkspaceExtractionError("workspace manifest cannot be read")
+                with manifest_stream:
+                    manifest_bytes = manifest_stream.read(max_manifest_bytes + 1)
+                if len(manifest_bytes) != manifest_member.size or len(manifest_bytes) > max_manifest_bytes:
+                    raise WorkspaceExtractionError("workspace manifest exceeds its size limit")
+                try:
+                    manifest = json.loads(manifest_bytes.decode("utf-8"), object_pairs_hook=_unique_object)
+                except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as error:
+                    raise WorkspaceExtractionError("workspace manifest is invalid JSON") from error
 
-            entries, total, source_revision = _validate_manifest(
-                manifest,
-                expected_manifest_digest=expected_manifest_digest,
-                manifest_bytes=manifest_bytes,
-                max_files=max_files,
-                max_file_bytes=max_file_bytes,
-                max_total_bytes=max_total_bytes,
-            )
-            if source_revision != expected_source_revision:
-                raise WorkspaceExtractionError("workspace source revision does not match the dispatch contract")
-            if len(members) != len(entries) + 1:
-                raise WorkspaceExtractionError("archive member count does not match the manifest")
+                entries, total, source_revision = _validate_manifest(
+                    manifest,
+                    expected_manifest_digest=expected_manifest_digest,
+                    manifest_bytes=manifest_bytes,
+                    max_files=max_files,
+                    max_file_bytes=max_file_bytes,
+                    max_total_bytes=max_total_bytes,
+                )
+                if source_revision != expected_source_revision:
+                    raise WorkspaceExtractionError("workspace source revision does not match the dispatch contract")
+                if len(members) != len(entries) + 1:
+                    raise WorkspaceExtractionError("archive member count does not match the manifest")
 
-            extracted: list[tuple[str, bytes, int]] = []
-            for member, entry in zip(members[:-1], entries, strict=True):
-                path = _safe_member_path(member.name)
-                if (
-                    not member.isfile()
-                    or getattr(member, "sparse", None) is not None
-                    or member.linkname
-                    or member.pax_headers.keys() - {"path"}
-                    or path != entry["path"]
-                    or member.size != entry["size_bytes"]
-                    or member.mode != entry["mode"]
-                ):
-                    raise WorkspaceExtractionError("archive member does not match the workspace manifest")
-                stream = archive.extractfile(member)
-                if stream is None:
-                    raise WorkspaceExtractionError("workspace file member cannot be read")
-                with stream:
-                    content = stream.read(entry["size_bytes"] + 1)
-                if len(content) != entry["size_bytes"]:
-                    raise WorkspaceExtractionError("workspace file size mismatch")
-                if hashlib.sha256(content).hexdigest() != entry["sha256"]:
-                    raise WorkspaceExtractionError("workspace file digest mismatch")
-                extracted.append((path, content, entry["mode"]))
+                extracted: list[tuple[str, bytes, int]] = []
+                for member, entry in zip(members[:-1], entries, strict=True):
+                    path = _safe_member_path(member.name)
+                    if (
+                        not member.isfile()
+                        or getattr(member, "sparse", None) is not None
+                        or member.linkname
+                        or member.pax_headers.keys() - {"path"}
+                        or path != entry["path"]
+                        or member.size != entry["size_bytes"]
+                        or member.mode != entry["mode"]
+                    ):
+                        raise WorkspaceExtractionError("archive member does not match the workspace manifest")
+                    stream = archive.extractfile(member)
+                    if stream is None:
+                        raise WorkspaceExtractionError("workspace file member cannot be read")
+                    with stream:
+                        content = stream.read(entry["size_bytes"] + 1)
+                    if len(content) != entry["size_bytes"]:
+                        raise WorkspaceExtractionError("workspace file size mismatch")
+                    if hashlib.sha256(content).hexdigest() != entry["sha256"]:
+                        raise WorkspaceExtractionError("workspace file digest mismatch")
+                    extracted.append((path, content, entry["mode"]))
     except WorkspaceExtractionError:
         raise
-    except (OSError, tarfile.TarError, EOFError) as error:
-        raise WorkspaceExtractionError("workspace archive is malformed") from error
+    except (OSError, tarfile.TarError, EOFError, WorkspaceArchiveError) as error:
+        raise WorkspaceExtractionError("workspace archive is malformed or exceeds its decompression limit") from error
 
     target = Path(os.path.abspath(Path(destination).expanduser()))
     if not target.name or target.name in {".", ".."} or "\\" in target.name or _CONTROL_CHARS.search(target.name):
