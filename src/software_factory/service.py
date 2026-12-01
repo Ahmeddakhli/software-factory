@@ -404,10 +404,10 @@ def decide_approval(
     decision: str,
     expected_version: int,
 ) -> dict[str, Any]:
-    """Approve or deny a pending request with an optimistic version check."""
+    """Approve, deny, or revoke an approval with an optimistic version check."""
     approval_id = _required(approval_id, "approval id")
-    if decision not in {"Approved", "Denied"}:
-        raise ValueError("decision must be Approved or Denied")
+    if decision not in {"Approved", "Denied", "Revoked"}:
+        raise ValueError("decision must be Approved, Denied, or Revoked")
     if type(expected_version) is not int or expected_version < 0:
         raise ValueError("expected version must be a non-negative integer")
 
@@ -427,8 +427,9 @@ def decide_approval(
             raise ValueError(
                 f"Approval version conflict: expected {expected_version}, current {row['version']}"
             )
-        if row["status"] != "Pending":
-            raise ValueError(f"Approval is not pending: {row['status']}")
+        allowed_current = {"Pending"} if decision in {"Approved", "Denied"} else {"Pending", "Approved"}
+        if row["status"] not in allowed_current:
+            raise ValueError(f"Approval cannot be changed from: {row['status']}")
 
         now = _now()
         if datetime.fromisoformat(row["expires_at"]) <= datetime.fromisoformat(now):
@@ -436,7 +437,11 @@ def decide_approval(
             event_type = "ApprovalExpired"
         else:
             status = decision
-            event_type = "ApprovalApproved" if decision == "Approved" else "ApprovalDenied"
+            event_type = {
+                "Approved": "ApprovalApproved",
+                "Denied": "ApprovalDenied",
+                "Revoked": "ApprovalRevoked",
+            }[decision]
 
         next_version = row["version"] + 1
         connection.execute(
@@ -444,12 +449,13 @@ def decide_approval(
             UPDATE approvals
             SET status = ?, version = ?, updated_at = ?,
                 approved_at = CASE WHEN ? = 'Approved' THEN ? ELSE approved_at END,
-                denied_at = CASE WHEN ? = 'Denied' THEN ? ELSE denied_at END
+                denied_at = CASE WHEN ? = 'Denied' THEN ? ELSE denied_at END,
+                revoked_at = CASE WHEN ? = 'Revoked' THEN ? ELSE revoked_at END
             WHERE approval_id = ? AND version = ?
             """,
             (
                 status, next_version, now,
-                status, now, status, now,
+                status, now, status, now, status, now,
                 approval_id, expected_version,
             ),
         )
