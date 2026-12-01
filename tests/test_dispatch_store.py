@@ -65,6 +65,8 @@ def build_dispatch(database, *, ready=True, scope_override=None, workspace=None)
             "workspace_artifact_digest": workspace["artifact_digest"],
             "workspace_manifest_digest": workspace["manifest_digest"],
         })
+        if "source_revision" in workspace:
+            scope["workspace_source_revision"] = workspace["source_revision"]
     if scope_override:
         scope.update(scope_override)
 
