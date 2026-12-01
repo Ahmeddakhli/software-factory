@@ -177,6 +177,7 @@ def build_aca_sandbox_plan(
         "schema_version": 1,
         "provider": "azure-container-apps-sandboxes",
         "region": normalized_region,
+        "subscription_allowed_regions": sorted(allowed),
         "image_reference": image_reference.strip(),
         "image_digest": image_digest,
         "tier": {
@@ -230,7 +231,7 @@ def validate_aca_sandbox_plan(plan: Any) -> dict[str, Any]:
     if not isinstance(plan, dict):
         raise ValueError("ACA Sandbox plan must be an object")
     expected_fields = {
-        "schema_version", "provider", "region", "image_reference", "image_digest",
+        "schema_version", "provider", "region", "subscription_allowed_regions", "image_reference", "image_digest",
         "tier", "limits", "network", "identity", "persistence", "pricing_source_url",
         "pricing_checked_on", "rates_usd", "cost_estimate_usd", "side_effects",
         "provisioning_authorized", "spend_cap_enforced", "plan_digest",
@@ -254,6 +255,15 @@ def validate_aca_sandbox_plan(plan: Any) -> dict[str, Any]:
     region = plan["region"]
     if not isinstance(region, str) or region not in _SUPPORTED_REGIONS:
         raise ValueError("ACA Sandbox plan region is not supported")
+    allowed_regions = plan["subscription_allowed_regions"]
+    if (
+        not isinstance(allowed_regions, list)
+        or not allowed_regions
+        or any(not isinstance(item, str) or item not in _SUPPORTED_REGIONS for item in allowed_regions)
+        or allowed_regions != sorted(set(allowed_regions))
+        or region not in allowed_regions
+    ):
+        raise ValueError("ACA Sandbox plan region is not in its recorded subscription allowlist")
     image_digest = plan["image_digest"]
     image_reference = plan["image_reference"]
     if not isinstance(image_digest, str) or not _IMAGE_DIGEST.fullmatch(image_digest):
@@ -281,13 +291,19 @@ def validate_aca_sandbox_plan(plan: Any) -> dict[str, Any]:
         "image_storage_gib", "image_retention_hours",
     }:
         raise ValueError("ACA Sandbox plan limits are malformed")
+    try:
+        image_size = Decimal(limits["image_storage_gib"])
+    except (InvalidOperation, TypeError, ValueError) as error:
+        raise ValueError("ACA Sandbox plan image storage size is invalid") from error
     if (
-        type(limits["max_runtime_seconds"]) is not int
+        not image_size.is_finite()
+        or not Decimal("0") < image_size <= Decimal("100")
+        or type(limits["max_runtime_seconds"]) is not int
         or not 1 <= limits["max_runtime_seconds"] <= _MAX_PILOT_SECONDS
-        or limits["max_sandboxes"] != 1
         or type(limits["max_sandboxes"]) is not int
-        or limits["max_concurrent_sandboxes"] != 1
+        or limits["max_sandboxes"] != 1
         or type(limits["max_concurrent_sandboxes"]) is not int
+        or limits["max_concurrent_sandboxes"] != 1
         or type(limits["image_retention_hours"]) is not int
         or not 1 <= limits["image_retention_hours"] <= 24
     ):
@@ -325,10 +341,33 @@ def validate_aca_sandbox_plan(plan: Any) -> dict[str, Any]:
         ceiling = Decimal(estimate["planning_ceiling"])
     except (InvalidOperation, TypeError, ValueError) as error:
         raise ValueError("ACA Sandbox plan cost estimate contains invalid decimals") from error
+    rates = plan["rates_usd"]
+    if not isinstance(rates, dict) or set(rates) != {
+        "vcpu_second", "gib_second", "storage_gib_month",
+    }:
+        raise ValueError("ACA Sandbox plan rate model is malformed")
+    try:
+        vcpu_rate = Decimal(rates["vcpu_second"])
+        memory_rate = Decimal(rates["gib_second"])
+        storage_rate = Decimal(rates["storage_gib_month"])
+    except (InvalidOperation, TypeError, ValueError) as error:
+        raise ValueError("ACA Sandbox plan rates contain invalid decimals") from error
+    if any(not value.is_finite() or value <= 0 for value in (vcpu_rate, memory_rate, storage_rate)):
+        raise ValueError("ACA Sandbox plan rates must be finite and greater than zero")
+    expected_compute = (
+        Decimal(expected_tier.vcpu) * vcpu_rate * Decimal(limits["max_runtime_seconds"])
+        + Decimal(expected_tier.memory_gib) * memory_rate * Decimal(limits["max_runtime_seconds"])
+    )
+    expected_storage = (
+        image_size * storage_rate * Decimal(limits["image_retention_hours"]) / Decimal(24 * 30)
+    )
     if (
         any(not value.is_finite() or value < 0 for value in (compute, storage, total, ceiling))
         or total != compute + storage
         or total > ceiling
+        or estimate["compute"] != f"{expected_compute:.8f}"
+        or estimate["storage"] != f"{expected_storage:.8f}"
+        or estimate["total"] != f"{(expected_compute + expected_storage):.8f}"
     ):
         raise ValueError("ACA Sandbox plan cost estimate is inconsistent or exceeds its ceiling")
 
