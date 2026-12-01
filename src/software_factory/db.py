@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 _MIGRATIONS = {
     1: """
@@ -54,6 +54,39 @@ _MIGRATIONS = {
     BEGIN
         SELECT RAISE(ABORT, 'events are append-only');
     END;
+    """,
+    2: """
+    CREATE TABLE work_items_v2 (
+        work_item_id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL REFERENCES projects(project_id),
+        title TEXT NOT NULL,
+        description TEXT NOT NULL,
+        acceptance_criteria_json TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'Created'
+            CHECK (status IN (
+                'Created', 'Clarifying', 'Specified', 'Planned', 'Ready',
+                'InProgress', 'Verifying', 'InReview', 'Blocked',
+                'Completed', 'Cancelled'
+            )),
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        version INTEGER NOT NULL DEFAULT 0 CHECK (version >= 0)
+    );
+
+    INSERT INTO work_items_v2 (
+        work_item_id, project_id, title, description,
+        acceptance_criteria_json, status, created_at, updated_at, version
+    )
+    SELECT
+        work_item_id, project_id, title, description,
+        acceptance_criteria_json, status, created_at, created_at, 0
+    FROM work_items;
+
+    DROP TABLE work_items;
+    ALTER TABLE work_items_v2 RENAME TO work_items;
+
+    CREATE INDEX idx_work_items_project_created
+        ON work_items(project_id, created_at);
     """,
 }
 
