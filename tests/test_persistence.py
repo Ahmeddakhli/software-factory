@@ -3,7 +3,7 @@ import sqlite3
 import pytest
 
 from software_factory import service
-from software_factory.db import session
+from software_factory.db import SCHEMA_VERSION, connect, session
 
 
 def _register(database, project_id="alpha"):
@@ -96,3 +96,40 @@ def test_duplicate_project_registration_is_rejected(tmp_path):
         _register(database)
 
     assert len(service.list_projects(database)) == 1
+
+
+def test_fresh_database_applies_schema_migration_once(tmp_path):
+    database = tmp_path / "factory.sqlite3"
+
+    connection = connect(database)
+    try:
+        versions = connection.execute(
+            "SELECT version FROM schema_migrations ORDER BY version"
+        ).fetchall()
+        assert [row["version"] for row in versions] == [SCHEMA_VERSION]
+    finally:
+        connection.close()
+
+    # Reopening an initialized database must not reapply or duplicate migration 1.
+    connection = connect(database)
+    try:
+        versions = connection.execute(
+            "SELECT version FROM schema_migrations ORDER BY version"
+        ).fetchall()
+        assert [row["version"] for row in versions] == [SCHEMA_VERSION]
+    finally:
+        connection.close()
+
+
+def test_database_rejects_a_newer_unsupported_schema(tmp_path):
+    database = tmp_path / "factory.sqlite3"
+    connection = connect(database)
+    connection.execute(
+        "INSERT INTO schema_migrations(version, applied_at) VALUES (?, ?)",
+        (SCHEMA_VERSION + 1, "future"),
+    )
+    connection.commit()
+    connection.close()
+
+    with pytest.raises(RuntimeError, match="newer than supported"):
+        connect(database)
