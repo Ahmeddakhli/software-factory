@@ -242,7 +242,7 @@ class AzureCodeInterpreterClient:
             "session",
             api_version=_SESSION_API_VERSION,
             session_id=session_id,
-            expected_statuses={200, 202, 204},
+            expected_statuses={200, 202, 204, 404},
         )
 
     def execute_scoped(
@@ -277,13 +277,13 @@ class AzureCodeInterpreterClient:
                 filename: self.download_file(session_id, filename)
                 for filename in download_files
             }
-        except Exception:
+        except Exception as primary_error:
             try:
                 self.delete_session(session_id)
             except Exception as cleanup_error:
                 raise AzureSessionCleanupError(
-                    "session work failed and cleanup also failed"
-                ) from cleanup_error
+                    f"session work failed and cleanup also failed ({type(cleanup_error).__name__})"
+                ) from primary_error
             raise
         self.delete_session(session_id)
         return {
@@ -385,7 +385,7 @@ def azure_session_status() -> dict[str, Any]:
     return {
         "provider": "Azure Container Apps Code Interpreter Dynamic Sessions",
         "client": "available",
-        "session_pool": "not_provisioned",
+        "session_pool": "not_configured",
         "pool_policy_verifier": "required_external_trusted_implementation",
         "network_requirement": "EgressDisabled",
         "managed_identity_in_session": "denied",
