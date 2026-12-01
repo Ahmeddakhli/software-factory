@@ -105,14 +105,30 @@ class WorkspaceSnapshotBuilder:
 
     @staticmethod
     def _normalize_excludes(values: Iterable[str]) -> tuple[str, ...]:
+        if isinstance(values, (str, bytes)):
+            raise WorkspaceSnapshotError(
+                "additional_excludes must be an iterable of relative paths"
+            )
+        try:
+            iterator = iter(values)
+        except TypeError as error:
+            raise WorkspaceSnapshotError(
+                "additional_excludes must be an iterable of relative paths"
+            ) from error
         normalized: set[str] = set()
-        for value in values:
-            if isinstance(values, (str, bytes)):
-            raise WorkspaceSnapshotError("additional_excludes must be an iterable of relative paths")
-        if not isinstance(value, str) or not value:
-                raise WorkspaceSnapshotError("additional exclude paths must be non-empty strings")
+        for value in iterator:
+            if not isinstance(value, str) or not value:
+                raise WorkspaceSnapshotError(
+                    "additional exclude paths must be non-empty strings"
+                )
             path = PurePosixPath(value)
-            if path.is_absolute() or value in {".", ".."} or ".." in path.parts or "\\" in value or _CONTROL_CHARS.search(value):
+            if (
+                path.is_absolute()
+                or value in {".", ".."}
+                or ".." in path.parts
+                or "\\" in value
+                or _CONTROL_CHARS.search(value)
+            ):
                 raise WorkspaceSnapshotError(f"unsafe additional exclude path: {value!r}")
             normalized.add(path.as_posix().rstrip("/"))
         return tuple(sorted(normalized))
