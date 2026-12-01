@@ -50,7 +50,7 @@ sf source snapshot \\
   --allowed-repository Ahmeddakhli/TransitX
 ```
 
-The command emits the immutable workspace descriptor; it does not execute code.
+The command emits the immutable workspace descriptor; it does not execute code. Create the workspace root beforehand, ensure it is writable by the Factory service, and do not make it or any parent component a symlink.
 Repository URLs
 must be HTTPS `github.com` URLs or exact `owner/repo` slugs. Branch names,
 tags, arbitrary hosts, and mutable refs are not accepted: callers must supply
