@@ -6,6 +6,7 @@ traversal, and files that change while being read.
 """
 from __future__ import annotations
 
+import gzip
 import hashlib
 import io
 import json
@@ -418,26 +419,31 @@ class WorkspaceSnapshotBuilder:
 
         buffer = io.BytesIO()
         try:
-            with tarfile.open(fileobj=buffer, mode="w", format=tarfile.PAX_FORMAT) as archive:
-                for relative, content, mode in entries:
-                    info = tarfile.TarInfo(relative)
-                    info.size = len(content)
-                    info.mode = mode
+            with gzip.GzipFile(
+                fileobj=buffer, mode="wb", compresslevel=6, mtime=0
+            ) as compressed:
+                with tarfile.open(
+                    fileobj=compressed, mode="w", format=tarfile.PAX_FORMAT
+                ) as archive:
+                    for relative, content, mode in entries:
+                        info = tarfile.TarInfo(relative)
+                        info.size = len(content)
+                        info.mode = mode
+                        info.mtime = 0
+                        info.uid = 0
+                        info.gid = 0
+                        info.uname = ""
+                        info.gname = ""
+                        archive.addfile(info, io.BytesIO(content))
+                    info = tarfile.TarInfo("__software_factory__/manifest.json")
+                    info.size = len(manifest_bytes)
+                    info.mode = 0o644
                     info.mtime = 0
                     info.uid = 0
                     info.gid = 0
                     info.uname = ""
                     info.gname = ""
-                    archive.addfile(info, io.BytesIO(content))
-                info = tarfile.TarInfo("__software_factory__/manifest.json")
-                info.size = len(manifest_bytes)
-                info.mode = 0o644
-                info.mtime = 0
-                info.uid = 0
-                info.gid = 0
-                info.uname = ""
-                info.gname = ""
-                archive.addfile(info, io.BytesIO(manifest_bytes))
+                    archive.addfile(info, io.BytesIO(manifest_bytes))
         except (OSError, tarfile.TarError) as error:
             raise WorkspaceSnapshotError("failed to create workspace archive") from error
 
@@ -512,7 +518,7 @@ def verify_workspace_artifact(
         raise WorkspaceSnapshotError("workspace archive size does not match the dispatch descriptor")
 
     try:
-        with tarfile.open(fileobj=io.BytesIO(archive_bytes), mode="r:") as archive:
+        with tarfile.open(fileobj=io.BytesIO(archive_bytes), mode="r:gz") as archive:
             members = list(archive)
             if (
                 not members
