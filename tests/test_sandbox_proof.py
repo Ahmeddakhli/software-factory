@@ -372,3 +372,171 @@ def test_ed25519_trust_store_rejects_boolean_schema_version(tmp_path):
     path.chmod(0o600)
     with pytest.raises(SandboxProofError, match="schema is invalid"):
         load_attestation_trust_store(path)
+
+
+
+def owner_key_paths(tmp_path):
+    root = tmp_path / "owner-home"
+    return (
+        root / ".software-factory" / "attestation" / "owner-ed25519.pem",
+        root / ".software-factory" / "trust" / "attestors.json",
+    )
+
+
+def test_create_owner_attestor_writes_encrypted_private_key_and_pinned_public_key(tmp_path):
+    from software_factory.sandbox import create_owner_attestor
+
+    private_path, trust_path = owner_key_paths(tmp_path)
+    result = create_owner_attestor(
+        signer_id="owner-approval",
+        private_key_path=private_path,
+        trust_store_path=trust_path,
+        passphrase="correct horse battery staple",
+    )
+    assert result["signer_id"] == "owner-approval"
+    assert private_path.is_file()
+    assert trust_path.is_file()
+    assert private_path.stat().st_mode & 0o777 == 0o600
+    assert trust_path.stat().st_mode & 0o777 == 0o600
+    assert private_path.parent.stat().st_mode & 0o777 == 0o700
+    assert trust_path.parent.stat().st_mode & 0o777 == 0o700
+    verifier = load_attestation_trust_store(trust_path)
+    assert verifier.public_key_for("owner-approval") is not None
+    assert "public_key_base64" not in result
+
+
+def test_owner_attestor_refuses_repo_paths_short_passphrases_and_overwrite(tmp_path):
+    from software_factory.sandbox import create_owner_attestor
+
+    private_path, trust_path = owner_key_paths(tmp_path)
+    with pytest.raises(SandboxProofError, match="outside every Git workspace"):
+        create_owner_attestor(
+            signer_id="owner",
+            private_key_path=Path.cwd() / "inside-repo" / "owner.pem",
+            trust_store_path=trust_path,
+            passphrase="correct horse battery staple",
+        )
+    with pytest.raises(SandboxProofError, match="12 characters"):
+        create_owner_attestor(
+            signer_id="owner",
+            private_key_path=private_path,
+            trust_store_path=trust_path,
+            passphrase="short",
+        )
+    create_owner_attestor(
+        signer_id="owner",
+        private_key_path=private_path,
+        trust_store_path=trust_path,
+        passphrase="correct horse battery staple",
+    )
+    with pytest.raises(SandboxProofError, match="overwrite"):
+        create_owner_attestor(
+            signer_id="owner-two",
+            private_key_path=private_path,
+            trust_store_path=trust_path,
+            passphrase="correct horse battery staple",
+        )
+
+
+def test_attest_report_file_signs_only_all_passed_report_and_cli_validates(tmp_path, monkeypatch, capsys):
+    from getpass import getpass
+    from software_factory.sandbox import attest_report_file, create_owner_attestor
+
+    host = collect_host_fingerprint()
+    private_path, trust_path = owner_key_paths(tmp_path)
+    create_owner_attestor(
+        signer_id="owner-approval",
+        private_key_path=private_path,
+        trust_store_path=trust_path,
+        passphrase="correct horse battery staple",
+    )
+    report_path = tmp_path / "qualification-report.json"
+    report_path.write_text(json.dumps(report_for(host["fingerprint"])), encoding="utf-8")
+
+    result = attest_report_file(
+        report_path,
+        signer_id="owner-approval",
+        private_key_path=private_path,
+        trust_store_path=trust_path,
+        passphrase="correct horse battery staple",
+        expected_host_fingerprint=host["fingerprint"],
+    )
+    assert result["qualified"] is True
+    verifier = load_attestation_trust_store(trust_path)
+    assert validate_report_file(
+        report_path,
+        expected_host_fingerprint=host["fingerprint"],
+        attestation_verifier=verifier,
+    )["qualified"] is True
+
+    monkeypatch.setattr("getpass.getpass", lambda prompt: "correct horse battery staple")
+    assert main([
+        "sandbox", "attest-report",
+        "--file", str(report_path),
+        "--signer-id", "owner-approval",
+        "--private-key", str(private_path),
+        "--trust-store", str(trust_path),
+        "--reviewed",
+    ]) != 0  # A report may only be attested once.
+    output = capsys.readouterr().out
+    assert "already has an attestation" in output
+
+
+def test_owner_attestor_cli_initialization_prompts_twice(tmp_path, monkeypatch, capsys):
+    private_path, trust_path = owner_key_paths(tmp_path)
+    answers = iter(["correct horse battery staple", "correct horse battery staple"])
+    monkeypatch.setattr("getpass.getpass", lambda prompt: next(answers))
+    assert main([
+        "sandbox", "init-attestor",
+        "--signer-id", "owner-approval",
+        "--private-key", str(private_path),
+        "--trust-store", str(trust_path),
+    ]) == 0
+    output = json.loads(capsys.readouterr().out)
+    assert output["signer_id"] == "owner-approval"
+    assert "public_key_base64" not in output
+
+
+def test_owner_attestor_cli_requires_explicit_review_flag():
+    with pytest.raises(SystemExit):
+        main([
+            "sandbox", "attest-report",
+            "--file", "report.json",
+            "--signer-id", "owner-approval",
+        ])
+
+
+def test_attest_report_file_rejects_wrong_passphrase_and_incomplete_report(tmp_path):
+    from software_factory.sandbox import attest_report_file, create_owner_attestor
+
+    host = collect_host_fingerprint()
+    private_path, trust_path = owner_key_paths(tmp_path)
+    create_owner_attestor(
+        signer_id="owner-approval",
+        private_key_path=private_path,
+        trust_store_path=trust_path,
+        passphrase="correct horse battery staple",
+    )
+    report_path = tmp_path / "incomplete-report.json"
+    incomplete = report_for(host["fingerprint"])
+    incomplete["checks"][REQUIRED_CHECKS[0]]["status"] = "NotRun"
+    resign(incomplete)
+    report_path.write_text(json.dumps(incomplete), encoding="utf-8")
+    with pytest.raises(SandboxProofError, match="passphrase"):
+        attest_report_file(
+            report_path,
+            signer_id="owner-approval",
+            private_key_path=private_path,
+            trust_store_path=trust_path,
+            passphrase="wrong passphrase",
+            expected_host_fingerprint=host["fingerprint"],
+        )
+    with pytest.raises(SandboxProofError, match="until every required"):
+        attest_report_file(
+            report_path,
+            signer_id="owner-approval",
+            private_key_path=private_path,
+            trust_store_path=trust_path,
+            passphrase="correct horse battery staple",
+            expected_host_fingerprint=host["fingerprint"],
+        )
