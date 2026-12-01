@@ -69,13 +69,22 @@ class AzureSessionConfig:
 
     def __post_init__(self) -> None:
         parsed = urlsplit(self.pool_endpoint)
+        path_parts = parsed.path.rstrip("/").split("/")
         if (
             parsed.scheme != "https"
             or not parsed.hostname
             or not parsed.hostname.endswith(".dynamicsessions.io")
+            or parsed.username is not None
+            or parsed.password is not None
             or parsed.query
             or parsed.fragment
-            or not parsed.path.endswith("/sessionPools/" + parsed.path.rsplit("/", 1)[-1])
+            or len(path_parts) != 7
+            or path_parts[1] != "subscriptions"
+            or path_parts[2] == ""
+            or path_parts[3] != "resourceGroups"
+            or path_parts[4] == ""
+            or path_parts[5] != "sessionPools"
+            or path_parts[6] == ""
         ):
             raise ValueError("pool_endpoint must be an HTTPS Azure Dynamic Sessions pool endpoint")
         if type(self.max_execution_seconds) is not int or not 1 <= self.max_execution_seconds <= 220:
@@ -246,8 +255,20 @@ class AzureCodeInterpreterClient:
     ) -> dict[str, Any]:
         """Allocate one fresh session and always attempt deletion after use."""
         session_id = self.new_session_identifier()
+        files = files or {}
+        if not isinstance(files, dict) or len(files) > 50:
+            raise AzureSessionError("at most 50 files can be uploaded per scoped session")
+        total_upload_bytes = sum(
+            len(content) for content in files.values() if isinstance(content, bytes)
+        )
+        if total_upload_bytes > self.config.max_upload_bytes:
+            raise AzureSessionError("combined upload size exceeds the configured session limit")
+        if not isinstance(download_files, tuple) or len(download_files) > 50:
+            raise AzureSessionError("download_files must be a tuple containing at most 50 names")
+        for filename in download_files:
+            _validate_filename(filename)
         try:
-            for filename, content in (files or {}).items():
+            for filename, content in files.items():
                 self.upload_file(session_id, filename, content)
             execution = self.execute_code(
                 session_id, code, timeout_seconds=timeout_seconds
