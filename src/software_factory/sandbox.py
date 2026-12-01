@@ -653,6 +653,9 @@ def attest_report_file(
     if private_file.is_symlink() or private_file.parent.resolve() != private_file.parent or not private_file.is_file() or private_file.stat().st_size > 16 * 1024:
         raise SandboxProofError("private key must be a regular file no larger than 16 KiB")
     private_info = private_file.stat()
+    private_parent_info = private_file.parent.stat()
+    if stat.S_IMODE(private_parent_info.st_mode) & 0o022:
+        raise SandboxProofError("private key parent directory must not be group/world writable")
     if stat.S_IMODE(private_info.st_mode) & 0o077:
         raise SandboxProofError("private key file permissions must be 0600 or stricter")
     if hasattr(os, "geteuid") and private_info.st_uid != os.geteuid():
