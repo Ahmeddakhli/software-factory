@@ -425,3 +425,64 @@ def test_schema_v1_work_items_are_preserved_by_v2_migration(tmp_path):
         assert [item["version"] for item in versions] == [1, 2]
     finally:
         migrated.close()
+
+
+
+def test_blocked_work_item_can_resume_at_an_explicit_workflow_state(tmp_path):
+    database = tmp_path / "factory.sqlite3"
+    _register(database)
+    item = _create_work(database, "alpha", "Resume blocked task")
+
+    blocked = service.transition_work_item(
+        database,
+        work_item_id=item["work_item_id"],
+        target_status="Blocked",
+        expected_version=0,
+        reason="Waiting for project input",
+    )
+    resumed = service.transition_work_item(
+        database,
+        work_item_id=item["work_item_id"],
+        target_status="Clarifying",
+        expected_version=blocked["version"],
+    )
+
+    assert blocked["status"] == "Blocked"
+    assert resumed["from_status"] == "Blocked"
+    assert resumed["status"] == "Clarifying"
+    assert resumed["version"] == 2
+
+
+def test_concurrent_work_item_transitions_allow_only_one_version_winner(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    database = tmp_path / "factory.sqlite3"
+    _register(database)
+    item = _create_work(database, "alpha", "Concurrent state change")
+    start = Barrier(2)
+
+    def transition(target):
+        start.wait(timeout=5)
+        try:
+            return service.transition_work_item(
+                database,
+                work_item_id=item["work_item_id"],
+                target_status=target,
+                expected_version=0,
+            )
+        except ValueError as error:
+            return error
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        results = list(executor.map(transition, ["Clarifying", "Blocked"]))
+
+    successes = [result for result in results if isinstance(result, dict)]
+    failures = [result for result in results if isinstance(result, ValueError)]
+    assert len(successes) == 1
+    assert len(failures) == 1
+    assert "version conflict" in str(failures[0]).lower()
+
+    current = service.list_work_items(database, project_id="alpha")[0]
+    assert current["version"] == 1
+    assert current["status"] in {"Clarifying", "Blocked"}
