@@ -213,7 +213,7 @@ def test_claim_renew_and_finish_requires_current_lease_token(tmp_path):
 
     stored = dispatch_store.get_dispatch_attempt(database, attempt_id=created["attempt_id"])
     assert stored["status"] == "Succeeded"
-    assert stored["lease_token_hash"] if "lease_token_hash" in stored else True
+    assert "lease_token_hash" not in stored
     with pytest.raises(ValueError, match="not running"):
         dispatch_store.finish_dispatch_attempt(
             database,
