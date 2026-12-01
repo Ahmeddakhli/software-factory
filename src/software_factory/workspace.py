@@ -133,12 +133,17 @@ class WorkspaceSnapshotBuilder:
         return None
 
     @staticmethod
-    def _read_regular_file(path: Path, expected: os.stat_result, max_bytes: int) -> bytes:
-        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    def _read_regular_file_at(
+        directory_fd: int,
+        name: str,
+        expected: os.stat_result,
+        max_bytes: int,
+    ) -> bytes:
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
         try:
-            descriptor = os.open(path, flags)
+            descriptor = os.open(name, flags, dir_fd=directory_fd)
         except OSError as error:
-            raise WorkspaceSnapshotError(f"cannot safely open workspace file: {path.name}") from error
+            raise WorkspaceSnapshotError("cannot safely open workspace file") from error
         try:
             before = os.fstat(descriptor)
             if not stat.S_ISREG(before.st_mode):
@@ -164,42 +169,74 @@ class WorkspaceSnapshotBuilder:
             os.close(descriptor)
 
     def build(self, root: str | Path) -> WorkspaceSnapshot:
-        root_path = Path(root).expanduser()
+        if os.name != "posix" or not hasattr(os, "O_NOFOLLOW") or not os.supports_dir_fd:
+            raise WorkspaceSnapshotError("secure workspace snapshots require POSIX dir_fd and O_NOFOLLOW support")
+        raw_root = Path(root).expanduser()
         try:
-            root_stat = root_path.lstat()
+            absolute_root = Path(os.path.abspath(raw_root))
+            resolved_root = raw_root.resolve(strict=True)
+            root_stat = absolute_root.lstat()
         except OSError as error:
             raise WorkspaceSnapshotError("workspace root is missing or inaccessible") from error
+        if absolute_root != resolved_root:
+            raise WorkspaceSnapshotError("workspace root path must not traverse symbolic links")
         if stat.S_ISLNK(root_stat.st_mode) or not stat.S_ISDIR(root_stat.st_mode):
             raise WorkspaceSnapshotError("workspace root must be a real directory, not a symlink")
 
-        root_path = root_path.resolve(strict=True)
-        entries: list[tuple[str, Path, os.stat_result]] = []
+        directory_flags = (
+            os.O_RDONLY
+            | getattr(os, "O_DIRECTORY", 0)
+            | os.O_NOFOLLOW
+            | getattr(os, "O_CLOEXEC", 0)
+        )
+        try:
+            root_fd = os.open(absolute_root, directory_flags)
+        except OSError as error:
+            raise WorkspaceSnapshotError("workspace root cannot be opened without following symlinks") from error
+
+        entries: list[tuple[str, bytes, int]] = []
         excluded_reasons: Counter[str] = Counter()
         total_bytes = 0
 
-        def walk(directory: Path, prefix: str = "") -> None:
+        def walk(directory_fd: int, prefix: str = "") -> None:
             nonlocal total_bytes
             try:
-                with os.scandir(directory) as scan:
+                with os.scandir(directory_fd) as scan:
                     children = sorted(list(scan), key=lambda item: item.name)
             except OSError as error:
-                raise WorkspaceSnapshotError("workspace directory cannot be read") from error
+                raise WorkspaceSnapshotError("workspace directory cannot be read safely") from error
+
             for child in children:
                 relative = f"{prefix}/{child.name}" if prefix else child.name
                 if _CONTROL_CHARS.search(relative) or "\\" in relative:
                     raise WorkspaceSnapshotError("workspace contains an unsafe path")
                 if relative.startswith(_RESERVED_PREFIX) or relative == "__software_factory__":
                     raise WorkspaceSnapshotError("workspace uses the reserved __software_factory__ path")
-                if child.is_symlink():
-                    raise WorkspaceSnapshotError(f"workspace symlink is not accepted: {relative}")
-                metadata = child.stat(follow_symlinks=False)
+                try:
+                    if child.is_symlink():
+                        raise WorkspaceSnapshotError(f"workspace symlink is not accepted: {relative}")
+                    metadata = child.stat(follow_symlinks=False)
+                except OSError as error:
+                    raise WorkspaceSnapshotError("workspace entry changed during discovery") from error
+
                 if stat.S_ISDIR(metadata.st_mode):
                     reason = self._exclude_reason(relative, is_directory=True)
                     if reason:
                         excluded_reasons[reason] += 1
                         continue
-                    walk(Path(child.path), relative)
+                    try:
+                        child_fd = os.open(child.name, directory_flags, dir_fd=directory_fd)
+                    except OSError as error:
+                        raise WorkspaceSnapshotError(f"workspace directory changed or became a symlink: {relative}") from error
+                    try:
+                        opened = os.fstat(child_fd)
+                        if not stat.S_ISDIR(opened.st_mode) or (opened.st_dev, opened.st_ino) != (metadata.st_dev, metadata.st_ino):
+                            raise WorkspaceSnapshotError("workspace directory changed during snapshot discovery")
+                        walk(child_fd, relative)
+                    finally:
+                        os.close(child_fd)
                     continue
+
                 if not stat.S_ISREG(metadata.st_mode):
                     raise WorkspaceSnapshotError(f"workspace contains a non-regular file: {relative}")
                 reason = self._exclude_reason(relative, is_directory=False)
@@ -210,27 +247,38 @@ class WorkspaceSnapshotBuilder:
                     raise WorkspaceSnapshotError(f"workspace hardlink is not accepted: {relative}")
                 if metadata.st_size > self.max_file_bytes:
                     raise WorkspaceSnapshotError(f"workspace file exceeds per-file limit: {relative}")
-                total_bytes += metadata.st_size
-                if total_bytes > self.max_total_bytes:
+                if total_bytes + metadata.st_size > self.max_total_bytes:
                     raise WorkspaceSnapshotError("workspace exceeds total uncompressed size limit")
-                entries.append((relative, Path(child.path), metadata))
+                content = self._read_regular_file_at(
+                    directory_fd, child.name, metadata, self.max_file_bytes
+                )
+                total_bytes += len(content)
+                mode = 0o755 if metadata.st_mode & 0o111 else 0o644
+                entries.append((relative, content, mode))
                 if len(entries) > self.max_files:
                     raise WorkspaceSnapshotError("workspace exceeds maximum file count")
 
-        walk(root_path)
+        try:
+            opened_root = os.fstat(root_fd)
+            if (opened_root.st_dev, opened_root.st_ino) != (root_stat.st_dev, root_stat.st_ino):
+                raise WorkspaceSnapshotError("workspace root changed during snapshot initialization")
+            walk(root_fd)
+        finally:
+            os.close(root_fd)
+
         if not entries and not excluded_reasons:
             raise WorkspaceSnapshotError("workspace is empty")
 
         manifest_files = []
-        file_contents: list[tuple[str, bytes, int]] = []
-        for relative, path, metadata in entries:
-            content = self._read_regular_file(path, metadata, self.max_file_bytes)
-            digest = hashlib.sha256(content).hexdigest()
-            mode = 0o755 if metadata.st_mode & 0o111 else 0o644
+        for relative, content, mode in entries:
             manifest_files.append(
-                {"path": relative, "sha256": digest, "size_bytes": len(content), "mode": mode}
+                {
+                    "path": relative,
+                    "sha256": hashlib.sha256(content).hexdigest(),
+                    "size_bytes": len(content),
+                    "mode": mode,
+                }
             )
-            file_contents.append((relative, content, mode))
 
         manifest = {
             "schema_version": 1,
@@ -249,7 +297,7 @@ class WorkspaceSnapshotBuilder:
         buffer = io.BytesIO()
         try:
             with tarfile.open(fileobj=buffer, mode="w", format=tarfile.PAX_FORMAT) as archive:
-                for relative, content, mode in file_contents:
+                for relative, content, mode in entries:
                     info = tarfile.TarInfo(relative)
                     info.size = len(content)
                     info.mode = mode
