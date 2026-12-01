@@ -178,11 +178,11 @@ def test_fixture_verification_does_not_open_trusted_delivery_gate(tmp_path):
 def test_verification_requires_succeeded_attempt(tmp_path):
     database = tmp_path / "factory.sqlite3"
     item, attempt = make_succeeded_attempt(database)
-    dispatch_store.cancel_dispatch_attempt(
-        database,
-        attempt_id=attempt["attempt_id"],
-        reason="cancel after fixture setup",
-    )
+    with session(database) as connection:
+        connection.execute(
+            "UPDATE dispatch_attempts SET status = 'Failed' WHERE attempt_id = ?",
+            (attempt["attempt_id"],),
+        )
     with pytest.raises(ValueError, match="Succeeded dispatch attempt"):
         record_fixture_verification(
             database,
