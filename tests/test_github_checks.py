@@ -176,3 +176,45 @@ def test_github_actions_checks_runtime_rejects_non_200_api_responses():
     ])
     with pytest.raises(GitHubChecksError, match="HTTP 403"):
         runtime.execute(contract())
+
+
+def test_github_checks_cli_uses_checks_only_token_and_returns_verification_result(
+    monkeypatch, capsys
+):
+    from software_factory import cli
+    from software_factory.runtime import ExecutionResult
+
+    seen = {}
+    monkeypatch.setattr(
+        cli.GitHubAppInstallationTokenProvider,
+        "from_environment",
+        classmethod(lambda cls, **kwargs: seen.setdefault("permissions", kwargs["requested_permissions"]) or object()),
+    )
+
+    class FakeRuntime:
+        def __init__(self, token_provider, *, allowed_repositories, timeout_seconds, poll_interval_seconds):
+            seen["allowlist"] = allowed_repositories
+            seen["timeout"] = timeout_seconds
+            seen["interval"] = poll_interval_seconds
+
+        def execute(self, contract):
+            seen["contract"] = contract
+            return ExecutionResult(0, stdout="checks passed", stderr="")
+
+    monkeypatch.setattr(cli, "GitHubActionsChecksRuntime", FakeRuntime)
+    result = cli.main([
+        "github", "checks",
+        "--repository", "Ahmeddakhli/TransitX",
+        "--commit", COMMIT,
+        "--required-check", "CI",
+        "--required-check", "PHPUnit",
+        "--allowed-repository", "Ahmeddakhli/TransitX",
+    ])
+
+    assert result == 0
+    output = json.loads(capsys.readouterr().out)
+    assert output["exit_code"] == 0
+    assert output["project_code_executed_by_factory"] is False
+    assert seen["permissions"] == {"checks": "read"}
+    assert seen["allowlist"] == {"Ahmeddakhli/TransitX"}
+    assert seen["contract"]["required_checks"] == ["CI", "PHPUnit"]
