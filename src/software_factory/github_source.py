@@ -7,11 +7,16 @@ with `git archive` before the secret-filtered snapshot builder runs.
 from __future__ import annotations
 
 import base64
+import json
 import os
 import re
 import shutil
 import subprocess
 import tarfile
+import threading
+import time
+import urllib.error
+import urllib.request
 from collections import Counter
 import tempfile
 from dataclasses import dataclass
@@ -40,6 +45,195 @@ class GitHubInstallationTokenProvider(Protocol):
 
     def get_token(self, repository: str) -> str:
         """Return a short-lived read-only installation token for owner/repo."""
+
+
+@dataclass(frozen=True)
+class GitHubHttpResponse:
+    status: int
+    headers: dict[str, str]
+    body: bytes
+
+
+class GitHubApiTransport(Protocol):
+    def post(self, url: str, *, headers: dict[str, str], body: bytes, timeout: int) -> GitHubHttpResponse:
+        """Make one HTTPS POST without following redirects."""
+
+
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+class UrllibGitHubApiTransport:
+    """Small HTTPS transport that never forwards App JWTs through redirects."""
+
+    def post(self, url: str, *, headers: dict[str, str], body: bytes, timeout: int) -> GitHubHttpResponse:
+        request = urllib.request.Request(url, data=body, headers=headers, method="POST")
+        opener = urllib.request.build_opener(_NoRedirectHandler())
+        try:
+            response = opener.open(request, timeout=timeout)
+        except urllib.error.HTTPError as error:
+            response = error
+        except urllib.error.URLError as error:
+            raise GitHubSourceError("GitHub App token endpoint is unavailable") from error
+        with response:
+            payload = response.read(1024 * 1024 + 1)
+            if len(payload) > 1024 * 1024:
+                raise GitHubSourceError("GitHub App token response exceeds size limit")
+            return GitHubHttpResponse(
+                status=response.code,
+                headers={key.lower(): value for key, value in response.headers.items()},
+                body=payload,
+            )
+
+
+class GitHubAppInstallationTokenProvider:
+    """Mint short-lived, repository-scoped, read-only GitHub App installation tokens."""
+
+    def __init__(
+        self,
+        *,
+        app_id: str,
+        installation_id: int,
+        private_key_pem: str | bytes,
+        transport: GitHubApiTransport | None = None,
+        timeout_seconds: int = 15,
+        clock=time.time,
+    ):
+        if not isinstance(app_id, str) or not app_id.isdigit():
+            raise GitHubSourceError("GitHub App ID must be numeric")
+        if type(installation_id) is not int or installation_id < 1:
+            raise GitHubSourceError("GitHub App installation ID must be a positive integer")
+        if type(timeout_seconds) is not int or not 1 <= timeout_seconds <= 60:
+            raise GitHubSourceError("GitHub App token timeout must be between 1 and 60 seconds")
+        if isinstance(private_key_pem, str):
+            private_key_pem = private_key_pem.replace("\\n", "\n").encode("utf-8")
+        if not isinstance(private_key_pem, bytes) or not 100 <= len(private_key_pem) <= 64 * 1024:
+            raise GitHubSourceError("GitHub App private key PEM is missing or invalid")
+
+        try:
+            from cryptography.hazmat.primitives import hashes, serialization
+            from cryptography.hazmat.primitives.asymmetric import padding, rsa
+
+            private_key = serialization.load_pem_private_key(private_key_pem, password=None)
+            if not isinstance(private_key, rsa.RSAPrivateKey):
+                raise GitHubSourceError("GitHub App private key must be RSA")
+        except ImportError as error:
+            raise GitHubSourceError("install the Software Factory security extra to use GitHub App authentication") from error
+        except (TypeError, ValueError) as error:
+            raise GitHubSourceError("GitHub App private key PEM could not be loaded") from error
+
+        self.app_id = app_id
+        self.installation_id = installation_id
+        self._private_key = private_key
+        self._hashes = hashes
+        self._padding = padding
+        self.transport = transport or UrllibGitHubApiTransport()
+        self.timeout_seconds = timeout_seconds
+        self.clock = clock
+        self._cache: dict[str, tuple[str, float]] = {}
+        self._lock = threading.Lock()
+
+    @classmethod
+    def from_environment(cls, *, transport: GitHubApiTransport | None = None):
+        app_id = os.environ.get("SOFTWARE_FACTORY_GITHUB_APP_ID", "")
+        installation = os.environ.get("SOFTWARE_FACTORY_GITHUB_APP_INSTALLATION_ID", "")
+        private_key = os.environ.get("SOFTWARE_FACTORY_GITHUB_APP_PRIVATE_KEY_PEM", "")
+        try:
+            installation_id = int(installation)
+        except (TypeError, ValueError) as error:
+            raise GitHubSourceError("SOFTWARE_FACTORY_GITHUB_APP_INSTALLATION_ID is missing or invalid") from error
+        if not private_key:
+            raise GitHubSourceError("SOFTWARE_FACTORY_GITHUB_APP_PRIVATE_KEY_PEM is missing")
+        return cls(
+            app_id=app_id,
+            installation_id=installation_id,
+            private_key_pem=private_key,
+            transport=transport,
+        )
+
+    @staticmethod
+    def _b64url(value: bytes) -> str:
+        return base64.urlsafe_b64encode(value).rstrip(b"=").decode("ascii")
+
+    def _app_jwt(self) -> str:
+        now = int(self.clock())
+        header = self._b64url(json.dumps({"alg": "RS256", "typ": "JWT"}, separators=(",", ":")).encode())
+        payload = self._b64url(json.dumps(
+            {"iat": now - 60, "exp": now + 540, "iss": self.app_id},
+            separators=(",", ":"),
+        ).encode())
+        signing_input = f"{header}.{payload}".encode("ascii")
+        signature = self._private_key.sign(
+            signing_input,
+            self._padding.PKCS1v15(),
+            self._hashes.SHA256(),
+        )
+        return f"{header}.{payload}.{self._b64url(signature)}"
+
+    def get_token(self, repository: str) -> str:
+        slug = normalize_github_repository(repository)
+        now = float(self.clock())
+        with self._lock:
+            cached = self._cache.get(slug.lower())
+            if cached and cached[1] - now > 60:
+                return cached[0]
+
+            jwt_token = self._app_jwt()
+            repository_name = slug.split("/", 1)[1]
+            request_body = json.dumps(
+                {
+                    "repositories": [repository_name],
+                    "permissions": {"contents": "read", "metadata": "read"},
+                },
+                separators=(",", ":"),
+            ).encode("utf-8")
+            response = self.transport.post(
+                f"https://api.github.com/app/installations/{self.installation_id}/access_tokens",
+                headers={
+                    "Authorization": f"Bearer {jwt_token}",
+                    "Accept": "application/vnd.github+json",
+                    "X-GitHub-Api-Version": "2022-11-28",
+                    "Content-Type": "application/json",
+                    "User-Agent": "software-factory",
+                },
+                body=request_body,
+                timeout=self.timeout_seconds,
+            )
+            if response.status != 201:
+                raise GitHubSourceError("GitHub App installation token request was rejected")
+            try:
+                payload = json.loads(response.body.decode("utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError) as error:
+                raise GitHubSourceError("GitHub App token response is invalid JSON") from error
+
+            token = payload.get("token") if isinstance(payload, dict) else None
+            expires_at = payload.get("expires_at") if isinstance(payload, dict) else None
+            permissions = payload.get("permissions") if isinstance(payload, dict) else None
+            if (
+                not isinstance(token, str)
+                or not token.startswith("ghs_")
+                or len(token) > 1024
+                or any(char in token for char in "\r\n\x00")
+            ):
+                raise GitHubSourceError("GitHub returned an invalid installation token")
+            if (
+                not isinstance(permissions, dict)
+                or permissions.get("contents") != "read"
+                or permissions.get("metadata") != "read"
+                or any(value not in {"read"} for value in permissions.values())
+            ):
+                raise GitHubSourceError("GitHub installation token does not have the required read-only permissions")
+            if not isinstance(expires_at, str):
+                raise GitHubSourceError("GitHub installation token expiry is missing")
+            try:
+                expiry = time.mktime(time.strptime(expires_at, "%Y-%m-%dT%H:%M:%SZ"))
+            except ValueError as error:
+                raise GitHubSourceError("GitHub installation token expiry is invalid") from error
+            if expiry <= now + 60:
+                raise GitHubSourceError("GitHub installation token expires too soon")
+            self._cache[slug.lower()] = (token, expiry)
+            return token
 
 
 @dataclass(frozen=True)
