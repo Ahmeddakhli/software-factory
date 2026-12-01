@@ -302,16 +302,24 @@ _APPROVAL_DIGEST = re.compile(r"^[0-9a-f]{64}$")
 def _approval_scope(scope: dict[str, Any], *, project_id: str, work_item_id: str) -> str:
     if not isinstance(scope, dict) or not scope:
         raise ValueError("approval scope must be a non-empty object")
+    if len(scope) > 32:
+        raise ValueError("approval scope may contain at most 32 entries")
     normalized: dict[str, str] = {}
     for key, value in scope.items():
         if not isinstance(key, str) or not key.strip():
             raise ValueError("approval scope keys must be non-empty strings")
         cleaned_key = key.strip()
+        if len(cleaned_key) > 64:
+            raise ValueError("approval scope keys must be at most 64 characters")
+        if cleaned_key in normalized:
+            raise ValueError(f"duplicate normalized scope key: {cleaned_key}")
         if any(part in cleaned_key.lower() for part in ("secret", "token", "password", "credential", "api_key")):
             raise ValueError("approval scope must not contain secret-related fields")
         if not isinstance(value, str) or not value.strip():
             raise ValueError(f"approval scope value for {cleaned_key} must be a non-empty string")
         cleaned_value = value.strip()
+        if len(cleaned_value) > 512:
+            raise ValueError(f"approval scope value for {cleaned_key} exceeds 512 characters")
         if cleaned_value in {"*", "all", "**"}:
             raise ValueError("wildcard approval scopes are not allowed")
         normalized[cleaned_key] = cleaned_value
@@ -348,11 +356,13 @@ def request_approval(
     with session(database_path) as connection:
         connection.execute("BEGIN IMMEDIATE")
         work_item = connection.execute(
-            "SELECT project_id FROM work_items WHERE work_item_id = ?",
+            "SELECT project_id, status FROM work_items WHERE work_item_id = ?",
             (work_item_id,),
         ).fetchone()
         if work_item is None:
             raise ValueError(f"Unknown WorkItem: {work_item_id}")
+        if work_item["status"] in {"Completed", "Cancelled"}:
+            raise ValueError(f"Cannot request approval for terminal WorkItem: {work_item['status']}")
         scope_json = _approval_scope(
             scope,
             project_id=work_item["project_id"],
