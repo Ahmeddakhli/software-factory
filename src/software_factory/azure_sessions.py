@@ -436,6 +436,7 @@ def azure_session_status() -> dict[str, Any]:
         "max_concurrent_sessions": 1,
         "runtime_supervisor_integration": "disabled",
         "arm_pool_verification_cli": "available_as_azure_session_verify_pool",
+        "azure_canary": "fixed_code_requires_one_session_hour_acknowledgement",
         "worker_execution_enabled": False,
         "cloud_resources_created": False,
     }
