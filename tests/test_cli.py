@@ -84,4 +84,4 @@ def test_work_item_without_acceptance_criteria_is_rejected(tmp_path, capsys):
     ])
 
     assert result == 2
-    assert "acceptance criteria" in capsys.readouterr().err.lower()
+    assert "acceptance criterion" in capsys.readouterr().err.lower()
