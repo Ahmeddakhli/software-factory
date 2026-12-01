@@ -584,7 +584,15 @@ def test_review_records_are_append_only(tmp_path):
         reviewer_id="reviewer-07",
         patch_digest="d" * 64,
         summary="Append-only test",
-        findings=[],
+        findings=[{
+            "severity": "info",
+            "category": "style",
+            "path": "src/example.py",
+            "line_start": 1,
+            "line_end": 1,
+            "title": "Informational note",
+            "description": "Fixture evidence for append-only deletion test.",
+        }],
     )
 
     with session(database) as connection:
