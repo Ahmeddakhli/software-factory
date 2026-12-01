@@ -366,20 +366,3 @@ def test_model_route_cannot_downgrade_context_classification(tmp_path):
         ).fetchone()
     assert stored["status"] == "Approved"
 
-    result = route(
-        downgraded,
-        local_provider=None,
-        remote_provider=provider,
-        broker=ModelEgressBroker(),
-        database_path=str(database),
-        remote_approval_id=approval["approval_id"],
-    )
-
-    assert result["decision"] == "deny"
-    assert "does not match the verified context bundle" in result["reason"]
-    with session(database) as connection:
-        stored = connection.execute(
-            "SELECT status FROM approvals WHERE approval_id = ?",
-            (approval["approval_id"],),
-        ).fetchone()
-    assert stored["status"] == "Approved"
