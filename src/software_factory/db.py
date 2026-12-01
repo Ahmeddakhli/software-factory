@@ -56,11 +56,7 @@ def _ensure_schema(connection: sqlite3.Connection) -> None:
             title TEXT NOT NULL,
             description TEXT NOT NULL,
             acceptance_criteria_json TEXT NOT NULL,
-            status TEXT NOT NULL CHECK (status IN (
-                'Created', 'Triaged', 'Ready', 'Dispatched', 'Running',
-                'Verifying', 'Reviewing', 'Delivered', 'Blocked',
-                'NeedsHumanInput', 'Failed', 'Cancelled'
-            )),
+            status TEXT NOT NULL DEFAULT 'Created' CHECK (status = 'Created'),
             created_at TEXT NOT NULL
         );
 
