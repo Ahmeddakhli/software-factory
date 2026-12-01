@@ -185,3 +185,33 @@ def test_sandbox_status_and_cli_keep_worker_execution_disabled(capsys):
     assert main(["sandbox", "status"]) == 0
     cli_status = json.loads(capsys.readouterr().out)
     assert cli_status["worker_execution_enabled"] is False
+
+
+
+def test_sandbox_validate_report_cli_never_qualifies_without_attestation(tmp_path, capsys):
+    host = collect_host_fingerprint()
+    report = report_for(host["fingerprint"])
+    report_file = tmp_path / "sandbox-proof.json"
+    report_file.write_text(
+        json.dumps(report, ensure_ascii=False, sort_keys=True),
+        encoding="utf-8",
+    )
+
+    assert main(["sandbox", "validate-report", "--file", str(report_file)]) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["valid"] is True
+    assert result["qualified"] is False
+    assert result["reason"] == "trusted_attestation_missing"
+
+
+def test_proof_report_rejects_unknown_top_level_fields():
+    host = collect_host_fingerprint()
+    report = report_for(host["fingerprint"])
+    report["execution_enabled"] = True
+    resign(report)
+
+    with pytest.raises(SandboxProofError, match="missing or unknown fields"):
+        validate_proof_report(
+            report,
+            expected_host_fingerprint=host["fingerprint"],
+        )
