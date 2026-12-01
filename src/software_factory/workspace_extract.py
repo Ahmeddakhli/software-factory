@@ -38,6 +38,7 @@ class WorkspaceExtractionResult:
     file_count: int
     uncompressed_size_bytes: int
     destination: str
+    source_revision: str | None = None
 
 
 def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -82,7 +83,7 @@ def _validate_manifest(
 ) -> tuple[list[dict[str, Any]], int]:
     if hashlib.sha256(manifest_bytes).hexdigest() != expected_manifest_digest:
         raise WorkspaceExtractionError("workspace manifest digest mismatch")
-    if not isinstance(manifest, dict) or set(manifest) != {
+    required_manifest_keys = {
         "schema_version",
         "format",
         "files",
@@ -90,6 +91,11 @@ def _validate_manifest(
         "uncompressed_size_bytes",
         "excluded_count",
         "excluded_reason_counts",
+    }
+    allowed_manifest_keys = required_manifest_keys | {"source_revision"}
+    if not isinstance(manifest, dict) or set(manifest) not in {
+        frozenset(required_manifest_keys),
+        frozenset(allowed_manifest_keys),
     }:
         raise WorkspaceExtractionError("workspace manifest has an invalid schema")
     if type(manifest["schema_version"]) is not int or manifest["schema_version"] != 1:
@@ -116,6 +122,13 @@ def _validate_manifest(
         raise WorkspaceExtractionError("workspace manifest exclusion counts are invalid")
     if sum(reasons.values()) != excluded_count:
         raise WorkspaceExtractionError("workspace manifest exclusion counts do not reconcile")
+
+    source_revision = manifest.get("source_revision")
+    if "source_revision" in manifest and (
+        not isinstance(source_revision, str)
+        or not re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", source_revision)
+    ):
+        raise WorkspaceExtractionError("workspace manifest source_revision is invalid")
 
     normalized: list[dict[str, Any]] = []
     seen: set[str] = set()
@@ -146,7 +159,7 @@ def _validate_manifest(
         raise WorkspaceExtractionError("workspace manifest paths are not in canonical order")
     if total != declared_total:
         raise WorkspaceExtractionError("workspace manifest uncompressed size mismatch")
-    return normalized, total
+    return normalized, total, source_revision
 
 
 def _open_absolute_directory(path: Path) -> int:
@@ -271,7 +284,7 @@ def safe_extract_workspace_archive(
             except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as error:
                 raise WorkspaceExtractionError("workspace manifest is invalid JSON") from error
 
-            entries, total = _validate_manifest(
+            entries, total, source_revision = _validate_manifest(
                 manifest,
                 expected_manifest_digest=expected_manifest_digest,
                 manifest_bytes=manifest_bytes,
@@ -377,4 +390,5 @@ def safe_extract_workspace_archive(
         file_count=len(extracted),
         uncompressed_size_bytes=total,
         destination=str(target),
+        source_revision=source_revision,
     )
