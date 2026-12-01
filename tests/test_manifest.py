@@ -35,6 +35,30 @@ def test_valid_empty_repository_manifest_preserves_unknowns():
     assert result["discovery"]["source_state"] == "empty"
 
 
+def test_manifest_rejects_boolean_schema_version():
+    data = valid_manifest()
+    data["schema_version"] = True
+
+    with pytest.raises(ManifestError, match="unsupported schema_version"):
+        validate_manifest(data)
+
+
+def test_manifest_rejects_non_string_enum_values():
+    data = valid_manifest()
+    data["repository"]["visibility"] = []
+
+    with pytest.raises(ManifestError, match="visibility must be"):
+        validate_manifest(data)
+
+
+def test_manifest_rejects_windows_drive_paths():
+    data = valid_manifest()
+    data["workspace"]["root"] = "C:/workspace"
+
+    with pytest.raises(ManifestError, match="relative POSIX path"):
+        validate_manifest(data)
+
+
 def test_manifest_rejects_unknown_fields():
     data = valid_manifest()
     data["run_this"] = "echo unsafe"
