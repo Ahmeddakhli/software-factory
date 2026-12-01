@@ -446,13 +446,9 @@ def _ensure_private_directory(path: Path) -> None:
 
 
 def _assert_outside_git_workspace(path: Path) -> None:
-    current = Path.cwd().resolve()
-    repo_root = next(
-        (parent for parent in (current, *current.parents) if (parent / ".git").exists()),
-        None,
-    )
-    if repo_root is not None and path.resolve().is_relative_to(repo_root.resolve()):
-        raise SandboxProofError("attestor keys and trust stores must be outside the Git workspace")
+    resolved = path.resolve()
+    if any((parent / ".git").exists() for parent in resolved.parents):
+        raise SandboxProofError("attestor keys and trust stores must be outside every Git workspace")
 
 
 def _atomic_private_write(path: Path, content: bytes) -> None:
