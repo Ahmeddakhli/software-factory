@@ -5,7 +5,12 @@ from types import SimpleNamespace
 
 import pytest
 
-from software_factory.aca_sandbox_canary import AcaSandboxGACanary, AcaSandboxCanaryError
+from software_factory.aca_sandbox_canary import (
+    AcaSandboxGACanary,
+    AcaSandboxCanaryError,
+    AcaSandboxGroupSnapshotVerifier,
+    verify_aca_sandbox_group_snapshot,
+)
 from software_factory.aca_sandbox_plan import SandboxCostRates, build_aca_sandbox_plan
 from software_factory.artifacts import ArtifactStore
 from software_factory.sandbox import REQUIRED_CHECKS
@@ -167,14 +172,19 @@ def canary(tmp_path, client):
     return AcaSandboxGACanary(
         group_client=client,
         egress_policy_factory=lambda **kwargs: SimpleNamespace(**kwargs),
-        group_policy_verifier=lambda plan: {
-            "verified": True,
-            "region": plan["region"],
-            "network": plan["network"],
-            "identity": plan["identity"],
-            "persistence": plan["persistence"],
-            "policy_digest": "b" * 64,
-        },
+        group_policy_verifier=AcaSandboxGroupSnapshotVerifier(
+            lambda: {
+                "resource_id": "/subscriptions/sub/resourceGroups/rg/providers/Microsoft.App/sandboxGroups/factory",
+                "location": "uaenorth",
+                "provisioning_state": "Succeeded",
+                "identity": None,
+                "max_sandbox_count": 1,
+                "default_timeout_seconds": 120,
+                "vnet_connections": [],
+                "existing_sandboxes": [],
+            },
+            expected_resource_id="/subscriptions/sub/resourceGroups/rg/providers/Microsoft.App/sandboxGroups/factory",
+        ),
         image_attestation_verifier=lambda reference, digest: {
             "verified": True,
             "subject_digest": digest,
@@ -362,3 +372,34 @@ def test_aca_canary_refuses_evidence_that_contains_secrets(tmp_path):
     with pytest.raises(AcaSandboxCanaryError, match="sensitive field"):
         run(instance)
     assert client.events == []
+
+
+def test_group_snapshot_verifier_rejects_identity_vnet_and_existing_sandboxes():
+    plan_value = make_plan()
+    base = {
+        "resource_id": "/subscriptions/sub/resourceGroups/rg/providers/Microsoft.App/sandboxGroups/factory",
+        "location": "uaenorth",
+        "provisioning_state": "Succeeded",
+        "identity": None,
+        "max_sandbox_count": 1,
+        "default_timeout_seconds": 120,
+        "vnet_connections": [],
+        "existing_sandboxes": [],
+    }
+    assert verify_aca_sandbox_group_snapshot(
+        base, plan_value, expected_resource_id=base["resource_id"]
+    )["verified"] is True
+
+    for field, value in [
+        ("identity", {"type": "SystemAssigned"}),
+        ("vnet_connections", [{"name": "unexpected-vnet"}]),
+        ("existing_sandboxes", [{"id": "already-running"}]),
+        ("max_sandbox_count", 2),
+        ("location", "francecentral"),
+    ]:
+        altered = dict(base)
+        altered[field] = value
+        with pytest.raises(AcaSandboxCanaryError):
+            verify_aca_sandbox_group_snapshot(
+                altered, plan_value, expected_resource_id=base["resource_id"]
+            )
