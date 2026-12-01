@@ -40,5 +40,6 @@ def coordinator_status() -> dict[str, Any]:
         "runtime": "fixture_only",
         "real_worker_execution": "disabled",
         "automatic_retry": False,
-        "parallel_workers_enabled": False,
+        "parallel_workers_spawned_automatically": False,
+        "global_worker_concurrency_limit": "not_enforced",
     }
