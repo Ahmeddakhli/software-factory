@@ -27,7 +27,7 @@ _DEFAULT_EXCLUDED_DIRS = frozenset(
         "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache",
         ".tox", ".nox", ".next", ".turbo", ".terraform",
         "dist", "build", "coverage", "target",
-        ".ssh", ".aws", ".azure", ".kube", ".gnupg",
+        ".ssh", ".aws", ".azure", ".kube", ".gnupg", ".docker",
         "secrets",
     }
 )
@@ -35,10 +35,12 @@ _EXCLUDED_FILE_NAMES = frozenset(
     {
         ".ds_store", "id_rsa", "id_ed25519", "credentials",
         "credentials.json", "secrets.json", "service-account.json",
+        ".npmrc", ".pypirc", ".netrc", ".git-credentials",
+        "auth.json", "local.settings.json",
     }
 )
 _EXCLUDED_SUFFIXES = frozenset(
-    {".pem", ".key", ".p12", ".pfx", ".keystore", ".jks", ".sqlite", ".sqlite3", ".db", ".log"}
+    {".pem", ".key", ".p12", ".pfx", ".keystore", ".jks", ".sqlite", ".sqlite3", ".db", ".log", ".tfstate", ".secret", ".env"}
 )
 _RESERVED_PREFIX = "__software_factory__/"
 _CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f]")
@@ -118,10 +120,10 @@ class WorkspaceSnapshotBuilder:
         lower_parts = tuple(part.lower() for part in parts)
         if any(part in _DEFAULT_EXCLUDED_DIRS for part in lower_parts):
             return "generated_or_credential_directory"
-        if any(part.startswith(".env") for part in lower_parts):
+        if any(part.startswith(".env") or part.endswith(".env") for part in lower_parts):
             return "environment_file"
         name = lower_parts[-1]
-        if name in _EXCLUDED_FILE_NAMES:
+        if name in _EXCLUDED_FILE_NAMES or name.startswith("credentials.") or name.startswith("secret."):
             return "credential_or_secret_file"
         if not is_directory and Path(name).suffix.lower() in _EXCLUDED_SUFFIXES:
             return "sensitive_or_generated_file"
@@ -178,11 +180,10 @@ class WorkspaceSnapshotBuilder:
         def walk(directory: Path, prefix: str = "") -> None:
             nonlocal total_bytes
             try:
-                children = sorted(os.scandir(directory), key=lambda item: item.name)
+                with os.scandir(directory) as scan:
+                    children = sorted(list(scan), key=lambda item: item.name)
             except OSError as error:
                 raise WorkspaceSnapshotError("workspace directory cannot be read") from error
-            with os.scandir(directory) as scan:
-                children = sorted(list(scan), key=lambda item: item.name)
             for child in children:
                 relative = f"{prefix}/{child.name}" if prefix else child.name
                 if _CONTROL_CHARS.search(relative) or "\\" in relative:
