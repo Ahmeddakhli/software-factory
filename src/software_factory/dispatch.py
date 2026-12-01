@@ -12,6 +12,7 @@ from typing import Any
 
 _SCHEMA_VERSION = 1
 _DIGEST = re.compile(r"^[0-9a-f]{64}$")
+_SOURCE_REPOSITORY = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 _SLUG = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
 _ROLES = {"planner", "implementer", "verifier", "reviewer"}
 _TOP_LEVEL = {
