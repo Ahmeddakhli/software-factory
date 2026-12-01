@@ -274,7 +274,9 @@ def build_parser() -> argparse.ArgumentParser:
     sandbox_plan.add_argument("--storage-rate", required=True, help="Current regional USD per GiB-month")
     sandbox_plan.add_argument("--image-storage-gib", required=True)
     sandbox_plan.add_argument("--image-retention-hours", type=int, default=1)
-    sandbox_plan.add_argument("--max-cost-usd", required=True, help="Explicit maximum pilot spend in USD")
+    sandbox_plan.add_argument("--max-cost-usd", required=True, help="Explicit planning ceiling in USD; not a provider-enforced spend cap")
+    sandbox_plan.add_argument("--pricing-source-url", required=True, help="HTTPS Microsoft Azure pricing/documentation source")
+    sandbox_plan.add_argument("--pricing-checked-on", required=True, help="Pricing verification date in YYYY-MM-DD format")
 
     tool = commands.add_parser("tool", help="Inspect Tool Gateway capability enforcement")
     tool_commands = tool.add_subparsers(dest="tool_command", required=True)
@@ -669,6 +671,8 @@ def main(argv: list[str] | None = None) -> int:
                 image_storage_gib=args.image_storage_gib,
                 image_retention_hours=args.image_retention_hours,
                 max_cost_usd=args.max_cost_usd,
+                pricing_source_url=args.pricing_source_url,
+                pricing_checked_on=args.pricing_checked_on,
             )
             print(json.dumps(result, ensure_ascii=False, indent=2))
             return 0
