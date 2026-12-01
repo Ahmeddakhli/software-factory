@@ -125,3 +125,40 @@ def test_project_manifest_validation_reports_invalid_file(tmp_path, capsys):
 
     assert main(["project", "validate-manifest", "--file", str(manifest)]) == 2
     assert "missing manifest fields" in capsys.readouterr().err
+
+
+
+def test_project_diagnose_prints_json_report_for_transitx(tmp_path, capsys):
+    manifest = tmp_path / "project.json"
+    manifest.write_text(
+        """{
+          "schema_version": 1,
+          "project_id": "transitx",
+          "name": "TransitX",
+          "repository": {
+            "provider": "github",
+            "owner": "Ahmeddakhli",
+            "name": "TransitX",
+            "default_branch": "main",
+            "visibility": "public"
+          },
+          "workspace": {"root": null},
+          "stack": {"language": null, "runtime": null},
+          "commands": {"build": [], "test": [], "lint": []},
+          "policy": {
+            "network": "deny",
+            "secrets": "none",
+            "protected_paths": [".git"]
+          },
+          "discovery": {"source_state": "empty", "notes": "Repository is empty."}
+        }""",
+        encoding="utf-8",
+    )
+
+    assert main(["project", "diagnose", "--file", str(manifest)]) == 0
+    import json
+
+    report = json.loads(capsys.readouterr().out)
+    assert report["status"] == "needs_discovery"
+    assert report["execution_performed"] is False
+    assert "repository_empty" in {item["code"] for item in report["findings"]}
