@@ -16,7 +16,9 @@ Create a GitHub App and grant only:
 
 Install it only on repositories the Factory is authorized to access. Do not
 grant Actions, Administration, Workflows, Issues, Pull requests, or write
-permissions for source acquisition.
+permissions for source acquisition. If the separate GitHub Actions verification
+adapter is enabled, grant **Checks: Read-only** as well; that adapter requests a
+separate Checks-only token and never requests Checks write.
 
 The installation token provider requests a short-lived token restricted to
 the requested repository and read-only Contents/Metadata permissions. Tokens
