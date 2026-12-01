@@ -8,12 +8,15 @@ never executes project code. Its only guest command is a fixed diagnostic
 probe embedded in the Factory package.
 
 The canary creates one temporary disk image from the plan's digest-pinned OCI
-reference, creates one XS sandbox, applies deny-all egress with full traffic
-inspection, reads the policy back, runs the fixed probe, then deletes the
-sandbox and the temporary disk image. It verifies deletion through the group
-client's list operations. It does not create a resource group, sandbox group,
-role assignment, VNet, registry credential, managed identity, volume, or
-snapshot.
+reference, then creates one XS sandbox with a fixed Python sleep entrypoint.
+This overrides the image's normal Worker entrypoint, so Worker startup code
+cannot run before network restrictions are applied. The canary fetches the
+complete structured egress policy, sets HTTP Deny + Full inspection, TDS Deny,
+and TCP/UDP transport Deny with no allow rules, writes the complete policy
+back, and verifies all three sections before running the fixed diagnostic
+probe. It then deletes the sandbox and temporary disk image and verifies both
+are absent. It does not create a resource group, sandbox group, role
+assignment, VNet, registry credential, managed identity, volume, or snapshot.
 
 ## Mandatory gates
 
@@ -51,11 +54,13 @@ separately configured and read back from the sandbox. The CLI uses
 
 ## Egress and lifecycle order
 
-The canary does not upload source or execute project code. After the trusted,
-digest-verified disk image is created and the sandbox starts, the first
-control-plane mutation is to set \`default_action=Deny\`, \`traffic_inspection=Full\`,
-and an empty host-rule list. The canary reads the policy back and refuses to
-run even its diagnostic probe if the readback differs.
+The canary does not upload source or execute project code. Sandbox creation
+overrides the image entrypoint with a fixed Python sleep process. This keeps
+the image's normal Worker entrypoint from running during the short interval
+before egress policy is configured. The canary then fetches the full structured
+policy, sets HTTP (Deny + Full inspection), TDS (Deny), and transport (Deny)
+with empty rule lists, writes the complete policy back, and reads it back.
+It refuses to run even its diagnostic probe if any section differs.
 
 Cleanup is fail-closed:
 
@@ -80,8 +85,7 @@ The following checks may pass from observed canary evidence:
 
 - \`network_egress_denied\`: deny/full policy readback and all fixed outbound
   TCP probes blocked.
-- \`workspace_write_boundary\`: \`/workspace\` writable while \`/tmp\` and \`/etc\`
-  are not writable under the guest's effective execution identity.
+- workspace_write_boundary remains NotRun: guest-only writable-path probes do not establish a host-mounted workspace boundary.
 - \`resource_limits\`: sandbox CPU/memory readback matches the planned tier and
   CPU, memory, and PID cgroup limits are finite.
 - \`cleanup\`: both sandbox and temporary disk image are deleted and absent.
@@ -103,24 +107,27 @@ independent evidence and an independent reviewer's signature, validated against 
 
 ## SDK supply-chain note
 
-The Microsoft ACA Sandbox Python SDK is still distributed as a beta/pre-release
-package and its PyPI wheel currently has no provenance attestation. The
-referenced wheel is `azure-containerapps-sandbox==1.0.0b1` with SHA-256
-`fee08931e201aae54d75cc31558c66d5d7e7b15123b37c4cf074b7085f498a93`. Keep the
-SDK optional and out of the default Factory install. Install the identity
-credential dependency separately, then install the SDK with the committed
-wheel-hash lock:
+The Microsoft ACA Sandbox Python SDK is still a beta/pre-release package and
+its PyPI wheel currently has no provenance attestation. The referenced wheel
+is azure-containerapps-sandbox==1.0.0b1 with SHA-256
+fee08931e201aae54d75cc31558c66d5d7e7b15123b37c4cf074b7085f498a93.
+PyPI marks this release as requiring Python 3.13+. Keep the SDK optional and
+out of the default Factory install. The group snapshot reader uses the
+separate Azure Resource Manager client and the Microsoft.App/sandboxGroups
+API version 2026-07-01.
+
+In a separate Python 3.13+ environment, install the stable support clients,
+then install the SDK wheel without dependency resolution using the committed
+hash lock:
 
 ```bash
-pip install 'azure-identity>=1.19,<2'
-pip install --require-hashes -r requirements/aca-sandbox-sdk.lock
+pip install 'azure-identity>=1.19,<2' 'azure-mgmt-resource>=23,<27'
+pip install --no-deps --require-hashes -r requirements/aca-sandbox-sdk.lock
 ```
 
-The runtime refuses any SDK version other than `1.0.0b1`. The hash pins the
-wheel bytes but does not replace source review or provenance verification. Before
-enabling a live adapter, review the SDK source and verify the exact API
-behavior used here. Do not install a floating version in CI or
-a production worker image.
+The runtime refuses any SDK version other than 1.0.0b1. The hash pins the
+wheel bytes but does not replace source review or provenance verification.
+Do not install a floating version in CI or a production worker image.
 
 ## Current status
 
