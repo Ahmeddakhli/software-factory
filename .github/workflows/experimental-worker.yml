@@ -2,15 +2,10 @@ name: Experimental Worker Smoke
 
 on:
   push:
-    branches: [fix/experimental-runtime-enforced-limits]
-    paths:
-      - "src/software_factory/**"
-      - "scripts/experimental_worker_smoke.py"
-      - "tests/**"
-      - "pyproject.toml"
-      - ".github/workflows/experimental-worker.yml"
-  pull_request:
-    branches: [main]
+    branches:
+      - main
+      - "implementation/**"
+      - "security/**"
     paths:
       - "src/software_factory/**"
       - "scripts/experimental_worker_smoke.py"
