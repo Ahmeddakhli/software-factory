@@ -22,8 +22,6 @@ def create_dispatch_attempt(
     """Persist one validated dispatch and atomically consume its exact worker approvals."""
     contract = validate_dispatch_contract(contract_data)
     now = _now()
-    if datetime.fromisoformat(contract["expires_at"]) <= datetime.fromisoformat(now):
-        raise ValueError("dispatch contract has expired")
 
     with session(database_path) as connection:
         connection.execute("BEGIN IMMEDIATE")
@@ -35,6 +33,9 @@ def create_dispatch_attempt(
             if existing["contract_digest"] != contract["contract_digest"]:
                 raise ValueError("dispatch idempotency conflict: contract digest changed")
             return _record(existing)
+
+        if datetime.fromisoformat(contract["expires_at"]) <= datetime.fromisoformat(now):
+            raise ValueError("dispatch contract has expired")
 
         reused_attempt = connection.execute(
             "SELECT dispatch_id FROM dispatch_attempts WHERE attempt_id = ?",
