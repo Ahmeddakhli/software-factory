@@ -7,8 +7,20 @@ from threading import Barrier
 import pytest
 
 from software_factory import service
+from software_factory.artifacts import ArtifactStore
+from software_factory.workspace import WorkspaceSnapshotBuilder
 from software_factory import dispatch_store
 from software_factory.cli import main
+
+
+
+def create_workspace_snapshot(tmp_path, name, content):
+    root = tmp_path / name
+    root.mkdir()
+    (root / "app.py").write_text(content, encoding="utf-8")
+    store = ArtifactStore(tmp_path / "workspace-artifacts")
+    snapshot = WorkspaceSnapshotBuilder(store, allowed_root=tmp_path).build(root)
+    return store, snapshot.to_dispatch_descriptor()
 
 
 def build_dispatch(database, *, ready=True, scope_override=None, workspace=None):
@@ -460,16 +472,12 @@ def test_claim_after_contract_expiry_marks_attempt_expired(tmp_path, monkeypatch
 
 def test_dispatch_approval_scope_binds_exact_workspace_snapshot(tmp_path):
     database = tmp_path / "factory.sqlite3"
-    workspace = {
-        "artifact_digest": "c" * 64,
-        "manifest_digest": "d" * 64,
-        "archive_size_bytes": 4096,
-        "file_count": 3,
-        "uncompressed_size_bytes": 2048,
-    }
+    artifact_store, workspace = create_workspace_snapshot(tmp_path, "source", "print('approved')")
     item, approval, contract = build_dispatch(database, workspace=workspace)
 
-    created = dispatch_store.create_dispatch_attempt(database, contract)
+    created = dispatch_store.create_dispatch_attempt(
+        database, contract, artifact_store=artifact_store
+    )
     assert created["contract"]["workspace"] == workspace
     stored_approval = service.list_approvals(database, work_item_id=item["work_item_id"])[0]
     assert stored_approval["status"] == "Consumed"
@@ -479,13 +487,7 @@ def test_dispatch_approval_scope_binds_exact_workspace_snapshot(tmp_path):
 
 def test_dispatch_rejects_workspace_approval_scope_mismatch_without_consuming_approval(tmp_path):
     database = tmp_path / "factory.sqlite3"
-    workspace = {
-        "artifact_digest": "c" * 64,
-        "manifest_digest": "d" * 64,
-        "archive_size_bytes": 4096,
-        "file_count": 3,
-        "uncompressed_size_bytes": 2048,
-    }
+    artifact_store, workspace = create_workspace_snapshot(tmp_path, "source", "print('approved')")
     item, approval, contract = build_dispatch(
         database,
         workspace=workspace,
@@ -493,7 +495,9 @@ def test_dispatch_rejects_workspace_approval_scope_mismatch_without_consuming_ap
     )
 
     with pytest.raises(ValueError, match="scope does not match"):
-        dispatch_store.create_dispatch_attempt(database, contract)
+        dispatch_store.create_dispatch_attempt(
+            database, contract, artifact_store=artifact_store
+        )
     record = service.list_approvals(database, work_item_id=item["work_item_id"])[0]
     assert record["approval_id"] == approval["approval_id"]
     assert record["status"] == "Approved"
@@ -501,18 +505,19 @@ def test_dispatch_rejects_workspace_approval_scope_mismatch_without_consuming_ap
 
 def test_workspace_change_conflicts_with_existing_dispatch_idempotency(tmp_path):
     database = tmp_path / "factory.sqlite3"
-    workspace = {
-        "artifact_digest": "c" * 64,
-        "manifest_digest": "d" * 64,
-        "archive_size_bytes": 4096,
-        "file_count": 3,
-        "uncompressed_size_bytes": 2048,
-    }
+    artifact_store, workspace = create_workspace_snapshot(tmp_path, "source-one", "print('first')")
     _, _, contract = build_dispatch(database, workspace=workspace)
-    first = dispatch_store.create_dispatch_attempt(database, contract)
+    first = dispatch_store.create_dispatch_attempt(
+        database, contract, artifact_store=artifact_store
+    )
 
+    _, changed_workspace = create_workspace_snapshot(
+        tmp_path, "source-two", "print('different source')"
+    )
     changed = dict(contract)
-    changed["workspace"] = dict(workspace, artifact_digest="e" * 64)
+    changed["workspace"] = changed_workspace
     with pytest.raises(ValueError, match="idempotency conflict"):
-        dispatch_store.create_dispatch_attempt(database, changed)
-    assert first["contract"]["workspace"]["artifact_digest"] == "c" * 64
+        dispatch_store.create_dispatch_attempt(
+            database, changed, artifact_store=artifact_store
+        )
+    assert first["contract"]["workspace"]["artifact_digest"] == workspace["artifact_digest"]
