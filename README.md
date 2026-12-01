@@ -78,3 +78,4 @@ See [Codespaces development guide](docs/implementation/CODESPACES.md) for cost c
 See [Secure workspace snapshots](docs/implementation/WORKSPACE-SNAPSHOTS.md) for source packaging and secret-filtering boundaries.
 
 See [GitHub App Source Integration](docs/implementation/GITHUB-APP-SOURCE.md) for read-only repository acquisition and credential boundaries.
+See [GitHub Actions Verification](docs/implementation/GITHUB-ACTIONS-VERIFICATION.md) for read-only CI check observation on immutable commits.
