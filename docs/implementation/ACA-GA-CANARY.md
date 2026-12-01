@@ -41,7 +41,7 @@ the sandbox is deleted promptly. No live Azure resources are created by CI.
 
 The canary does not upload source or execute project code. After the trusted,
 digest-verified disk image is created and the sandbox starts, the first
-control-plane action is to set \`default_action=Deny\`, \`traffic_inspection=Full\`,
+control-plane mutation is to set \`default_action=Deny\`, \`traffic_inspection=Full\`,
 and an empty host-rule list. The canary reads the policy back and refuses to
 run even its diagnostic probe if the readback differs.
 
@@ -92,10 +92,13 @@ independent evidence and an owner-held attestation.
 ## SDK supply-chain note
 
 The Microsoft ACA Sandbox Python SDK is still distributed as a beta/pre-release
-package and its PyPI wheel currently has no provenance attestation. Keep the
-SDK optional and out of the default Factory install. Before enabling a live
-adapter, pin the exact version and wheel SHA-256, review the SDK source, and
-verify the API behavior used here. Do not install a floating version in CI or
+package and its PyPI wheel currently has no provenance attestation. The
+referenced wheel is `azure-containerapps-sandbox==0.1.0b4` with SHA-256
+`a4eff5ffe8ef941132b517ef768064626d0f78c4c21ebd7268d74935e1444f0a`. Keep the
+SDK optional and out of the default Factory install. The hash pins the wheel
+bytes but does not replace source review or provenance verification. Before
+enabling a live adapter, review the SDK source and verify the exact API
+behavior used here. Do not install a floating version in CI or
 a production worker image.
 
 ## Current status
