@@ -31,10 +31,12 @@ sf sandbox plan-aca \
   --storage-rate VERIFIED_USD_PER_GIB_MONTH \
   --image-storage-gib VERIFIED_IMAGE_SIZE_GIB \
   --image-retention-hours 1 \
-  --max-cost-usd APPROVED_MAX_USD
+  --max-cost-usd PLANNING_CEILING_USD \\
+  --pricing-source-url https://azure.microsoft.com/pricing/calculator/ \\
+  --pricing-checked-on YYYY-MM-DD
 ```
 
-The command rejects placeholders and invalid rates; the example is a template, not a runnable price quote.
+The command rejects placeholders and invalid rates; the example is a template, not a runnable price quote. Pricing provenance must point to an HTTPS Microsoft Azure pricing/documentation URL and have been checked within the last seven days.
 
 ## Enforced plan posture
 
@@ -45,8 +47,8 @@ The command rejects placeholders and invalid rates; the example is a template, n
 - Custom image reference pinned to an immutable digest.
 - Maximum runtime capped at 600 seconds.
 - Cost estimate must not exceed the supplied ceiling.
-- Output includes `side_effects: false` and `provisioning_authorized: false`.
+- Output includes `side_effects: false`, `provisioning_authorized: false`, and `spend_cap_enforced: false`.
 
 ## What this does not do
 
-A valid plan is not approval to provision. It is not a G-A pass, does not prove Azure's effective policy, and does not enable RuntimeSupervisor. A separate live pilot authorization must identify the maximum spend and confirm region/quota in the Azure portal. After that, the live canary must verify the actual effective egress policy, image identity, resource tier, lifecycle, cleanup, and evidence collection before any Worker execution is enabled.
+A valid plan is not approval to provision. The planning ceiling is only a threshold for the supplied compute and retained-image estimate; it is **not** a provider-enforced spending cap. The estimate excludes taxes, network charges, and any additional storage or control-plane charges. It is not a G-A pass, does not prove Azure's effective policy, and does not enable RuntimeSupervisor. A separate live pilot authorization must identify a hard operational stop condition and maximum approved spend, then confirm region/quota and current pricing in the Azure portal. After that, the live canary must verify the actual effective egress policy, image identity, resource tier, lifecycle, cleanup, and evidence collection before any Worker execution is enabled.
