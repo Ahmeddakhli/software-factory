@@ -148,6 +148,7 @@ def test_verified_attestation_requires_a_trusted_verifier_callback():
         "signer_id": "trusted-runner",
         "signature_digest": "c" * 64,
     }
+    report["qualification_status"] = "qualified"
     resign(report)
 
     without_verifier = validate_proof_report(
