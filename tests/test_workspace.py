@@ -260,3 +260,20 @@ def test_snapshot_manifest_and_tar_order_are_globally_canonical(tmp_path):
             "a/z.txt",
             "__software_factory__/manifest.json",
         ]
+
+
+def test_snapshot_exposes_bounded_dispatch_descriptor(tmp_path):
+    root = tmp_path / "project"
+    root.mkdir()
+    (root / "README.md").write_text("snapshot", encoding="utf-8")
+    snapshot_builder, _ = builder(tmp_path)
+    snapshot = snapshot_builder.build(root)
+
+    descriptor = snapshot.to_dispatch_descriptor()
+    assert descriptor == {
+        "artifact_digest": snapshot.artifact_digest,
+        "manifest_digest": snapshot.manifest_digest,
+        "archive_size_bytes": snapshot.archive_size_bytes,
+        "file_count": snapshot.file_count,
+        "uncompressed_size_bytes": snapshot.uncompressed_size_bytes,
+    }
