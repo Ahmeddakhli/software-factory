@@ -124,10 +124,12 @@ def test_github_source_provider_fetches_commit_and_filters_secrets_before_snapsh
     assert result.repository == "Ahmeddakhli/TransitX"
     assert result.commit_sha == COMMIT
     assert result.workspace.source_revision == COMMIT
+    assert result.workspace.source_repository == "Ahmeddakhli/TransitX"
     assert result.workspace.file_count == 2
     assert result.workspace.excluded_count >= 3
     descriptor = result.to_dispatch_descriptor()
     assert descriptor["source_revision"] == COMMIT
+    assert descriptor["source_repository"] == "Ahmeddakhli/TransitX"
     archive_bytes = verify_workspace_artifact(store, descriptor)
     extracted = tmp_path / "verified-workspace"
     extraction = safe_extract_workspace_archive(
@@ -136,8 +138,10 @@ def test_github_source_provider_fetches_commit_and_filters_secrets_before_snapsh
         expected_archive_digest=descriptor["artifact_digest"],
         expected_manifest_digest=descriptor["manifest_digest"],
         expected_source_revision=COMMIT,
+        expected_source_repository="Ahmeddakhli/TransitX",
     )
     assert extraction.source_revision == COMMIT
+    assert extraction.source_repository == "Ahmeddakhli/TransitX"
     assert (extracted / "README.md").is_file()
     assert (extracted / "app.py").is_file()
     assert not (extracted / ".env").exists()

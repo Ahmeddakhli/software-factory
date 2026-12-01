@@ -22,6 +22,7 @@ from software_factory.workspace_archive import WorkspaceArchiveError, open_works
 
 _DIGEST = re.compile(r"^[0-9a-f]{64}$")
 _CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f]")
+_SOURCE_REPOSITORY = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 _MANIFEST_PATH = "__software_factory__/manifest.json"
 _MAX_ARCHIVE_BYTES = 25 * 1024 * 1024
 _MAX_MANIFEST_BYTES = 4 * 1024 * 1024
@@ -42,6 +43,7 @@ class WorkspaceExtractionResult:
     uncompressed_size_bytes: int
     destination: str
     source_revision: str | None = None
+    source_repository: str | None = None
 
 
 def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -83,7 +85,7 @@ def _validate_manifest(
     max_files: int,
     max_file_bytes: int,
     max_total_bytes: int,
-) -> tuple[list[dict[str, Any]], int, str | None]:
+) -> tuple[list[dict[str, Any]], int, str | None, str | None]:
     if hashlib.sha256(manifest_bytes).hexdigest() != expected_manifest_digest:
         raise WorkspaceExtractionError("workspace manifest digest mismatch")
     required_manifest_keys = {
@@ -95,9 +97,11 @@ def _validate_manifest(
         "excluded_count",
         "excluded_reason_counts",
     }
-    allowed_manifest_keys = required_manifest_keys | {"source_revision"}
+    allowed_manifest_keys = required_manifest_keys | {"source_revision", "source_repository"}
     if not isinstance(manifest, dict) or frozenset(manifest) not in {
         frozenset(required_manifest_keys),
+        frozenset(required_manifest_keys | {"source_revision"}),
+        frozenset(required_manifest_keys | {"source_repository"}),
         frozenset(allowed_manifest_keys),
     }:
         raise WorkspaceExtractionError("workspace manifest has an invalid schema")
@@ -132,6 +136,13 @@ def _validate_manifest(
         or not re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", source_revision)
     ):
         raise WorkspaceExtractionError("workspace manifest source_revision is invalid")
+    source_repository = manifest.get("source_repository")
+    if "source_repository" in manifest and (
+        not isinstance(source_repository, str)
+        or not _SOURCE_REPOSITORY.fullmatch(source_repository)
+        or any(part in {".", ".."} for part in source_repository.split("/"))
+    ):
+        raise WorkspaceExtractionError("workspace manifest source_repository is invalid")
 
     normalized: list[dict[str, Any]] = []
     seen: set[str] = set()
@@ -162,7 +173,7 @@ def _validate_manifest(
         raise WorkspaceExtractionError("workspace manifest paths are not in canonical order")
     if total != declared_total:
         raise WorkspaceExtractionError("workspace manifest uncompressed size mismatch")
-    return normalized, total, source_revision
+    return normalized, total, source_revision, source_repository
 
 
 def _open_absolute_directory(path: Path) -> int:
@@ -236,6 +247,7 @@ def safe_extract_workspace_archive(
     expected_archive_digest: str,
     expected_manifest_digest: str,
     expected_source_revision: str | None = None,
+    expected_source_repository: str | None = None,
     max_archive_bytes: int = _MAX_ARCHIVE_BYTES,
     max_manifest_bytes: int = _MAX_MANIFEST_BYTES,
     max_tar_uncompressed_bytes: int = _MAX_TAR_UNCOMPRESSED_BYTES,
@@ -259,6 +271,12 @@ def safe_extract_workspace_archive(
         or not re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", expected_source_revision)
     ):
         raise WorkspaceExtractionError("expected_source_revision must be a lowercase Git commit SHA")
+    if expected_source_repository is not None and (
+        not isinstance(expected_source_repository, str)
+        or not _SOURCE_REPOSITORY.fullmatch(expected_source_repository)
+        or any(part in {".", ".."} for part in expected_source_repository.split("/"))
+    ):
+        raise WorkspaceExtractionError("expected_source_repository must be an owner/repository identifier")
     if hashlib.sha256(archive_bytes).hexdigest() != expected_archive_digest:
         raise WorkspaceExtractionError("workspace archive digest mismatch")
 
@@ -299,7 +317,7 @@ def safe_extract_workspace_archive(
                 except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as error:
                     raise WorkspaceExtractionError("workspace manifest is invalid JSON") from error
 
-                entries, total, source_revision = _validate_manifest(
+                entries, total, source_revision, source_repository = _validate_manifest(
                     manifest,
                     expected_manifest_digest=expected_manifest_digest,
                     manifest_bytes=manifest_bytes,
@@ -309,6 +327,8 @@ def safe_extract_workspace_archive(
                 )
                 if source_revision != expected_source_revision:
                     raise WorkspaceExtractionError("workspace source revision does not match the dispatch contract")
+                if source_repository != expected_source_repository:
+                    raise WorkspaceExtractionError("workspace source repository does not match the dispatch contract")
                 if len(members) != len(entries) + 1:
                     raise WorkspaceExtractionError("archive member count does not match the manifest")
 
@@ -408,4 +428,5 @@ def safe_extract_workspace_archive(
         uncompressed_size_bytes=total,
         destination=str(target),
         source_revision=source_revision,
+        source_repository=source_repository,
     )
