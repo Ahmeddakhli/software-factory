@@ -22,6 +22,7 @@ The first executable foundation is available as a Python 3.12+ CLI:
 - Inventory local skills by content digest while keeping all newly discovered skills unreviewed and non-executable.
 - Route model requests local-first and require exact per-attempt approval for any remote egress.
 - Build project-isolated, role-filtered, digest-bound context bundles under explicit byte budgets.
+- Resolve a registered project's GitHub repository to a secret-filtered workspace at an explicit immutable commit SHA.
 - Inspect sandbox host capabilities and validate digest-bound G-A proof reports without enabling unqualified Worker execution.
 - Issue one-time, lease-bound Tool Gateway capabilities with automatic fencing revocation.
 - Record append-only domain events for project registration, WorkItem creation and status changes, and approval decisions.
@@ -79,6 +80,7 @@ See [Codespaces development guide](docs/implementation/CODESPACES.md) for cost c
 See [Secure workspace snapshots](docs/implementation/WORKSPACE-SNAPSHOTS.md) for source packaging and secret-filtering boundaries.
 
 See [GitHub App Source Integration](docs/implementation/GITHUB-APP-SOURCE.md) for read-only repository acquisition and credential boundaries.
+See [Project source resolver](docs/implementation/PROJECT-SOURCE-RESOLVER.md) for project-bound repository selection and immutable commit requirements.
 See [GitHub Actions Verification](docs/implementation/GITHUB-ACTIONS-VERIFICATION.md) for read-only CI check observation on immutable commits.
 
 See [ACA Sandbox pilot plan](docs/implementation/ACA-SANDBOX-PILOT-PLAN.md) for the side-effect-free cost and safety preflight.

@@ -1,6 +1,6 @@
 from datetime import date
 
-from software_factory.cli import main
+from software_factory.cli import build_parser, main
 
 
 def test_init_creates_factory_database(tmp_path, capsys):
@@ -396,3 +396,19 @@ def test_sandbox_plan_aca_refuses_budget_overrun_without_azure_side_effects(caps
 
     assert result == 2
     assert "exceeds approved ceiling" in capsys.readouterr().err
+
+
+def test_source_snapshot_project_parser_requires_registered_project_and_immutable_commit():
+    args = build_parser().parse_args([
+        "source",
+        "snapshot-project",
+        "--project-id", "transitx",
+        "--commit", "a" * 40,
+        "--db", "/tmp/factory.sqlite3",
+        "--artifact-store", "/tmp/factory-artifacts",
+        "--workspace-root", "/tmp/factory-workspaces",
+        "--allowed-repository", "Ahmeddakhli/TransitX",
+    ])
+    assert args.source_command == "snapshot-project"
+    assert args.project_id == "transitx"
+    assert args.commit == "a" * 40

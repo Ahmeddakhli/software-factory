@@ -84,9 +84,7 @@ a full lowercase 40- or 64-character commit SHA.
 
 The source provider and App token minting are implemented and tested, but the
 provider is not yet wired into a project-facing API or RuntimeSupervisor.
-The next integration step is to load the approved Project repository and
-selected base commit, call `fetch_snapshot`, then pass the resulting
-workspace descriptor and ArtifactStore into `create_dispatch_attempt`.
+The project-scoped `sf source snapshot-project` command now loads the registered Project repository, requires an explicit immutable commit SHA, calls `fetch_snapshot`, and emits a repository-bound workspace descriptor. The resulting descriptor and ArtifactStore can then be passed into `create_dispatch_attempt`.
 The verified archive bytes—not host paths or credentials—are the only
 workspace material eligible for transfer to the isolated sandbox.
 

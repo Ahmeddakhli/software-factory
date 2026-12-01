@@ -101,6 +101,20 @@ def list_projects(database_path: str | Path) -> list[dict[str, Any]]:
     return [dict(row) for row in rows]
 
 
+def get_project(database_path: str | Path, *, project_id: str) -> dict[str, Any]:
+    """Return one registered project without exposing mutable database state."""
+    project_id = _required(project_id, "project id")
+    with session(database_path) as connection:
+        row = connection.execute(
+            "SELECT project_id, name, repository, created_at "
+            "FROM projects WHERE project_id = ?",
+            (project_id,),
+        ).fetchone()
+    if row is None:
+        raise ValueError(f"Project not found: {project_id}")
+    return dict(row)
+
+
 def create_work_item(
     database_path: str | Path,
     *,
