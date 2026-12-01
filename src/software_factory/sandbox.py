@@ -336,6 +336,8 @@ class TrustedEd25519AttestationVerifier:
         if not isinstance(attestation, dict):
             return False
         signer_id = attestation.get("signer_id")
+        if not isinstance(signer_id, str):
+            return False
         public_key_bytes = self._trusted_public_keys.get(signer_id)
         if public_key_bytes is None or attestation.get("algorithm") != "Ed25519":
             return False
@@ -389,6 +391,7 @@ def load_attestation_trust_store(path: str | Path) -> TrustedEd25519AttestationV
     if (
         not isinstance(store, dict)
         or set(store) != {"schema_version", "trusted_signers"}
+        or type(store.get("schema_version")) is not int
         or store.get("schema_version") != 1
         or not isinstance(store.get("trusted_signers"), dict)
     ):
