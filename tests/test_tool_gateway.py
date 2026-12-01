@@ -435,6 +435,6 @@ def test_capability_token_expiry_is_enforced_before_lease_expiry(tmp_path, monke
 
 def test_tool_gateway_status_cli_is_authorization_only(capsys):
     assert main(["tool", "status"]) == 0
-    status = __import__("json").loads(capsys.readouterr().out)
+    status = json.loads(capsys.readouterr().out)
     assert status["tool_execution"] == "not_implemented"
     assert status["worker_execution_enabled"] is False
