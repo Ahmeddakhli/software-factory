@@ -90,8 +90,8 @@ def build_aca_sandbox_plan(
     max_cost_usd: Decimal | str,
     pricing_source_url: str,
     pricing_checked_on: str,
-    image_storage_gib: Decimal | str = Decimal("0"),
-    image_retention_hours: int = 0,
+    image_storage_gib: Decimal | str,
+    image_retention_hours: int,
 ) -> dict[str, Any]:
     """Validate and estimate a one-sandbox, default-deny pilot without side effects."""
     normalized_region = region.strip().lower() if isinstance(region, str) else ""
