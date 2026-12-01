@@ -20,7 +20,7 @@ _TOP_LEVEL = {
     "task_digest", "policy_digest", "approval_ids", "created_at",
     "expires_at", "capabilities", "limits", "workspace", "contract_digest",
 }
-_REQUIRED_TOP_LEVEL = _TOP_LEVEL - {"contract_digest"}
+_REQUIRED_TOP_LEVEL = _TOP_LEVEL - {"contract_digest", "workspace"}
 
 
 class DispatchContractError(ValueError):
@@ -116,8 +116,7 @@ def validate_dispatch_contract(data: Any) -> dict[str, Any]:
             raise DispatchContractError(f"limits.{key} must be a positive integer")
         normalized_limits[key] = value
 
-    workspace = data.get("workspace")
-    normalized_workspace = _workspace_descriptor(workspace) if workspace is not None else None
+    normalized_workspace = _workspace_descriptor(data["workspace"]) if "workspace" in data else None
 
     normalized = {
         "schema_version": _SCHEMA_VERSION,
