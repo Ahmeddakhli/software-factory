@@ -9,6 +9,7 @@ Only booleans and coarse failure categories are emitted.
 from __future__ import annotations
 
 import json
+import os
 import platform
 import shutil
 import subprocess
@@ -31,6 +32,7 @@ def _run_probe(unshare_path: str, flags: tuple[str, ...]) -> dict[str, Any]:
             text=True,
             check=False,
             timeout=TIMEOUT_SECONDS,
+            env={"PATH": os.defpath},
         )
     except subprocess.TimeoutExpired:
         return {"available": False, "reason": "timeout"}
