@@ -85,3 +85,43 @@ def test_work_item_without_acceptance_criteria_is_rejected(tmp_path, capsys):
 
     assert result == 2
     assert "acceptance criterion" in capsys.readouterr().err.lower()
+
+
+
+def test_project_manifest_can_be_validated(tmp_path, capsys):
+    manifest = tmp_path / "project.json"
+    manifest.write_text(
+        """{
+          "schema_version": 1,
+          "project_id": "transitx",
+          "name": "TransitX",
+          "repository": {
+            "provider": "github",
+            "owner": "Ahmeddakhli",
+            "name": "TransitX",
+            "default_branch": "main",
+            "visibility": "public"
+          },
+          "workspace": {"root": null},
+          "stack": {"language": null, "runtime": null},
+          "commands": {"build": [], "test": [], "lint": []},
+          "policy": {
+            "network": "deny",
+            "secrets": "none",
+            "protected_paths": [".git"]
+          },
+          "discovery": {"source_state": "empty", "notes": "No source files yet."}
+        }""",
+        encoding="utf-8",
+    )
+
+    assert main(["project", "validate-manifest", "--file", str(manifest)]) == 0
+    assert "Manifest valid: transitx (Ahmeddakhli/TransitX)" in capsys.readouterr().out
+
+
+def test_project_manifest_validation_reports_invalid_file(tmp_path, capsys):
+    manifest = tmp_path / "project.json"
+    manifest.write_text("{}", encoding="utf-8")
+
+    assert main(["project", "validate-manifest", "--file", str(manifest)]) == 2
+    assert "missing manifest fields" in capsys.readouterr().err
