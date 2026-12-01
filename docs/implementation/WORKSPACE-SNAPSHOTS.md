@@ -16,6 +16,7 @@ The snapshot digest is suitable for a future dispatch contract so the Worker rec
 
 - VCS metadata: `.git`, `.hg`, `.svn`.
 - Dependency/build/cache directories: `vendor`, `node_modules`, `.venv`, `venv`, `dist`, `build`, `target`, test/lint caches, and similar generated output.
+- Runtime data: root `storage/`, `public/storage`, and `bootstrap/cache` (including the common Laravel storage symlink).
 - Environment and credential material: `.env*`, `*.env`, SSH/AWS/Azure/Kubernetes/Docker credential directories, `.npmrc`, `.pypirc`, `.netrc`, Git credentials, private-key/certificate formats, service-account files, and common local database/log files.
 - Additional project-specific paths supplied by the validated project policy.
 
