@@ -20,7 +20,7 @@ Use **Azure Container Apps Sandboxes (ACA Sandboxes)** as the target provider fo
 The target design is:
 - one isolated sandbox per dispatch attempt;
 - immutable, digest-pinned OCI disk image with required runtimes;
-- default-deny egress, no managed identity, and no credentials in the guest;
+- default-deny egress with `traffic_inspection = Full`, no VNet/ingress, no managed identity, and no credentials in the guest;
 - Factory-owned control plane, approvals, policy, leases, fencing, Tool Gateway, model broker, verification, review, and delivery;
 - bounded task workspace transfer and bounded result/artifact retrieval;
 - explicit stop/delete and verified cleanup;
@@ -53,7 +53,7 @@ This ADR authorizes architecture and non-billable adapter work only. It does **n
 - Per-second compute billing and stop-to-zero lifecycle instead of one-hour Dynamic Sessions billing increments.
 
 ### Trade-offs and risks
-- The Python SDK is still a preview/beta package; pin its exact version and hash, isolate it behind an adapter, and keep the Factory core independent of the SDK.
+- The Python SDK package is still pre-release/beta and its current PyPI release has no published provenance; pin the exact version and SHA-256, review the Microsoft source, isolate it behind an adapter, and keep the Factory core independent of the SDK.
 - ACA Sandboxes does not make code inherently safe; G-A/G-B tests and trusted evidence remain mandatory.
 - The egress proxy and its policy configuration must be validated for HTTP and non-HTTP traffic, IPv4/IPv6, DNS, and bypass attempts.
 - Persistent snapshots and volumes introduce cross-task data-remanence risk and stay disabled until specifically qualified.
