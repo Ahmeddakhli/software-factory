@@ -41,8 +41,9 @@ The command rejects placeholders and invalid rates; the example is a template, n
 ## Enforced plan posture
 
 - One sandbox and one concurrent sandbox only.
-- Egress default action `Deny` with `Full` traffic inspection and no allow rules.
+- Egress default action `Deny` with `Full` HTTP traffic inspection and no allow rules; verify HTTP, TDS, and transport defaults are all `Deny` before transfer or execution.
 - No VNet, inbound ports, managed identity, or secrets in the guest.
+- No auto-suspend or resume in the first canary; create a fresh sandbox and delete it after each attempt.
 - No persistent volumes or snapshots.
 - Custom image reference pinned to an immutable digest.
 - Maximum runtime capped at 600 seconds.
@@ -52,3 +53,12 @@ The command rejects placeholders and invalid rates; the example is a template, n
 ## What this does not do
 
 A valid plan is not approval to provision. The planning ceiling is only a threshold for the supplied compute and retained-image estimate; it is **not** a provider-enforced spending cap. The estimate excludes taxes, network charges, and any additional storage or control-plane charges. It is not a G-A pass, does not prove Azure's effective policy, and does not enable RuntimeSupervisor. A separate live pilot authorization must identify a hard operational stop condition and maximum approved spend, then confirm region/quota and current pricing in the Azure portal. After that, the live canary must verify the actual effective egress policy, image identity, resource tier, lifecycle, cleanup, and evidence collection before any Worker execution is enabled.
+
+
+## Current SDK and service constraints (verified 2026-12-01)
+
+- The current Python SDK release is a preview (`1.0.0b1`), requires Python 3.13+, and has no PyPI provenance. Factory core and CI use Python 3.12, so the SDK is not a core dependency. Any future SDK adapter must be isolated in a separate, pinned worker environment after source and hash review.
+- The data-plane SDK expects an already-created sandbox group and does not manage the group or its role assignments. Group provisioning and `Container Apps SandboxGroup Data Owner` RBAC are separate owner-controlled setup.
+- ACA Sandboxes have unrestricted outbound traffic when no egress policy is configured. Configure deny-default at creation and read back the effective policy. HTTP, TDS, and TCP/UDP transport defaults are separate; all must be deny-by-default.
+- The first pilot must not use a VNet or auto-suspend/resume. Public reports describe a 13–20 second private-route readiness window after boot/resume and intermittent resume failures. These are qualification risks, not assumptions about every deployment.
+- The runtime adapter must not transfer a workspace or execute a command until the sandbox is Running, the effective deny policy is verified, the disk image digest matches, and the transferred archive/manifest/source repository/commit digests match the approved dispatch descriptor.

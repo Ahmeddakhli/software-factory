@@ -54,10 +54,15 @@ This ADR authorizes architecture and non-billable adapter work only. It does **n
 
 ### Trade-offs and risks
 - The Python SDK package is still pre-release/beta and its current PyPI release has no published provenance; pin the exact version and SHA-256, review the Microsoft source, isolate it behind an adapter, and keep the Factory core independent of the SDK.
+- The current `azure-containerapps-sandbox` 1.0.0b1 PyPI release is a pre-release, requires Python 3.13+, and has no PyPI provenance; the Factory core and CI currently target Python 3.12. Do not add it to core dependencies. Any future SDK adapter must run in a separate pinned worker environment after source/hash review, or use a separately verified CLI/REST client.
+- The data-plane SDK does not create or manage sandbox groups; group provisioning and the SandboxGroup Data Owner role remain an owner-controlled, out-of-band step.
+- Egress is unrestricted when no policy is configured. The current policy model separates HTTP, TDS, and transport rules; all three must be verified as deny-by-default, and HTTP inspection must be Full, before workspace transfer or execution.
+- Community reports describe 13–20 second private-VNet route readiness delays and intermittent auto-suspend resume failures (409/504). The first pilot therefore uses no VNet, disables auto-suspend, and creates/deletes a fresh sandbox per attempt until those behaviors are independently tested.
 - ACA Sandboxes does not make code inherently safe; G-A/G-B tests and trusted evidence remain mandatory.
 - The egress proxy and its policy configuration must be validated for HTTP and non-HTTP traffic, IPv4/IPv6, DNS, and bypass attempts.
 - Persistent snapshots and volumes introduce cross-task data-remanence risk and stay disabled until specifically qualified.
 - The service's region list, public disk images, price, and quota can change; verify at provisioning time.
+- The first live canary must verify effective HTTP/TDS/transport egress policy, disk-image digest, Running state, lifecycle, and cleanup before any transfer or command.
 
 ## Qualification gates
 
