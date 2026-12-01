@@ -71,7 +71,7 @@ def test_plan_requires_region_to_be_both_service_supported_and_subscription_allo
     [
         ({"image_reference": "ubuntu"}, "image_reference"),
         ({"image_digest": "sha256:ABC"}, "image_digest"),
-        ({"image_digest": "sha256:" + "b" * 64}, "include the exact pinned image_digest"),
+        ({"image_digest": "sha256:" + "b" * 64}, "end with @ and the exact pinned image_digest"),
         ({"tier_name": "2XL"}, "tier_name"),
         ({"max_runtime_seconds": 0}, "max_runtime_seconds"),
         ({"max_runtime_seconds": 601}, "max_runtime_seconds"),
