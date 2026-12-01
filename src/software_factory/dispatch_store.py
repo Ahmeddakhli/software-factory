@@ -103,6 +103,8 @@ def create_dispatch_attempt(
                     "workspace_artifact_digest": contract["workspace"]["artifact_digest"],
                     "workspace_manifest_digest": contract["workspace"]["manifest_digest"],
                 })
+                if "source_revision" in contract["workspace"]:
+                    required_scope["workspace_source_revision"] = contract["workspace"]["source_revision"]
             if any(approval_scope.get(key) != value for key, value in required_scope.items()):
                 raise ValueError("approval scope does not match dispatch contract")
 
