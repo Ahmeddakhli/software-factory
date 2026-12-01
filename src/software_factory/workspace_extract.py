@@ -1,4 +1,4 @@
-"""Strict extraction of digest-verified Software Factory workspace archives.
+"""Strict extraction of digest-verified, bounded gzip-compressed Software Factory workspace archives.
 
 This function is intended to run inside the isolated Worker sandbox. It
 validates the complete archive and manifest before writing any project file.
