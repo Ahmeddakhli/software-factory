@@ -284,7 +284,7 @@ def sandbox_status() -> dict[str, Any]:
         "worker_execution_enabled": False,
         "required_checks": list(REQUIRED_CHECKS),
         "proof_suite_version": PROOF_SUITE_VERSION,
-        "trusted_attestation": "ed25519_verifier_available_requires_out_of_band_pinned_trust_store",
+        "trusted_attestation": "ed25519_verifier_and_explicit_owner_attestor_cli_available_no_key_auto_created",
         "current_codespaces_namespace_preflight": "not_qualified",
         "untrusted_project_code_executed": False,
     }
