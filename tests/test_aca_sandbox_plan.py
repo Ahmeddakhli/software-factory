@@ -76,6 +76,8 @@ def test_plan_requires_region_to_be_both_service_supported_and_subscription_allo
     "overrides,message",
     [
         ({"image_reference": "ubuntu"}, "image_reference"),
+        ({"image_reference": "https://user:secret@ghcr.io/example/image@sha256:" + "a" * 64}, "credential-free OCI"),
+        ({"image_reference": "ghcr.io/example/image:latest"}, "credential-free OCI"),
         ({"image_digest": "sha256:ABC"}, "image_digest"),
         ({"image_digest": "sha256:" + "b" * 64}, "end with @ and the exact pinned image_digest"),
         ({"tier_name": "2XL"}, "tier_name"),
@@ -227,4 +229,13 @@ def test_plan_validator_rejects_stale_pricing_evidence_even_after_redigest():
     result["pricing_checked_on"] = "2020-01-01"
     _redigest(result)
     with pytest.raises(ValueError, match="pricing evidence is stale"):
+        validate_aca_sandbox_plan(result)
+
+
+def test_plan_validator_rejects_credential_bearing_image_reference_after_redigest():
+    import copy
+    result = copy.deepcopy(plan())
+    result["image_reference"] = "https://user:secret@ghcr.io/example/image@" + IMAGE_DIGEST
+    _redigest(result)
+    with pytest.raises(ValueError, match="credential-free OCI"):
         validate_aca_sandbox_plan(result)
