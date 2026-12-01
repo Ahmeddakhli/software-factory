@@ -8,6 +8,8 @@ import pytest
 
 from software_factory.artifacts import ArtifactStore
 from software_factory.github_source import (
+    GitHubAppInstallationTokenProvider,
+    GitHubHttpResponse,
     GitHubRepositorySourceProvider,
     GitHubSourceError,
     normalize_github_repository,
@@ -200,3 +202,121 @@ def test_github_source_provider_rejects_repository_archive_over_limit(tmp_path, 
     monkeypatch.setattr("software_factory.github_source.subprocess.run", fake_run)
     with pytest.raises(GitHubSourceError, match="archive exceeds"):
         provider.fetch_snapshot("Ahmeddakhli/TransitX", COMMIT, builder)
+
+
+def test_github_app_provider_mints_and_caches_repository_scoped_read_only_tokens():
+    cryptography = pytest.importorskip("cryptography")
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import padding, rsa
+    from datetime import datetime, timezone
+    import json
+
+    private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    private_pem = private_key.private_bytes(
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.PKCS8,
+        serialization.NoEncryption(),
+    )
+    now = 1_800_000_000
+    token_value = "ghs_readonly_installation_token_123456789"
+    expiry = datetime.fromtimestamp(now + 3600, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    class FakeApi:
+        def __init__(self):
+            self.calls = []
+
+        def post(self, url, *, headers, body, timeout):
+            self.calls.append((url, headers, json.loads(body.decode()), timeout))
+            return GitHubHttpResponse(
+                201,
+                {},
+                json.dumps({
+                    "token": token_value,
+                    "expires_at": expiry,
+                    "permissions": {"contents": "read", "metadata": "read"},
+                }).encode(),
+            )
+
+    api = FakeApi()
+    provider = GitHubAppInstallationTokenProvider(
+        app_id="12345",
+        installation_id=67890,
+        private_key_pem=private_pem,
+        transport=api,
+        clock=lambda: now,
+    )
+
+    assert provider.get_token("Ahmeddakhli/TransitX") == token_value
+    assert provider.get_token("Ahmeddakhli/TransitX") == token_value
+    assert len(api.calls) == 1
+    url, headers, body, timeout = api.calls[0]
+    assert url == "https://api.github.com/app/installations/67890/access_tokens"
+    assert headers["Authorization"].startswith("Bearer ")
+    assert body == {
+        "repositories": ["TransitX"],
+        "permissions": {"contents": "read", "metadata": "read"},
+    }
+    assert timeout == 15
+
+    jwt_token = headers["Authorization"].removeprefix("Bearer ")
+    jwt_header, jwt_payload, jwt_signature = jwt_token.split(".")
+    signing_input = f"{jwt_header}.{jwt_payload}".encode("ascii")
+    signature = base64.urlsafe_b64decode(jwt_signature + "=" * (-len(jwt_signature) % 4))
+    private_key.public_key().verify(
+        signature,
+        signing_input,
+        padding.PKCS1v15(),
+        hashes.SHA256(),
+    )
+    decode = lambda value: base64.urlsafe_b64decode(value + "=" * (-len(value) % 4))
+    claims = json.loads(decode(jwt_payload))
+    assert claims == {"iat": now - 60, "exp": now + 540, "iss": "12345"}
+
+
+def test_github_app_provider_rejects_write_permissions_and_redirect_responses():
+    pytest.importorskip("cryptography")
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    import json
+
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    pem = key.private_bytes(
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.PKCS8,
+        serialization.NoEncryption(),
+    )
+
+    class FakeApi:
+        def __init__(self, response):
+            self.response = response
+
+        def post(self, url, *, headers, body, timeout):
+            return self.response
+
+    now = 1_800_000_000
+    expiry = "2027-01-01T00:00:00Z"
+    provider = GitHubAppInstallationTokenProvider(
+        app_id="12345",
+        installation_id=67890,
+        private_key_pem=pem,
+        transport=FakeApi(GitHubHttpResponse(
+            201, {}, json.dumps({
+                "token": "ghs_readonly_installation_token_123456789",
+                "expires_at": expiry,
+                "permissions": {"contents": "write", "metadata": "read"},
+            }).encode(),
+        )),
+        clock=lambda: now,
+    )
+    with pytest.raises(GitHubSourceError, match="read-only permissions"):
+        provider.get_token("Ahmeddakhli/TransitX")
+
+    redirecting = GitHubAppInstallationTokenProvider(
+        app_id="12345",
+        installation_id=67890,
+        private_key_pem=pem,
+        transport=FakeApi(GitHubHttpResponse(302, {"location": "https://attacker.invalid"}, b"")),
+        clock=lambda: now,
+    )
+    with pytest.raises(GitHubSourceError, match="request was rejected"):
+        redirecting.get_token("Ahmeddakhli/TransitX")
