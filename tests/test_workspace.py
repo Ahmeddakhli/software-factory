@@ -242,3 +242,21 @@ def test_snapshot_excludes_laravel_runtime_storage_and_storage_symlink(tmp_path)
     with tarfile.open(fileobj=io.BytesIO(archive), mode="r:") as tar:
         assert tar.getnames() == ["app.php", "__software_factory__/manifest.json"]
     assert snapshot.excluded_count == 3
+
+
+def test_snapshot_manifest_and_tar_order_are_globally_canonical(tmp_path):
+    root = tmp_path / "project"
+    root.mkdir()
+    (root / "a").mkdir()
+    (root / "a" / "z.txt").write_text("nested", encoding="utf-8")
+    (root / "a.txt").write_text("root", encoding="utf-8")
+
+    snapshot_builder, store = builder(tmp_path)
+    snapshot = snapshot_builder.build(root)
+    archive = store.get_bytes(snapshot.artifact_digest)
+    with tarfile.open(fileobj=io.BytesIO(archive), mode="r:") as tar:
+        assert tar.getnames() == [
+            "a.txt",
+            "a/z.txt",
+            "__software_factory__/manifest.json",
+        ]
