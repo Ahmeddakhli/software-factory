@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 _MIGRATIONS = {
     1: """
@@ -113,6 +113,33 @@ _MIGRATIONS = {
 
     CREATE INDEX idx_approvals_work_item_status
         ON approvals(work_item_id, status, created_at);
+    """,
+    4: """
+    CREATE TABLE dispatch_attempts (
+        dispatch_id TEXT PRIMARY KEY,
+        attempt_id TEXT NOT NULL UNIQUE,
+        work_item_id TEXT NOT NULL REFERENCES work_items(work_item_id),
+        worker_id TEXT NOT NULL,
+        contract_digest TEXT NOT NULL CHECK (length(contract_digest) = 64),
+        contract_json TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'Created' CHECK (status IN (
+            'Created', 'Running', 'Succeeded', 'Failed', 'Cancelled', 'Expired'
+        )),
+        lease_owner TEXT,
+        lease_token_hash TEXT,
+        lease_expires_at TEXT,
+        fencing_token INTEGER NOT NULL DEFAULT 0 CHECK (fencing_token >= 0),
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        version INTEGER NOT NULL DEFAULT 0 CHECK (version >= 0),
+        finished_at TEXT,
+        failure_reason TEXT
+    );
+
+    CREATE INDEX idx_dispatch_attempts_work_item
+        ON dispatch_attempts(work_item_id, created_at);
+    CREATE INDEX idx_dispatch_attempts_status_lease
+        ON dispatch_attempts(status, lease_expires_at);
     """,
 }
 
