@@ -2,7 +2,7 @@
 
 This module never authenticates to Azure or creates resources. It requires
 subscription region eligibility, an immutable image digest, explicit regional
-rates, and an approved maximum spend before it returns a plan.
+rates, and a planning ceiling before it returns a plan.
 """
 from __future__ import annotations
 
@@ -112,7 +112,7 @@ def build_aca_sandbox_plan(
         raise ValueError("image_digest must be a lowercase sha256:<64 hex> digest")
     if not image_reference.strip().endswith("@" + image_digest):
         raise ValueError("image_reference must end with @ and the exact pinned image_digest")
-    if tier_name not in TIERS:
+    if not isinstance(tier_name, str) or tier_name not in TIERS:
         raise ValueError(f"tier_name must be one of {', '.join(TIERS)}")
     if type(max_runtime_seconds) is not int or not 1 <= max_runtime_seconds <= _MAX_PILOT_SECONDS:
         raise ValueError(f"max_runtime_seconds must be between 1 and {_MAX_PILOT_SECONDS}")
