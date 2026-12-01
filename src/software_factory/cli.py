@@ -18,6 +18,14 @@ from software_factory.inference import resource_aware_status
 from software_factory.context import build_context, context_builder_status
 from software_factory.skills import skill_status, verify_inventory, write_inventory
 from software_factory.aca_sandbox_plan import TIERS, SandboxCostRates, build_aca_sandbox_plan
+from software_factory.aca_sandbox_canary import (
+    AcaSandboxGACanary,
+    AcaSandboxGroupSnapshotLoader,
+    AcaSandboxGroupSnapshotVerifier,
+    OwnerSignedImageAttestationVerifier,
+    create_aca_sandbox_clients,
+    sign_image_attestation,
+)
 from software_factory.sandbox import (
     attest_report_file,
     collect_host_fingerprint,
@@ -77,6 +85,38 @@ def _parse_scope(values: list[str]) -> dict[str, str]:
 
 def _default_database() -> Path:
     return Path.home() / ".software-factory" / "factory.sqlite3"
+
+
+def _load_json_object(path: Path, *, max_bytes: int = 64 * 1024) -> dict:
+    if path.is_symlink() or not path.is_file() or path.stat().st_size > max_bytes:
+        raise ValueError("JSON input must be a small regular non-symlink file")
+
+    def unique_pairs(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError("duplicate JSON object key")
+            result[key] = value
+        return result
+
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique_pairs)
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise ValueError("JSON input is unreadable or invalid") from error
+    if not isinstance(value, dict):
+        raise ValueError("JSON input must contain an object")
+    return value
+
+
+def _write_new_json_file(path: Path, value: dict) -> None:
+    if path.is_symlink() or path.exists():
+        raise ValueError("refusing to overwrite an existing or symlink output file")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.parent.is_symlink():
+        raise ValueError("output directory must not be a symlink")
+    with path.open("x", encoding="utf-8") as stream:
+        json.dump(value, stream, ensure_ascii=False, indent=2)
+        stream.write("\n")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -339,6 +379,36 @@ def build_parser() -> argparse.ArgumentParser:
     sandbox_plan.add_argument("--max-cost-usd", required=True, help="Explicit planning ceiling in USD; not a provider-enforced spend cap")
     sandbox_plan.add_argument("--pricing-source-url", required=True, help="HTTPS Microsoft Azure pricing/documentation source")
     sandbox_plan.add_argument("--pricing-checked-on", required=True, help="Pricing verification date in YYYY-MM-DD format")
+    sandbox_attest_image = sandbox_commands.add_parser(
+        "attest-image", help="Owner-sign one digest-pinned Worker image after manually reviewing its build"
+    )
+    sandbox_attest_image.add_argument("--image-reference", required=True)
+    sandbox_attest_image.add_argument("--image-digest", required=True)
+    sandbox_attest_image.add_argument("--repository", default="Ahmeddakhli/software-factory")
+    sandbox_attest_image.add_argument("--workflow", default=".github/workflows/build-worker-image.yml")
+    sandbox_attest_image.add_argument("--commit-sha", required=True)
+    sandbox_attest_image.add_argument("--run-id", required=True)
+    sandbox_attest_image.add_argument("--signer-id", default="image-owner")
+    sandbox_attest_image.add_argument("--private-key", type=Path, default=Path.home() / ".software-factory" / "attestation" / "image-ed25519.pem")
+    sandbox_attest_image.add_argument("--output", type=Path, required=True)
+    sandbox_attest_image.add_argument("--reviewed", action="store_true", required=True, help="Confirm the exact image digest and GitHub build run were independently reviewed")
+
+    sandbox_canary_aca = sandbox_commands.add_parser(
+        "canary-aca", help="Run one explicitly authorized, billable ACA Sandbox G-A evidence canary"
+    )
+    sandbox_canary_aca.add_argument("--plan-file", type=Path, required=True)
+    sandbox_canary_aca.add_argument("--image-attestation", type=Path, required=True)
+    sandbox_canary_aca.add_argument("--trust-store", type=Path, required=True)
+    sandbox_canary_aca.add_argument("--subscription-id", required=True)
+    sandbox_canary_aca.add_argument("--resource-group", required=True)
+    sandbox_canary_aca.add_argument("--sandbox-group", required=True)
+    sandbox_canary_aca.add_argument("--artifact-root", type=Path, default=Path.home() / ".software-factory" / "artifacts")
+    sandbox_canary_aca.add_argument("--max-approved-spend-usd", required=True)
+    sandbox_canary_aca.add_argument("--expected-repository", default="Ahmeddakhli/software-factory")
+    sandbox_canary_aca.add_argument("--expected-workflow", default=".github/workflows/build-worker-image.yml")
+    sandbox_canary_aca.add_argument("--report-output", type=Path, required=True)
+    sandbox_canary_aca.add_argument("--authorize-live-provisioning", action="store_true", required=True, help="Authorize creating one temporary disk image and one sandbox")
+    sandbox_canary_aca.add_argument("--acknowledge-no-provider-spend-cap", action="store_true", required=True, help="Acknowledge Azure does not enforce the local spend ceiling")
 
     tool = commands.add_parser("tool", help="Inspect Tool Gateway capability enforcement")
     tool_commands = tool.add_subparsers(dest="tool_command", required=True)
