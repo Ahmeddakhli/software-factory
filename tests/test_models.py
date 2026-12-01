@@ -350,6 +350,22 @@ def test_model_route_cannot_downgrade_context_classification(tmp_path):
     approval = setup_model_approval(database, request, provider)
     downgraded = dict(request, data_classification="public")
 
+    with pytest.raises(ValueError, match="does not match the verified context bundle"):
+        route(
+            downgraded,
+            local_provider=None,
+            remote_provider=provider,
+            broker=ModelEgressBroker(),
+            database_path=str(database),
+            remote_approval_id=approval["approval_id"],
+        )
+    with session(database) as connection:
+        stored = connection.execute(
+            "SELECT status FROM approvals WHERE approval_id = ?",
+            (approval["approval_id"],),
+        ).fetchone()
+    assert stored["status"] == "Approved"
+
     result = route(
         downgraded,
         local_provider=None,
