@@ -66,7 +66,7 @@ def record_fixture_verification(
                 raise ValueError(f"duplicate criterion_index: {index}")
             seen.add(index)
             status = result["status"]
-            if status not in {"Passed", "Failed", "NotRun"}:
+            if not isinstance(status, str) or status not in {"Passed", "Failed", "NotRun"}:
                 raise ValueError("check status must be Passed, Failed, or NotRun")
             summary = result["summary"]
             if not isinstance(summary, str) or not summary.strip() or len(summary.strip()) > 1024:
