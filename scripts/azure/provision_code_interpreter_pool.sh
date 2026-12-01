@@ -6,6 +6,8 @@ SUBSCRIPTION=""
 LOCATION="uaenorth"
 RESOURCE_GROUP="rg-software-factory-sandbox"
 POOL_NAME="sfpythonpool"
+RUN_CANARY=0
+ACKNOWLEDGE_SESSION_HOUR=0
 POOL_CREATED=0
 ROLE_ASSIGNMENT_CREATED=0
 ROLE_ASSIGNMENT_ID=""
@@ -22,6 +24,8 @@ Options:
                            austriaeast, denmarkeast (default: uaenorth)
   --resource-group NAME    Resource group (default: rg-software-factory-sandbox)
   --pool-name NAME         Session pool (default: sfpythonpool)
+  --run-canary             Run the fixed integration canary after provisioning
+  --acknowledge-one-session-hour  Acknowledge the canary billing increment
   -h, --help               Show this help
 EOF
 }
@@ -33,6 +37,8 @@ while (($#)); do
     --location) LOCATION="${2:?missing region}"; shift 2 ;;
     --resource-group) RESOURCE_GROUP="${2:?missing resource group}"; shift 2 ;;
     --pool-name) POOL_NAME="${2:?missing pool name}"; shift 2 ;;
+    --run-canary) RUN_CANARY=1; shift ;;
+    --acknowledge-one-session-hour) ACKNOWLEDGE_SESSION_HOUR=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) echo "Unknown argument: $1" >&2; usage >&2; exit 2 ;;
   esac
@@ -49,6 +55,13 @@ esac
 [[ "$POOL_NAME" =~ ^[a-z][a-z0-9]{2,62}$ ]] || {
   echo "Invalid session pool name" >&2; exit 2;
 }
+
+if [[ "$RUN_CANARY" == "1" && "$ACKNOWLEDGE_SESSION_HOUR" != "1" ]]; then
+  echo "--run-canary requires --acknowledge-one-session-hour" >&2; exit 2
+fi
+if [[ "$ACKNOWLEDGE_SESSION_HOUR" == "1" && "$RUN_CANARY" != "1" ]]; then
+  echo "--acknowledge-one-session-hour is valid only with --run-canary" >&2; exit 2
+fi
 
 command -v az >/dev/null 2>&1 || { echo "Azure CLI (az) is required" >&2; exit 2; }
 command -v sf >/dev/null 2>&1 || { echo "Install Software Factory CLI (sf) before provisioning" >&2; exit 2; }
@@ -75,8 +88,8 @@ Identity:     None assigned
 Cooldown:     300 seconds
 
 To create this pool, rerun with --apply.
-The script does not allocate a session. The separate canary command allocates
-one session and requires explicit acknowledgement of one session-hour billing.
+The script does not allocate a session unless --run-canary and
+--acknowledge-one-session-hour are both supplied.
 EOF
   exit 0
 fi
@@ -142,13 +155,24 @@ POOL_ENDPOINT="$(az containerapp sessionpool show \
 [[ -n "$POOL_ENDPOINT" ]] || { echo "Azure did not return a pool management endpoint" >&2; exit 4; }
 
 sf azure-session verify-pool --endpoint "$POOL_ENDPOINT"
+if [[ "$RUN_CANARY" == "1" ]]; then
+  sf azure-session canary --endpoint "$POOL_ENDPOINT" --acknowledge-one-session-hour
+fi
 POOL_CREATED=0
 trap - EXIT
 
-cat <<EOF
+if [[ "$RUN_CANARY" == "1" ]]; then
+  cat <<EOF
+Pool created, ARM policy verified, and fixed Azure canary passed.
+
+Endpoint: $POOL_ENDPOINT
+Session deletion: verified
+EOF
+else
+  cat <<EOF
 Pool created and ARM policy verified.
 
 Endpoint: $POOL_ENDPOINT
-
 Next step (billable): sf azure-session canary --endpoint "$POOL_ENDPOINT" --acknowledge-one-session-hour
 EOF
+fi

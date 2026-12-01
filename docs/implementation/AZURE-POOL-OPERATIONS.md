@@ -13,6 +13,10 @@ This is a dry run and makes no Azure changes. To create the pool:
     az account set --subscription <subscription-id>
     bash scripts/azure/provision_code_interpreter_pool.sh --apply
 
+To provision and run the one-shot canary in the same operation (billable):
+
+    bash scripts/azure/provision_code_interpreter_pool.sh --apply --run-canary --acknowledge-one-session-hour
+
 Defaults:
 - Region: UAE North (also restricts choices to the approved subscription region allowlist)
 - Pool type: PythonLTS
@@ -27,8 +31,11 @@ only the Azure ContainerApps Session Executor role scoped to this pool (unless
 that role is already inherited), checks the ARM policy after creation, and
 deletes the role assignment and pool it created if verification fails. Role
 assignment requires permission to create role assignments at the pool scope.
-The script does not allocate a session. An empty resource group can remain
-after a failed run; it does not contain the pool if rollback succeeded.
+By default, the script does not allocate a session. With both --run-canary and
+--acknowledge-one-session-hour, it runs the fixed one-shot canary after ARM
+verification. If the canary fails, the script deletes the pool and any role
+assignment it created. An empty resource group can remain after a failed run;
+it does not contain the pool if rollback succeeded.
 
 ## Billable canary
 

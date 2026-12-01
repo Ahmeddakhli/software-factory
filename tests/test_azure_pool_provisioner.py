@@ -13,7 +13,7 @@ ENDPOINT = (
 )
 
 
-def fake_tools(tmp_path, *, verify_fails=False):
+def fake_tools(tmp_path, *, verify_fails=False, canary_fails=False):
     bindir = tmp_path / "bin"
     bindir.mkdir()
     log = tmp_path / "commands.log"
@@ -43,7 +43,7 @@ def fake_tools(tmp_path, *, verify_fails=False):
         "#!" + sys.executable + "\n"
         "import os, sys\n"
         "with open(os.environ['AZ_TEST_LOG'], 'a', encoding='utf-8') as f: f.write('SF ' + ' '.join(sys.argv[1:]) + '\\n')\n"
-        "sys.exit(1 if os.environ.get('SF_VERIFY_FAIL') == '1' else 0)\n",
+        "sys.exit(1 if os.environ.get('SF_VERIFY_FAIL') == '1' or (os.environ.get('SF_CANARY_FAIL') == '1' and 'canary' in sys.argv) else 0)\n",
         encoding="utf-8",
     )
     sf.chmod(0o755)
@@ -55,6 +55,8 @@ def fake_tools(tmp_path, *, verify_fails=False):
     env["AZ_TEST_LOG"] = str(log)
     if verify_fails:
         env["SF_VERIFY_FAIL"] = "1"
+    if canary_fails:
+        env["SF_CANARY_FAIL"] = "1"
     return env, log
 
 
@@ -112,3 +114,54 @@ def test_pool_provision_script_rejects_unapproved_region_before_mutation(tmp_pat
     assert result.returncode == 2
     assert "not in the approved" in result.stderr
     assert not log.exists()
+
+
+
+def test_pool_provision_script_requires_billing_ack_before_canary(tmp_path):
+    env, log = fake_tools(tmp_path)
+    result = subprocess.run(
+        ["bash", str(SCRIPT), "--apply", "--run-canary"],
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 2
+    assert "requires --acknowledge-one-session-hour" in result.stderr
+    assert not log.exists()
+
+
+def test_pool_provision_script_can_run_one_shot_canary_after_arm_verification(tmp_path):
+    env, log = fake_tools(tmp_path)
+    result = subprocess.run(
+        [
+            "bash", str(SCRIPT), "--apply", "--run-canary",
+            "--acknowledge-one-session-hour",
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "fixed Azure canary passed" in result.stdout
+    calls = log.read_text(encoding="utf-8")
+    assert "SF azure-session verify-pool" in calls
+    assert "SF azure-session canary" in calls
+    assert "containerapp sessionpool delete" not in calls
+
+
+def test_pool_provision_script_rolls_back_if_billable_canary_fails(tmp_path):
+    env, log = fake_tools(tmp_path, canary_fails=True)
+    result = subprocess.run(
+        [
+            "bash", str(SCRIPT), "--apply", "--run-canary",
+            "--acknowledge-one-session-hour",
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode != 0
+    calls = log.read_text(encoding="utf-8")
+    assert "SF azure-session canary" in calls
+    assert "role assignment delete" in calls
+    assert "containerapp sessionpool delete" in calls
