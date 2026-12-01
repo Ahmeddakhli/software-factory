@@ -107,7 +107,7 @@ def build_proof_report(
         check = checks[name]
         if not isinstance(check, dict) or set(check) != {"status", "evidence_digest"}:
             raise SandboxProofError(f"check {name} must contain status and evidence_digest")
-        if check["status"] not in {"Passed", "Failed", "NotRun"}:
+        if not isinstance(check["status"], str) or check["status"] not in {"Passed", "Failed", "NotRun"}:
             raise SandboxProofError(f"check {name} has an invalid status")
         if not isinstance(check["evidence_digest"], str) or not _DIGEST.fullmatch(check["evidence_digest"]):
             raise SandboxProofError(f"check {name} requires a lowercase SHA-256 evidence digest")
@@ -164,13 +164,26 @@ def validate_proof_report(
             "reason": "host_fingerprint_mismatch",
             "qualification_status": "not_qualified",
         }
+    adapter_id = report.get("adapter_id")
+    if not isinstance(adapter_id, str) or not adapter_id.strip():
+        raise SandboxProofError("proof report adapter_id is missing")
     checks = report.get("checks")
     if not isinstance(checks, dict) or set(checks) != set(REQUIRED_CHECKS):
         raise SandboxProofError("proof report is missing required checks")
-    checks_passed = all(
-        isinstance(checks[name], dict) and checks[name].get("status") == "Passed"
-        for name in REQUIRED_CHECKS
-    )
+    for name in REQUIRED_CHECKS:
+        check = checks[name]
+        if (
+            not isinstance(check, dict)
+            or set(check) != {"status", "evidence_digest"}
+            or not isinstance(check.get("status"), str)
+            or check["status"] not in {"Passed", "Failed", "NotRun"}
+            or not isinstance(check.get("evidence_digest"), str)
+            or not _DIGEST.fullmatch(check["evidence_digest"])
+        ):
+            raise SandboxProofError(f"proof report check {name} is malformed")
+    checks_passed = all(checks[name]["status"] == "Passed" for name in REQUIRED_CHECKS)
+    if report.get("checks_passed") is not checks_passed:
+        raise SandboxProofError("proof report checks_passed summary does not match individual checks")
     if not checks_passed:
         return {
             "valid": True,
@@ -180,9 +193,17 @@ def validate_proof_report(
         }
 
     attestation = report.get("attestation")
-    attested = (
+    attestation_shape_valid = (
         isinstance(attestation, dict)
+        and set(attestation) == {"status", "signer_id", "signature_digest"}
         and attestation.get("status") == "Verified"
+        and isinstance(attestation.get("signer_id"), str)
+        and bool(attestation["signer_id"].strip())
+        and isinstance(attestation.get("signature_digest"), str)
+        and _DIGEST.fullmatch(attestation["signature_digest"])
+    )
+    attested = (
+        attestation_shape_valid
         and attestation_verifier is not None
         and attestation_verifier(report) is True
     )
