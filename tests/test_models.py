@@ -367,3 +367,14 @@ def test_model_route_cannot_downgrade_context_classification(tmp_path):
         ).fetchone()
     assert stored["status"] == "Approved"
 
+
+
+
+def test_model_status_cli_reports_resource_aware_layer(capsys):
+    result = main(["model", "status"])
+    output = json.loads(capsys.readouterr().out)
+
+    assert result == 0
+    assert output["resource_aware_inference"]["selection"] == "deterministic_capability_and_resource_fit"
+    assert output["resource_aware_inference"]["qualification"] == "trusted_verifier_required"
+    assert output["resource_aware_inference"]["provider_invocation"] == "disabled"

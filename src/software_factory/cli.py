@@ -13,6 +13,7 @@ from software_factory.policy import load_policy, resolve_policy
 from software_factory.dispatch import load_dispatch_contract
 from software_factory.runtime import runtime_status
 from software_factory.models import ModelProviderDescriptor, ModelEgressBroker, model_route_status, route as model_route
+from software_factory.inference import resource_aware_status
 from software_factory.context import build_context, context_builder_status
 from software_factory.skills import skill_status, verify_inventory, write_inventory
 from software_factory.sandbox import inspect_sandbox_environment, sandbox_status, validate_report_file
@@ -577,7 +578,9 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
         if args.command == "model" and args.model_command == "status":
-            print(json.dumps(model_route_status(), ensure_ascii=False, indent=2))
+            status = model_route_status()
+            status["resource_aware_inference"] = resource_aware_status()
+            print(json.dumps(status, ensure_ascii=False, indent=2))
             return 0
 
         if args.command == "context" and args.context_command == "build":

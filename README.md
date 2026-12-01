@@ -34,6 +34,7 @@ See [Policy resolver](docs/implementation/POLICY-RESOLVER.md) for deny-always-wi
 See [Dispatch contract](docs/implementation/DISPATCH-CONTRACT.md) for the Worker handoff schema and execution boundaries.
 See [Dispatch attempts](docs/implementation/DISPATCH-ATTEMPTS.md) for idempotency, lease, fencing, and cancellation semantics.
 See [Runtime supervisor](docs/implementation/RUNTIME-SUPERVISOR.md) for fixture-only operation and the G-A execution gate.
+See [Resource-Aware Inference](docs/implementation/RESOURCE-AWARE-INFERENCE.md) for local-first model selection and remote-egress controls.
 See [Verification evidence](docs/implementation/VERIFICATION-EVIDENCE.md) for per-criterion evidence and the trusted verification gate.
 See [Independent review](docs/implementation/INDEPENDENT-REVIEW.md) for reviewer identity, structured findings, and the read-only trust boundary.
 See [Delivery handoff](docs/implementation/DELIVERY-HANDOFF.md) for immutable artifacts, final owner approval, and the disabled GitHub push boundary.
