@@ -44,7 +44,7 @@ def validate_manifest(data: Any) -> dict[str, Any]:
     if missing:
         raise ManifestError(f"missing manifest fields: {', '.join(sorted(missing))}")
 
-    if data["schema_version"] != _SCHEMA_VERSION:
+    if type(data["schema_version"]) is not int or data["schema_version"] != _SCHEMA_VERSION:
         raise ManifestError(f"unsupported schema_version: {data['schema_version']!r}")
 
     project_id = _string(data["project_id"], "project_id")
@@ -67,7 +67,7 @@ def validate_manifest(data: Any) -> dict[str, Any]:
         raise ManifestError("repository owner and name contain unsupported characters")
     default_branch = _string(repository["default_branch"], "repository.default_branch")
     visibility = repository["visibility"]
-    if visibility not in {"public", "private", "internal", "unknown"}:
+    if not isinstance(visibility, str) or visibility not in {"public", "private", "internal", "unknown"}:
         raise ManifestError("repository.visibility must be public, private, internal, or unknown")
 
     workspace = data["workspace"]
@@ -134,7 +134,7 @@ def validate_manifest(data: Any) -> dict[str, Any]:
     if set(discovery) != _ALLOWED_DISCOVERY:
         raise ManifestError("discovery must define source_state and notes")
     source_state = discovery["source_state"]
-    if source_state not in {"unknown", "empty", "populated"}:
+    if not isinstance(source_state, str) or source_state not in {"unknown", "empty", "populated"}:
         raise ManifestError("discovery.source_state must be unknown, empty, or populated")
     notes = _string(discovery["notes"], "discovery.notes", allow_empty=True)
 
@@ -198,6 +198,6 @@ def _relative_path(value: str, field: str) -> str:
     path = PurePosixPath(value)
     if path.is_absolute() or value in {"", "."} or ".." in path.parts:
         raise ManifestError(f"{field} must be a safe, non-empty relative path")
-    if "\\" in value:
-        raise ManifestError(f"{field} must use POSIX separators")
+    if "\\" in value or ":" in path.parts[0]:
+        raise ManifestError(f"{field} must use a relative POSIX path")
     return path.as_posix()
