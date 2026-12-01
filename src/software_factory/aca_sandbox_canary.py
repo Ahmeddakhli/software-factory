@@ -114,6 +114,7 @@ def sign_image_attestation(
     run_id: str,
     signer_id: str,
     private_key_path: str | Path,
+    passphrase: str | bytes | None = None,
     created_at: str | None = None,
 ) -> dict[str, Any]:
     """Create an owner-reviewed Ed25519 attestation for one exact OCI digest."""
@@ -157,7 +158,8 @@ def sign_image_attestation(
     try:
         from cryptography.hazmat.primitives import serialization
         from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-        private_key = serialization.load_pem_private_key(key_path.read_bytes(), password=None)
+        password = passphrase.encode("utf-8") if isinstance(passphrase, str) else passphrase
+        private_key = serialization.load_pem_private_key(key_path.read_bytes(), password=password)
     except ImportError as error:
         raise AcaSandboxCanaryError("image attestation signing requires the optional security dependency") from error
     except (ValueError, TypeError) as error:
