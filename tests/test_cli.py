@@ -343,8 +343,6 @@ def test_runtime_status_cli_reports_fixture_only_mode(tmp_path, capsys):
 def test_sandbox_plan_aca_is_a_side_effect_free_cost_gated_plan(capsys):
     import json
 
-    from software_factory.aca_sandbox_plan import _SUPPORTED_REGIONS
-
     digest = "sha256:" + "a" * 64
     result = main([
         "sandbox", "plan-aca",
@@ -367,7 +365,7 @@ def test_sandbox_plan_aca_is_a_side_effect_free_cost_gated_plan(capsys):
     payload = json.loads(capsys.readouterr().out)
     assert payload["side_effects"] is False
     assert payload["provisioning_authorized"] is False
-    assert payload["region"] in _SUPPORTED_REGIONS
+    assert payload["region"] == "uaenorth"
     assert payload["network"]["default_action"] == "Deny"
     assert payload["network"]["traffic_inspection"] == "Full"
 
