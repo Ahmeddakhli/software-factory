@@ -277,6 +277,7 @@ def test_github_app_provider_rejects_write_permissions_and_redirect_responses():
     pytest.importorskip("cryptography")
     from cryptography.hazmat.primitives import serialization
     from cryptography.hazmat.primitives.asymmetric import rsa
+    from datetime import datetime, timezone
     import json
 
     key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
