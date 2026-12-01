@@ -106,11 +106,11 @@ def test_fresh_database_applies_schema_migration_once(tmp_path):
         versions = connection.execute(
             "SELECT version FROM schema_migrations ORDER BY version"
         ).fetchall()
-        assert [row["version"] for row in versions] == [SCHEMA_VERSION]
+        assert [row["version"] for row in versions] == list(range(1, SCHEMA_VERSION + 1))
     finally:
         connection.close()
 
-    # Reopening an initialized database must not reapply or duplicate migration 1.
+    # Reopening an initialized database must not reapply or duplicate migrations.
     connection = connect(database)
     try:
         versions = connection.execute(
@@ -239,3 +239,189 @@ service.register_project(
     assert [project["project_id"] for project in service.list_projects(database)] == [
         "after-lock"
     ]
+
+
+
+def test_work_item_transition_updates_state_version_and_event_atomically(tmp_path):
+    import json
+
+    database = tmp_path / "factory.sqlite3"
+    _register(database)
+    item = _create_work(database, "alpha", "Stateful task")
+
+    result = service.transition_work_item(
+        database,
+        work_item_id=item["work_item_id"],
+        target_status="Clarifying",
+        expected_version=0,
+        reason="Need product details",
+    )
+
+    assert result["from_status"] == "Created"
+    assert result["status"] == "Clarifying"
+    assert result["version"] == 1
+
+    listed = service.list_work_items(database, project_id="alpha")[0]
+    assert listed["status"] == "Clarifying"
+    assert listed["version"] == 1
+    assert listed["updated_at"] == result["updated_at"]
+
+    with session(database) as connection:
+        event = connection.execute(
+            """
+            SELECT payload_json FROM events
+            WHERE aggregate_id = ? AND event_type = 'WorkItemStatusChanged'
+            """,
+            (item["work_item_id"],),
+        ).fetchone()
+
+    payload = json.loads(event["payload_json"])
+    assert payload["from_status"] == "Created"
+    assert payload["to_status"] == "Clarifying"
+    assert payload["previous_version"] == 0
+    assert payload["version"] == 1
+    assert payload["reason"] == "Need product details"
+
+
+def test_invalid_work_item_transition_is_rejected_without_mutation(tmp_path):
+    database = tmp_path / "factory.sqlite3"
+    _register(database)
+    item = _create_work(database, "alpha", "Invalid transition")
+
+    with pytest.raises(ValueError, match="Invalid WorkItem transition"):
+        service.transition_work_item(
+            database,
+            work_item_id=item["work_item_id"],
+            target_status="Completed",
+            expected_version=0,
+        )
+
+    current = service.list_work_items(database, project_id="alpha")[0]
+    assert current["status"] == "Created"
+    assert current["version"] == 0
+
+
+def test_stale_work_item_version_is_rejected(tmp_path):
+    database = tmp_path / "factory.sqlite3"
+    _register(database)
+    item = _create_work(database, "alpha", "Concurrent transition")
+    service.transition_work_item(
+        database,
+        work_item_id=item["work_item_id"],
+        target_status="Clarifying",
+        expected_version=0,
+    )
+
+    with pytest.raises(ValueError, match="version conflict"):
+        service.transition_work_item(
+            database,
+            work_item_id=item["work_item_id"],
+            target_status="Specified",
+            expected_version=0,
+        )
+
+    current = service.list_work_items(database, project_id="alpha")[0]
+    assert current["status"] == "Clarifying"
+    assert current["version"] == 1
+
+
+def test_completed_work_item_is_terminal(tmp_path):
+    database = tmp_path / "factory.sqlite3"
+    _register(database)
+    item = _create_work(database, "alpha", "Complete the lifecycle")
+    work_item_id = item["work_item_id"]
+
+    for version, target in enumerate(
+        ["Clarifying", "Specified", "Planned", "Ready", "InProgress", "Verifying", "InReview", "Completed"]
+    ):
+        service.transition_work_item(
+            database,
+            work_item_id=work_item_id,
+            target_status=target,
+            expected_version=version,
+        )
+
+    with pytest.raises(ValueError, match="Invalid WorkItem transition"):
+        service.transition_work_item(
+            database,
+            work_item_id=work_item_id,
+            target_status="InProgress",
+            expected_version=8,
+        )
+
+
+def test_work_item_transition_and_event_roll_back_together(tmp_path, monkeypatch):
+    database = tmp_path / "factory.sqlite3"
+    _register(database)
+    item = _create_work(database, "alpha", "Atomic transition")
+
+    def fail_event(*args, **kwargs):
+        raise RuntimeError("simulated transition event failure")
+
+    monkeypatch.setattr(service, "_append_event", fail_event)
+    with pytest.raises(RuntimeError, match="simulated transition event failure"):
+        service.transition_work_item(
+            database,
+            work_item_id=item["work_item_id"],
+            target_status="Clarifying",
+            expected_version=0,
+        )
+
+    current = service.list_work_items(database, project_id="alpha")[0]
+    assert current["status"] == "Created"
+    assert current["version"] == 0
+
+
+def test_schema_v1_work_items_are_preserved_by_v2_migration(tmp_path):
+    database = tmp_path / "legacy.sqlite3"
+    connection = sqlite3.connect(database)
+    connection.executescript(
+        """
+        CREATE TABLE schema_migrations (
+            version INTEGER PRIMARY KEY,
+            applied_at TEXT NOT NULL
+        );
+        INSERT INTO schema_migrations(version, applied_at) VALUES (1, 'legacy');
+        CREATE TABLE projects (
+            project_id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            repository TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        );
+        CREATE TABLE work_items (
+            work_item_id TEXT PRIMARY KEY,
+            project_id TEXT NOT NULL REFERENCES projects(project_id),
+            title TEXT NOT NULL,
+            description TEXT NOT NULL,
+            acceptance_criteria_json TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'Created' CHECK (status = 'Created'),
+            created_at TEXT NOT NULL
+        );
+        INSERT INTO projects VALUES ('legacy', 'Legacy', 'owner/legacy', '2026-01-01');
+        INSERT INTO work_items VALUES (
+            'legacy-item', 'legacy', 'Existing task', 'Preserve me',
+            '["criterion"]', 'Created', '2026-01-01'
+        );
+        """
+    )
+    connection.commit()
+    connection.close()
+
+    migrated = connect(database)
+    try:
+        row = migrated.execute(
+            "SELECT status, version, created_at, updated_at FROM work_items WHERE work_item_id = ?",
+            ("legacy-item",),
+        ).fetchone()
+        versions = migrated.execute(
+            "SELECT version FROM schema_migrations ORDER BY version"
+        ).fetchall()
+        assert dict(row) == {
+            "status": "Created",
+            "version": 0,
+            "created_at": "2026-01-01",
+            "updated_at": "2026-01-01",
+        }
+        assert [item["version"] for item in versions] == [1, 2]
+    finally:
+        migrated.close()
