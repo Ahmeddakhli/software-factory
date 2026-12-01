@@ -217,8 +217,8 @@ class WorkspaceSnapshotBuilder:
             if (
                 len(content) != before.st_size
                 or len(content) > max_bytes
-                or (before.st_size, before.st_mtime_ns, before.st_ino)
-                != (after.st_size, after.st_mtime_ns, after.st_ino)
+                or (before.st_size, before.st_mtime_ns, before.st_ctime_ns, before.st_ino)
+                != (after.st_size, after.st_mtime_ns, after.st_ctime_ns, after.st_ino)
             ):
                 raise WorkspaceSnapshotError("workspace file changed while being read")
             return content
@@ -302,7 +302,13 @@ class WorkspaceSnapshotBuilder:
 
             for child in children:
                 relative = f"{prefix}/{child.name}" if prefix else child.name
-                if _CONTROL_CHARS.search(relative) or "\\" in relative:
+                path_parts = PurePosixPath(relative).parts
+                if (
+                    _CONTROL_CHARS.search(relative)
+                    or "\\" in relative
+                    or not path_parts
+                    or ":" in path_parts[0]
+                ):
                     raise WorkspaceSnapshotError("workspace contains an unsafe path")
                 if relative.startswith(_RESERVED_PREFIX) or relative == "__software_factory__":
                     raise WorkspaceSnapshotError("workspace uses the reserved __software_factory__ path")
