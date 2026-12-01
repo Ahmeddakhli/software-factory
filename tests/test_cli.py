@@ -313,3 +313,16 @@ def test_policy_resolve_cli_reports_default_deny(tmp_path, capsys):
     assert report["decision"] == "deny"
     assert report["reason_code"] == "missing_grant"
     assert "factory" in report["missing_grants"]
+
+
+
+def test_dispatch_validate_cli_is_non_executing(tmp_path, capsys):
+    import json
+    from pathlib import Path
+
+    example = Path("templates/dispatch/contract.example.json")
+    assert main(["dispatch", "validate", "--file", str(example)]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["valid"] is True
+    assert report["execution_performed"] is False
+    assert len(report["contract_digest"]) == 64
