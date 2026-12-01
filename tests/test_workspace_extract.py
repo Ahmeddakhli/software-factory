@@ -151,3 +151,23 @@ def test_safe_extractor_rejects_symlink_members_even_with_matching_manifest(tmp_
             expected_archive_digest=hashlib.sha256(raw).hexdigest(),
             expected_manifest_digest=snapshot.manifest_digest,
         )
+
+
+def test_safe_extractor_checks_expected_source_revision(tmp_path):
+    root = tmp_path / "source"
+    root.mkdir()
+    (root / "app.py").write_text("print('source')", encoding="utf-8")
+    store = ArtifactStore(tmp_path / "artifacts")
+    snapshot = WorkspaceSnapshotBuilder(store, allowed_root=tmp_path).build(
+        root, source_revision="f" * 40
+    )
+    archive = store.get_bytes(snapshot.artifact_digest)
+
+    with pytest.raises(WorkspaceExtractionError, match="source revision"):
+        safe_extract_workspace_archive(
+            archive,
+            tmp_path / "wrong-revision",
+            expected_archive_digest=snapshot.artifact_digest,
+            expected_manifest_digest=snapshot.manifest_digest,
+            expected_source_revision="e" * 40,
+        )
