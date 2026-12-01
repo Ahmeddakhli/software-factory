@@ -20,7 +20,7 @@ not create, update, or delete Azure resources.
   non-empty managedIdentitySettings.
 
 The verifier requests the pool using the Azure Container Apps Session Pools
-GET API version 2026-01-01. A failed request, missing field, malformed
+GET API version 2026-01-01, as documented in the current Microsoft REST API reference. A failed request, missing field, malformed
 response, endpoint mismatch, or policy mismatch fails closed.
 
 ## Credentials and network
