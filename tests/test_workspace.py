@@ -1,4 +1,5 @@
 import hashlib
+import io
 import os
 import tarfile
 from pathlib import Path
@@ -32,7 +33,7 @@ def test_snapshot_is_deterministic_and_contains_manifest(tmp_path):
     assert first.excluded_count == 0
 
     archive = store.get_bytes(first.artifact_digest)
-    with tarfile.open(fileobj=__import__("io").BytesIO(archive), mode="r:") as tar:
+    with tarfile.open(fileobj=io.BytesIO(archive), mode="r:") as tar:
         assert tar.getnames() == [
             "README.md",
             "run.sh",
@@ -138,3 +139,36 @@ def test_snapshot_supports_additional_project_policy_excludes(tmp_path):
     with tarfile.open(fileobj=__import__("io").BytesIO(archive), mode="r:") as tar:
         assert tar.getnames() == ["README.md", "__software_factory__/manifest.json"]
     assert snapshot.excluded_count == 1
+
+
+def test_snapshot_rejects_root_and_parent_symlink_paths(tmp_path):
+    real_root = tmp_path / "real"
+    real_root.mkdir()
+    (real_root / "app.py").write_text("print('ok')", encoding="utf-8")
+    root_link = tmp_path / "root-link"
+    root_link.symlink_to(real_root, target_is_directory=True)
+
+    snapshot_builder, _ = builder(tmp_path)
+    with pytest.raises(WorkspaceSnapshotError, match="symlink"):
+        snapshot_builder.build(root_link)
+
+    parent_link = tmp_path / "parent-link"
+    parent_link.symlink_to(tmp_path, target_is_directory=True)
+    with pytest.raises(WorkspaceSnapshotError, match="symbolic links"):
+        snapshot_builder.build(parent_link / "real")
+
+
+def test_snapshot_excludes_additional_credential_file_patterns(tmp_path):
+    root = tmp_path / "project"
+    root.mkdir()
+    (root / "main.py").write_text("print('ok')", encoding="utf-8")
+    (root / "prod.env").write_text("TOKEN=secret", encoding="utf-8")
+    (root / ".npmrc").write_text("//registry.example/:_authToken=secret", encoding="utf-8")
+    (root / "local.settings.json").write_text('{"Values":{"SECRET":"x"}}', encoding="utf-8")
+
+    snapshot_builder, store = builder(tmp_path)
+    snapshot = snapshot_builder.build(root)
+    archive = store.get_bytes(snapshot.artifact_digest)
+    with tarfile.open(fileobj=io.BytesIO(archive), mode="r:") as tar:
+        assert tar.getnames() == ["main.py", "__software_factory__/manifest.json"]
+    assert snapshot.excluded_count == 3
