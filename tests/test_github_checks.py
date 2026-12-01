@@ -185,10 +185,14 @@ def test_github_checks_cli_uses_checks_only_token_and_returns_verification_resul
     from software_factory.runtime import ExecutionResult
 
     seen = {}
+    def fake_from_environment(cls, **kwargs):
+        seen["permissions"] = kwargs["requested_permissions"]
+        return object()
+
     monkeypatch.setattr(
         cli.GitHubAppInstallationTokenProvider,
         "from_environment",
-        classmethod(lambda cls, **kwargs: seen.setdefault("permissions", kwargs["requested_permissions"]) or object()),
+        classmethod(fake_from_environment),
     )
 
     class FakeRuntime:
