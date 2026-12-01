@@ -11,6 +11,7 @@ from software_factory import service
 from software_factory.manifest import diagnose_manifest, load_manifest
 from software_factory.policy import load_policy, resolve_policy
 from software_factory.dispatch import load_dispatch_contract
+from software_factory.runtime import runtime_status
 from software_factory.dispatch_store import (
     cancel_dispatch_attempt,
     create_dispatch_attempt,
