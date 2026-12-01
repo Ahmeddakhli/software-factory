@@ -19,7 +19,7 @@ from software_factory.context import build_context, context_builder_status
 from software_factory.skills import skill_status, verify_inventory, write_inventory
 from software_factory.sandbox import inspect_sandbox_environment, sandbox_status, validate_report_file
 from software_factory.tool_gateway import tool_gateway_status
-from software_factory.azure_sessions import UrllibTransport, azure_session_status
+from software_factory.azure_sessions import AzureSessionConfig, UrllibTransport, azure_session_status
 from software_factory.azure_arm_pool_policy import AzureArmPoolPolicyVerifier, AzureCliTokenProvider
 from software_factory.artifacts import ArtifactStore
 from software_factory.delivery import (
@@ -643,10 +643,9 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
         if args.command == "azure-session" and args.azure_session_command == "verify-pool":
+            AzureSessionConfig(pool_endpoint=args.endpoint)
             from urllib.parse import urlsplit
             parts = urlsplit(args.endpoint).path.rstrip("/").split("/")
-            if len(parts) != 7 or parts[1].lower() != "subscriptions":
-                raise ValueError("endpoint must contain a valid Azure subscription resource path")
             token_provider = AzureCliTokenProvider(subscription_id=parts[2])
             verifier = AzureArmPoolPolicyVerifier(
                 token_provider=token_provider,
