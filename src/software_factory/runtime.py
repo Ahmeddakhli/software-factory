@@ -96,7 +96,7 @@ class LocalSandboxRuntime:
 
 
 class RuntimeSupervisor:
-    """Coordinates one persisted attempt with a runtime adapter."""
+    """Supervises one claimed attempt with a qualified runtime adapter."""
 
     def __init__(self, database_path: str | Path, runtime: RuntimeAdapter):
         self.database_path = database_path
@@ -110,11 +110,7 @@ class RuntimeSupervisor:
         fixture_id: str | None = None,
         lease_seconds: int = 60,
     ) -> dict[str, Any]:
-        # Fail before claiming a lease if the runtime cannot safely execute.
         self.runtime.assert_qualified()
-        attempt = dispatch_store.get_dispatch_attempt(
-            self.database_path, attempt_id=attempt_id
-        )
         lease = dispatch_store.claim_dispatch_attempt(
             self.database_path,
             attempt_id=attempt_id,
@@ -122,14 +118,79 @@ class RuntimeSupervisor:
             lease_seconds=lease_seconds,
         )
         if not lease.get("claimed", True):
-            return {"attempt_id": attempt_id, "status": lease["status"], "runtime": self.runtime.runtime_name}
+            return {
+                "attempt_id": attempt_id,
+                "status": lease["status"],
+                "runtime": self.runtime.runtime_name,
+            }
+        return self.run_claimed_attempt(
+            attempt_id=attempt_id,
+            worker_id=worker_id,
+            lease=lease,
+            fixture_id=fixture_id,
+        )
+
+    def run_next(
+        self,
+        *,
+        worker_id: str,
+        fixture_id: str | None = None,
+        lease_seconds: int = 60,
+    ) -> dict[str, Any]:
+        """Claim and supervise at most one queued attempt for this Worker."""
+        self.runtime.assert_qualified()
+        lease = dispatch_store.claim_next_dispatch_attempt(
+            self.database_path,
+            worker_id=worker_id,
+            lease_seconds=lease_seconds,
+        )
+        if not lease.get("claimed", False):
+            return {
+                "attempt_id": lease.get("attempt_id"),
+                "status": lease["status"],
+                "runtime": self.runtime.runtime_name,
+                "claimed": False,
+            }
+        return self.run_claimed_attempt(
+            attempt_id=lease["attempt_id"],
+            worker_id=worker_id,
+            lease=lease,
+            fixture_id=fixture_id,
+        )
+
+    def run_claimed_attempt(
+        self,
+        *,
+        attempt_id: str,
+        worker_id: str,
+        lease: dict[str, Any],
+        fixture_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Execute only after a lease was claimed by this supervisor."""
+        if (
+            not isinstance(lease, dict)
+            or lease.get("attempt_id") != attempt_id
+            or lease.get("worker_id") != worker_id
+            or not isinstance(lease.get("lease_token"), str)
+            or type(lease.get("fencing_token")) is not int
+        ):
+            raise ValueError("lease does not match the requested attempt and worker")
+        attempt = dispatch_store.get_dispatch_attempt(
+            self.database_path, attempt_id=attempt_id
+        )
+        if attempt["status"] != "Running":
+            return {
+                "attempt_id": attempt_id,
+                "runtime": self.runtime.runtime_name,
+                "status": attempt["status"],
+                "execution_performed": False,
+            }
 
         try:
             result = self.runtime.execute(attempt["contract"], fixture_id=fixture_id)
             if not isinstance(result, ExecutionResult):
                 raise TypeError("runtime adapters must return ExecutionResult")
         except Exception as error:
-            # The attempt is failed only if this supervisor still owns its lease.
             finished = dispatch_store.finish_dispatch_attempt(
                 self.database_path,
                 attempt_id=attempt_id,
