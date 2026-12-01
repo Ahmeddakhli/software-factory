@@ -317,11 +317,13 @@ def test_delivery_authorization_consumes_exact_approval_and_is_idempotent(tmp_pa
         database,
         delivery_id=package["delivery_id"],
         approval_id=package["approval_id"],
+        artifact_root=context["artifact_root"],
     )
     retried = authorize_delivery(
         database,
         delivery_id=package["delivery_id"],
         approval_id=package["approval_id"],
+        artifact_root=context["artifact_root"],
     )
 
     assert authorized["status"] == "Authorized"
@@ -383,6 +385,7 @@ def test_expired_delivery_approval_expires_package_and_approval_together(tmp_pat
         database,
         delivery_id=package["delivery_id"],
         approval_id=package["approval_id"],
+        artifact_root=context["artifact_root"],
     )
     assert result["status"] == "Expired"
     assert result["version"] == 1
@@ -408,6 +411,7 @@ def test_draft_pr_payload_is_review_only_and_adapter_never_pushes(tmp_path):
         database,
         delivery_id=package["delivery_id"],
         approval_id=package["approval_id"],
+        artifact_root=context["artifact_root"],
     )
 
     payload = draft_pr_payload(database, delivery_id=package["delivery_id"])
