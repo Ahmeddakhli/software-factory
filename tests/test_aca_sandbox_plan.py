@@ -29,8 +29,8 @@ def plan(**overrides):
         "max_runtime_seconds": 120,
         "rates": rates(),
         "max_cost_usd": Decimal("0.01"),
-        "image_storage_gib": Decimal("0"),
-        "image_retention_hours": 0,
+        "image_storage_gib": Decimal("5"),
+        "image_retention_hours": 1,
     }
     values.update(overrides)
     return build_aca_sandbox_plan(**values)
@@ -76,7 +76,9 @@ def test_plan_requires_region_to_be_both_service_supported_and_subscription_allo
         ({"max_runtime_seconds": 0}, "max_runtime_seconds"),
         ({"max_runtime_seconds": 601}, "max_runtime_seconds"),
         ({"max_runtime_seconds": True}, "max_runtime_seconds"),
-        ({"storage_retention_hours": 25}, "storage_retention_hours"),
+        ({"image_retention_hours": 25}, "image_retention_hours"),
+        ({"image_storage_gib": Decimal("0")}, "image_storage_gib"),
+        ({"max_cost_usd": 0.01}, "max_cost_usd"),
         ({"max_cost_usd": "0"}, "max_cost_usd"),
     ],
 )
