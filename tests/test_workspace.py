@@ -12,7 +12,7 @@ from software_factory.workspace import WorkspaceSnapshotBuilder, WorkspaceSnapsh
 
 def builder(tmp_path, **kwargs):
     store = ArtifactStore(tmp_path / "artifacts", max_artifact_bytes=1024 * 1024)
-    return WorkspaceSnapshotBuilder(store, **kwargs), store
+    return WorkspaceSnapshotBuilder(store, allowed_root=tmp_path, **kwargs), store
 
 
 def test_snapshot_is_deterministic_and_contains_manifest(tmp_path):
@@ -155,7 +155,7 @@ def test_snapshot_rejects_root_and_parent_symlink_paths(tmp_path):
 
     parent_link = tmp_path / "parent-link"
     parent_link.symlink_to(tmp_path, target_is_directory=True)
-    with pytest.raises(WorkspaceSnapshotError, match="symbolic links"):
+    with pytest.raises(WorkspaceSnapshotError, match="symlinks"):
         snapshot_builder.build(parent_link / "real")
 
 
