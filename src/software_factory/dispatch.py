@@ -156,17 +156,18 @@ def validate_dispatch_contract(data: Any) -> dict[str, Any]:
 
 def _workspace_descriptor(value: Any) -> dict[str, Any]:
     """Validate an immutable source snapshot reference bound to a dispatch."""
-    allowed = {
+    required = {
         "artifact_digest",
         "manifest_digest",
         "archive_size_bytes",
         "file_count",
         "uncompressed_size_bytes",
     }
+    allowed = required | {"source_revision"}
     if not isinstance(value, dict):
         raise DispatchContractError("workspace must be an object")
     _reject_unknown(value, allowed, "workspace descriptor")
-    if set(value) != allowed:
+    if not required.issubset(value) or set(value) - allowed:
         raise DispatchContractError("workspace must define artifact_digest, manifest_digest, archive_size_bytes, file_count, and uncompressed_size_bytes")
 
     artifact_digest = _digest(value["artifact_digest"], "workspace.artifact_digest")
@@ -174,19 +175,28 @@ def _workspace_descriptor(value: Any) -> dict[str, Any]:
     archive_size = value["archive_size_bytes"]
     file_count = value["file_count"]
     uncompressed_size = value["uncompressed_size_bytes"]
+    source_revision = value.get("source_revision")
     if type(archive_size) is not int or not 1 <= archive_size <= 25 * 1024 * 1024:
         raise DispatchContractError("workspace.archive_size_bytes must be between 1 and 25 MiB")
     if type(file_count) is not int or not 0 <= file_count <= 20_000:
         raise DispatchContractError("workspace.file_count must be between 0 and 20000")
     if type(uncompressed_size) is not int or not 0 <= uncompressed_size <= 100 * 1024 * 1024:
         raise DispatchContractError("workspace.uncompressed_size_bytes must be between 0 and 100 MiB")
-    return {
+    if "source_revision" in value and (
+        not isinstance(source_revision, str)
+        or not re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", source_revision)
+    ):
+        raise DispatchContractError("workspace.source_revision must be a lowercase Git commit SHA")
+    normalized = {
         "artifact_digest": artifact_digest,
         "manifest_digest": manifest_digest,
         "archive_size_bytes": archive_size,
         "file_count": file_count,
         "uncompressed_size_bytes": uncompressed_size,
     }
+    if source_revision is not None:
+        normalized["source_revision"] = source_revision
+    return normalized
 
 
 def load_dispatch_contract(path: str | Path) -> dict[str, Any]:
