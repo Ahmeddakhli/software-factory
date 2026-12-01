@@ -256,10 +256,14 @@ def normalize_github_repository(value: str) -> str:
     raw = value.strip()
     if "://" in raw:
         parsed = urlsplit(raw)
+        try:
+            port = parsed.port
+        except ValueError as error:
+            raise GitHubSourceError("repository URL contains an invalid port") from error
         if (
             parsed.scheme != "https"
             or parsed.hostname != "github.com"
-            or parsed.port is not None
+            or port is not None
             or parsed.username is not None
             or parsed.password is not None
             or parsed.query
