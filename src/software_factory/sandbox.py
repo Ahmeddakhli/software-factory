@@ -145,6 +145,13 @@ def validate_proof_report(
 ) -> dict[str, Any]:
     if not isinstance(report, dict):
         raise SandboxProofError("proof report must be an object")
+    expected_fields = {
+        "schema_version", "proof_suite_version", "proof_suite_digest", "adapter_id",
+        "host_fingerprint", "checks", "checks_passed", "attestation",
+        "qualification_status", "untrusted_code_executed", "report_digest",
+    }
+    if set(report) != expected_fields:
+        raise SandboxProofError("proof report contains missing or unknown fields")
     supplied_digest = report.get("report_digest")
     if not isinstance(supplied_digest, str) or not _DIGEST.fullmatch(supplied_digest):
         raise SandboxProofError("proof report digest is missing or invalid")
@@ -155,8 +162,13 @@ def validate_proof_report(
         raise SandboxProofError("proof report digest mismatch")
     if report.get("schema_version") != SCHEMA_VERSION:
         raise SandboxProofError("unsupported proof report schema")
-    if report.get("proof_suite_digest") != proof_suite_digest():
-        raise SandboxProofError("proof suite digest mismatch")
+    if (
+        report.get("proof_suite_version") != PROOF_SUITE_VERSION
+        or report.get("proof_suite_digest") != proof_suite_digest()
+    ):
+        raise SandboxProofError("proof suite version or digest mismatch")
+    if report.get("untrusted_code_executed") is not False:
+        raise SandboxProofError("proof report cannot claim that untrusted code was executed")
     if report.get("host_fingerprint") != expected_host_fingerprint:
         return {
             "valid": False,
