@@ -258,6 +258,7 @@ def validate_report_file(
     report_path: str | Path,
     *,
     expected_host_fingerprint: str | None = None,
+    attestation_verifier: Callable[[dict[str, Any]], bool] | None = None,
 ) -> dict[str, Any]:
     path = Path(report_path).expanduser()
     if path.is_symlink() or not path.is_file() or path.stat().st_size > 1024 * 1024:
@@ -272,7 +273,7 @@ def validate_report_file(
     return validate_proof_report(
         report,
         expected_host_fingerprint=current_fingerprint,
-        attestation_verifier=None,
+        attestation_verifier=attestation_verifier,
     )
 
 
