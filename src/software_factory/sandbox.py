@@ -517,6 +517,9 @@ def create_owner_attestor(
         store = {"schema_version": 1, "trusted_signers": {}}
 
     private_key = Ed25519PrivateKey.generate()
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    if not isinstance(private_key, Ed25519PrivateKey):
+        raise SandboxProofError("private key must use Ed25519")
     public_key = private_key.public_key().public_bytes(
         serialization.Encoding.Raw,
         serialization.PublicFormat.Raw,
@@ -668,9 +671,6 @@ def attest_report_file(
             private_file.read_bytes(),
             password=passphrase.encode("utf-8"),
         )
-        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-        if not isinstance(private_key, Ed25519PrivateKey):
-            raise SandboxProofError("private key must use Ed25519")
     except (ValueError, TypeError) as error:
         raise SandboxProofError("private key could not be decrypted with the supplied passphrase") from error
     except ImportError as error:
