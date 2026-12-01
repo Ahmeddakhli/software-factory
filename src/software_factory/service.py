@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -281,6 +282,296 @@ def list_work_items(
     for row in rows:
         item = dict(row)
         item["acceptance_criteria"] = json.loads(item.pop("acceptance_criteria_json"))
+        result.append(item)
+    return result
+
+
+
+APPROVAL_ACTIONS = {
+    "worker.execute",
+    "model.remote",
+    "git.push",
+    "git.merge",
+    "deploy.preview",
+    "deploy.staging",
+    "deploy.production",
+}
+_APPROVAL_DIGEST = re.compile(r"^[0-9a-f]{64}$")
+
+
+def _approval_scope(scope: dict[str, Any], *, project_id: str, work_item_id: str) -> str:
+    if not isinstance(scope, dict) or not scope:
+        raise ValueError("approval scope must be a non-empty object")
+    normalized: dict[str, str] = {}
+    for key, value in scope.items():
+        if not isinstance(key, str) or not key.strip():
+            raise ValueError("approval scope keys must be non-empty strings")
+        cleaned_key = key.strip()
+        if any(part in cleaned_key.lower() for part in ("secret", "token", "password", "credential", "api_key")):
+            raise ValueError("approval scope must not contain secret-related fields")
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(f"approval scope value for {cleaned_key} must be a non-empty string")
+        cleaned_value = value.strip()
+        if cleaned_value in {"*", "all", "**"}:
+            raise ValueError("wildcard approval scopes are not allowed")
+        normalized[cleaned_key] = cleaned_value
+    if normalized.get("project_id") != project_id:
+        raise ValueError("approval scope project_id must match the WorkItem project")
+    if normalized.get("work_item_id") != work_item_id:
+        raise ValueError("approval scope work_item_id must match the target WorkItem")
+    return json.dumps(normalized, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+
+
+def request_approval(
+    database_path: str | Path,
+    *,
+    work_item_id: str,
+    action: str,
+    subject_digest: str,
+    scope: dict[str, Any],
+    ttl_seconds: int = 3600,
+) -> dict[str, Any]:
+    """Create a pending one-operation approval bound to an exact digest and scope."""
+    work_item_id = _required(work_item_id, "work item id")
+    action = _required(action, "approval action")
+    if action not in APPROVAL_ACTIONS:
+        raise ValueError(f"Unsupported approval action: {action}")
+    if not isinstance(subject_digest, str) or not _APPROVAL_DIGEST.fullmatch(subject_digest):
+        raise ValueError("subject digest must be a lowercase SHA-256 hex digest")
+    if type(ttl_seconds) is not int or not 60 <= ttl_seconds <= 86400:
+        raise ValueError("approval TTL must be between 60 and 86400 seconds")
+
+    approval_id = str(uuid.uuid4())
+    created_at = _now()
+    expires_at = (datetime.fromisoformat(created_at) + timedelta(seconds=ttl_seconds)).isoformat()
+
+    with session(database_path) as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        work_item = connection.execute(
+            "SELECT project_id FROM work_items WHERE work_item_id = ?",
+            (work_item_id,),
+        ).fetchone()
+        if work_item is None:
+            raise ValueError(f"Unknown WorkItem: {work_item_id}")
+        scope_json = _approval_scope(
+            scope,
+            project_id=work_item["project_id"],
+            work_item_id=work_item_id,
+        )
+        connection.execute(
+            """
+            INSERT INTO approvals(
+                approval_id, work_item_id, action, subject_digest, scope_json,
+                status, expires_at, created_at, updated_at, version
+            ) VALUES (?, ?, ?, ?, ?, 'Pending', ?, ?, ?, 0)
+            """,
+            (
+                approval_id, work_item_id, action, subject_digest, scope_json,
+                expires_at, created_at, created_at,
+            ),
+        )
+        _append_event(
+            connection,
+            aggregate_type="Approval",
+            aggregate_id=approval_id,
+            event_type="ApprovalRequested",
+            payload={
+                "work_item_id": work_item_id,
+                "action": action,
+                "subject_digest": subject_digest,
+                "scope": json.loads(scope_json),
+                "expires_at": expires_at,
+            },
+            created_at=created_at,
+        )
+
+    return {
+        "approval_id": approval_id,
+        "work_item_id": work_item_id,
+        "action": action,
+        "subject_digest": subject_digest,
+        "scope": json.loads(scope_json),
+        "status": "Pending",
+        "expires_at": expires_at,
+        "version": 0,
+    }
+
+
+def decide_approval(
+    database_path: str | Path,
+    *,
+    approval_id: str,
+    decision: str,
+    expected_version: int,
+) -> dict[str, Any]:
+    """Approve or deny a pending request with an optimistic version check."""
+    approval_id = _required(approval_id, "approval id")
+    if decision not in {"Approved", "Denied"}:
+        raise ValueError("decision must be Approved or Denied")
+    if type(expected_version) is not int or expected_version < 0:
+        raise ValueError("expected version must be a non-negative integer")
+
+    with session(database_path) as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        row = connection.execute(
+            """
+            SELECT approval_id, work_item_id, action, subject_digest,
+                   scope_json, status, expires_at, version
+            FROM approvals WHERE approval_id = ?
+            """,
+            (approval_id,),
+        ).fetchone()
+        if row is None:
+            raise ValueError(f"Unknown approval: {approval_id}")
+        if row["version"] != expected_version:
+            raise ValueError(
+                f"Approval version conflict: expected {expected_version}, current {row['version']}"
+            )
+        if row["status"] != "Pending":
+            raise ValueError(f"Approval is not pending: {row['status']}")
+
+        now = _now()
+        if datetime.fromisoformat(row["expires_at"]) <= datetime.fromisoformat(now):
+            status = "Expired"
+            event_type = "ApprovalExpired"
+        else:
+            status = decision
+            event_type = "ApprovalApproved" if decision == "Approved" else "ApprovalDenied"
+
+        next_version = row["version"] + 1
+        connection.execute(
+            """
+            UPDATE approvals
+            SET status = ?, version = ?, updated_at = ?,
+                approved_at = CASE WHEN ? = 'Approved' THEN ? ELSE approved_at END,
+                denied_at = CASE WHEN ? = 'Denied' THEN ? ELSE denied_at END
+            WHERE approval_id = ? AND version = ?
+            """,
+            (
+                status, next_version, now,
+                status, now, status, now,
+                approval_id, expected_version,
+            ),
+        )
+        _append_event(
+            connection,
+            aggregate_type="Approval",
+            aggregate_id=approval_id,
+            event_type=event_type,
+            payload={
+                "work_item_id": row["work_item_id"],
+                "action": row["action"],
+                "status": status,
+                "version": next_version,
+            },
+            created_at=now,
+        )
+
+    return {"approval_id": approval_id, "status": status, "version": next_version}
+
+
+def consume_approval(
+    database_path: str | Path,
+    *,
+    approval_id: str,
+    action: str,
+    subject_digest: str,
+    scope: dict[str, Any],
+) -> dict[str, Any]:
+    """Consume an approved operation once, only for its exact action, digest, and scope."""
+    approval_id = _required(approval_id, "approval id")
+    if not isinstance(subject_digest, str) or not _APPROVAL_DIGEST.fullmatch(subject_digest):
+        raise ValueError("subject digest must be a lowercase SHA-256 hex digest")
+
+    with session(database_path) as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        row = connection.execute(
+            """
+            SELECT approval_id, work_item_id, action, subject_digest,
+                   scope_json, status, expires_at, version
+            FROM approvals WHERE approval_id = ?
+            """,
+            (approval_id,),
+        ).fetchone()
+        if row is None:
+            raise ValueError(f"Unknown approval: {approval_id}")
+        work_item = connection.execute(
+            "SELECT project_id FROM work_items WHERE work_item_id = ?",
+            (row["work_item_id"],),
+        ).fetchone()
+        requested_scope = _approval_scope(
+            scope,
+            project_id=work_item["project_id"],
+            work_item_id=row["work_item_id"],
+        )
+        if action != row["action"]:
+            raise ValueError("Approval action mismatch")
+        if subject_digest != row["subject_digest"]:
+            raise ValueError("Approval digest mismatch")
+        if requested_scope != row["scope_json"]:
+            raise ValueError("Approval scope mismatch")
+        if row["status"] != "Approved":
+            raise ValueError(f"Approval is not consumable: {row['status']}")
+
+        now = _now()
+        if datetime.fromisoformat(row["expires_at"]) <= datetime.fromisoformat(now):
+            status = "Expired"
+            event_type = "ApprovalExpired"
+            consumed = False
+        else:
+            status = "Consumed"
+            event_type = "ApprovalConsumed"
+            consumed = True
+
+        next_version = row["version"] + 1
+        connection.execute(
+            """
+            UPDATE approvals
+            SET status = ?, version = ?, updated_at = ?,
+                consumed_at = CASE WHEN ? = 'Consumed' THEN ? ELSE consumed_at END
+            WHERE approval_id = ? AND version = ?
+            """,
+            (status, next_version, now, status, now, approval_id, row["version"]),
+        )
+        _append_event(
+            connection,
+            aggregate_type="Approval",
+            aggregate_id=approval_id,
+            event_type=event_type,
+            payload={
+                "work_item_id": row["work_item_id"],
+                "action": row["action"],
+                "subject_digest": row["subject_digest"],
+                "status": status,
+                "version": next_version,
+            },
+            created_at=now,
+        )
+
+    return {"approval_id": approval_id, "status": status, "version": next_version, "consumed": consumed}
+
+
+def list_approvals(
+    database_path: str | Path,
+    *,
+    work_item_id: str,
+) -> list[dict[str, Any]]:
+    work_item_id = _required(work_item_id, "work item id")
+    with session(database_path) as connection:
+        rows = connection.execute(
+            """
+            SELECT approval_id, work_item_id, action, subject_digest,
+                   scope_json, status, expires_at, created_at, updated_at, version
+            FROM approvals
+            WHERE work_item_id = ?
+            ORDER BY created_at, approval_id
+            """,
+            (work_item_id,),
+        ).fetchall()
+    result = []
+    for row in rows:
+        item = dict(row)
+        item["scope"] = json.loads(item.pop("scope_json"))
         result.append(item)
     return result
 
