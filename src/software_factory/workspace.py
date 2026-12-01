@@ -558,9 +558,10 @@ def verify_workspace_artifact(
         or not isinstance(manifest.get("excluded_reason_counts"), dict)
         or any(not isinstance(key, str) or type(value) is not int or value < 0 for key, value in manifest["excluded_reason_counts"].items())
         or sum(manifest["excluded_reason_counts"].values()) != manifest["excluded_count"]
-        or (source_revision is not None and manifest.get("source_revision") != source_revision)
     ):
         raise WorkspaceSnapshotError("workspace manifest metadata does not match the dispatch descriptor")
+    if source_revision is not None and manifest.get("source_revision") != source_revision:
+        raise WorkspaceSnapshotError("workspace source revision does not match the dispatch descriptor")
     return archive_bytes
 
 
