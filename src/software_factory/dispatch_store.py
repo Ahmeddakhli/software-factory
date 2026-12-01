@@ -13,14 +13,22 @@ from typing import Any
 from software_factory.db import session
 from software_factory.dispatch import validate_dispatch_contract
 from software_factory.service import _append_event, _now
+from software_factory.artifacts import ArtifactStore
+from software_factory.workspace import verify_workspace_artifact
 
 
 def create_dispatch_attempt(
     database_path: str | Path,
     contract_data: dict[str, Any],
+    *,
+    artifact_store: ArtifactStore | None = None,
 ) -> dict[str, Any]:
     """Persist one validated dispatch and atomically consume its exact worker approvals."""
     contract = validate_dispatch_contract(contract_data)
+    if "workspace" in contract:
+        if artifact_store is None:
+            raise ValueError("workspace dispatch requires a verified ArtifactStore")
+        verify_workspace_artifact(artifact_store, contract["workspace"])
     now = _now()
 
     with session(database_path) as connection:
@@ -90,6 +98,13 @@ def create_dispatch_attempt(
                 "attempt_id": contract["attempt_id"],
                 "policy_digest": contract["policy_digest"],
             }
+            if "workspace" in contract:
+                required_scope.update({
+                    "workspace_artifact_digest": contract["workspace"]["artifact_digest"],
+                    "workspace_manifest_digest": contract["workspace"]["manifest_digest"],
+                })
+                if "source_revision" in contract["workspace"]:
+                    required_scope["workspace_source_revision"] = contract["workspace"]["source_revision"]
             if any(approval_scope.get(key) != value for key, value in required_scope.items()):
                 raise ValueError("approval scope does not match dispatch contract")
 

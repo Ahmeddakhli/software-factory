@@ -181,3 +181,99 @@ def test_contract_revalidation_accepts_only_matching_supplied_digest():
     tampered["contract_digest"] = "f" * 64
     with pytest.raises(DispatchContractError, match="does not match"):
         validate_dispatch_contract(tampered)
+
+
+def test_contract_accepts_workspace_snapshot_and_binds_it_into_contract_digest():
+    data = valid_contract()
+    data["workspace"] = {
+        "artifact_digest": "c" * 64,
+        "manifest_digest": "d" * 64,
+        "archive_size_bytes": 4096,
+        "file_count": 3,
+        "uncompressed_size_bytes": 2048,
+        "source_revision": "a" * 40,
+    }
+
+    normalized = validate_dispatch_contract(data)
+    assert normalized["workspace"] == data["workspace"]
+
+    changed = valid_contract()
+    changed["workspace"] = dict(data["workspace"], artifact_digest="e" * 64)
+    assert validate_dispatch_contract(changed)["contract_digest"] != normalized["contract_digest"]
+
+
+@pytest.mark.parametrize(
+    "workspace,message",
+    [
+        (None, "workspace must be an object"),
+        ({}, "workspace must define"),
+        (
+            {
+                "artifact_digest": "z" * 64,
+                "manifest_digest": "d" * 64,
+                "archive_size_bytes": 4096,
+                "file_count": 3,
+                "uncompressed_size_bytes": 2048,
+            },
+            "workspace.artifact_digest",
+        ),
+        (
+            {
+                "artifact_digest": "c" * 64,
+                "manifest_digest": "d" * 64,
+                "archive_size_bytes": True,
+                "file_count": 3,
+                "uncompressed_size_bytes": 2048,
+            },
+            "archive_size_bytes",
+        ),
+        (
+            {
+                "artifact_digest": "c" * 64,
+                "manifest_digest": "d" * 64,
+                "archive_size_bytes": 4096,
+                "file_count": 20001,
+                "uncompressed_size_bytes": 2048,
+            },
+            "file_count",
+        ),
+        (
+            {
+                "artifact_digest": "c" * 64,
+                "manifest_digest": "d" * 64,
+                "archive_size_bytes": 4096,
+                "file_count": 3,
+                "uncompressed_size_bytes": 100 * 1024 * 1024 + 1,
+            },
+            "uncompressed_size_bytes",
+        ),
+        (
+            {
+                "artifact_digest": "c" * 64,
+                "manifest_digest": "d" * 64,
+                "archive_size_bytes": 4096,
+                "file_count": 3,
+                "uncompressed_size_bytes": 2048,
+                "unexpected": "field",
+            },
+            "unknown workspace descriptor fields",
+        ),
+
+        (
+            {
+                "artifact_digest": "c" * 64,
+                "manifest_digest": "d" * 64,
+                "archive_size_bytes": 4096,
+                "file_count": 3,
+                "uncompressed_size_bytes": 2048,
+                "source_revision": "not-a-commit",
+            },
+            "source_revision",
+        ),
+    ],
+)
+def test_contract_rejects_invalid_workspace_descriptor(workspace, message):
+    data = valid_contract()
+    data["workspace"] = workspace
+    with pytest.raises(DispatchContractError, match=message):
+        validate_dispatch_contract(data)

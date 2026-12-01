@@ -29,6 +29,9 @@ from software_factory.azure_sessions import AzureCodeInterpreterClient, AzureSes
 from software_factory.azure_canary import run_azure_code_interpreter_canary
 from software_factory.azure_arm_pool_policy import AzureArmPoolPolicyVerifier, AzureCliTokenProvider
 from software_factory.artifacts import ArtifactStore
+from software_factory.workspace import WorkspaceSnapshotBuilder
+from software_factory.github_source import GitHubAppInstallationTokenProvider, GitHubRepositorySourceProvider
+from software_factory.github_checks import GitHubActionsChecksRuntime
 from software_factory.delivery import (
     authorize_delivery,
     draft_pr_payload,
@@ -147,6 +150,34 @@ def build_parser() -> argparse.ArgumentParser:
     resolve.add_argument("--file", type=Path, required=True)
     resolve.add_argument("--action", required=True)
 
+    github = commands.add_parser("github", help="Read-only GitHub repository operations")
+    github_commands = github.add_subparsers(dest="github_command", required=True)
+    github_checks = github_commands.add_parser(
+        "checks", help="Wait for named GitHub Actions checks on an immutable commit"
+    )
+    github_checks.add_argument("--repository", required=True)
+    github_checks.add_argument("--commit", required=True)
+    github_checks.add_argument("--required-check", action="append", required=True)
+    github_checks.add_argument("--allowed-repository", action="append", required=True)
+    github_checks.add_argument("--timeout", type=int, default=900)
+    github_checks.add_argument("--poll-interval", type=int, default=5)
+
+    source = commands.add_parser("source", help="Acquire immutable project source snapshots")
+    source_commands = source.add_subparsers(dest="source_command", required=True)
+    source_snapshot = source_commands.add_parser(
+        "snapshot", help="Fetch an allowlisted GitHub commit and create a secret-filtered workspace"
+    )
+    source_snapshot.add_argument("--repository", required=True)
+    source_snapshot.add_argument("--commit", required=True, help="Full immutable Git commit SHA")
+    source_snapshot.add_argument("--artifact-store", type=Path, required=True)
+    source_snapshot.add_argument("--workspace-root", type=Path, required=True)
+    source_snapshot.add_argument(
+        "--allowed-repository",
+        action="append",
+        required=True,
+        help="Explicit owner/repo allowlist entry; repeat for additional repositories",
+    )
+
     dispatch = commands.add_parser("dispatch", help="Validate Worker dispatch contracts")
     dispatch_commands = dispatch.add_subparsers(dest="dispatch_command", required=True)
     validate_dispatch = dispatch_commands.add_parser("validate", help="Validate a declarative dispatch contract")
@@ -154,6 +185,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     create_dispatch = dispatch_commands.add_parser("create", help="Persist a validated dispatch attempt")
     create_dispatch.add_argument("--file", type=Path, required=True)
+    create_dispatch.add_argument("--artifact-store", type=Path, help="Required when the dispatch contract references a workspace snapshot")
     list_dispatch = dispatch_commands.add_parser("list", help="List dispatch attempts for a WorkItem")
     list_dispatch.add_argument("--work-item", required=True)
     cancel_dispatch = dispatch_commands.add_parser("cancel", help="Cancel an unstarted or running attempt")
@@ -435,6 +467,58 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(report, ensure_ascii=False, indent=2))
             return 0
 
+        if args.command == "github" and args.github_command == "checks":
+            token_provider = GitHubAppInstallationTokenProvider.from_environment(
+                requested_permissions={"checks": "read"}
+            )
+            runtime = GitHubActionsChecksRuntime(
+                token_provider,
+                allowed_repositories=set(args.allowed_repository),
+                timeout_seconds=args.timeout,
+                poll_interval_seconds=args.poll_interval,
+            )
+            result = runtime.execute({
+                "repository": args.repository,
+                "source_revision": args.commit,
+                "required_checks": args.required_check,
+                "timeout_seconds": args.timeout,
+                "poll_interval_seconds": args.poll_interval,
+            })
+            print(json.dumps({
+                "exit_code": result.exit_code,
+                "stdout": result.stdout,
+                "stderr": result.stderr,
+                "project_code_executed_by_factory": False,
+            }, ensure_ascii=False, indent=2))
+            return result.exit_code
+
+        if args.command == "source" and args.source_command == "snapshot":
+            if not args.workspace_root.is_dir() or args.workspace_root.is_symlink():
+                raise ValueError("workspace-root must be an existing non-symlink directory")
+            artifact_store = ArtifactStore(args.artifact_store)
+            workspace_builder = WorkspaceSnapshotBuilder(
+                artifact_store,
+                allowed_root=args.workspace_root,
+            )
+            token_provider = GitHubAppInstallationTokenProvider.from_environment()
+            source_provider = GitHubRepositorySourceProvider(
+                token_provider,
+                allowed_repositories=set(args.allowed_repository),
+            )
+            result = source_provider.fetch_snapshot(
+                args.repository,
+                args.commit,
+                workspace_builder,
+            )
+            print(json.dumps({
+                "repository": result.repository,
+                "commit_sha": result.commit_sha,
+                "workspace": result.to_dispatch_descriptor(),
+                "source_acquisition_only": True,
+                "execution_performed": False,
+            }, ensure_ascii=False, indent=2))
+            return 0
+
         if args.command == "dispatch" and args.dispatch_command == "validate":
             contract = load_dispatch_contract(args.file)
             print(json.dumps({
@@ -448,7 +532,12 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
         if args.command == "dispatch" and args.dispatch_command == "create":
-            attempt = create_dispatch_attempt(args.db, load_dispatch_contract(args.file))
+            artifact_store = ArtifactStore(args.artifact_store) if args.artifact_store else None
+            attempt = create_dispatch_attempt(
+                args.db,
+                load_dispatch_contract(args.file),
+                artifact_store=artifact_store,
+            )
             print(json.dumps({
                 "dispatch_id": attempt["dispatch_id"],
                 "attempt_id": attempt["attempt_id"],
