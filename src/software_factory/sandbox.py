@@ -651,6 +651,7 @@ def attest_report_file(
     """Sign a report only when the encrypted private key matches the pinned trust store."""
     report_file = Path(report_path).expanduser()
     private_file = Path(private_key_path).expanduser()
+    _assert_outside_git_workspace(private_file)
     if report_file.is_symlink() or not report_file.is_file() or report_file.stat().st_size > 1024 * 1024:
         raise SandboxProofError("proof report must be a regular file no larger than 1 MiB")
     if private_file.is_symlink() or private_file.parent.resolve() != private_file.parent or not private_file.is_file() or private_file.stat().st_size > 16 * 1024:
