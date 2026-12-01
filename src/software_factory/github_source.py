@@ -41,10 +41,10 @@ _CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f]")
 
 
 _GIT_LAUNCHER = (
-    "import os, sys\\n"
-    "if sys.stdin.buffer.read(1) != b'1':\\n"
-    "    raise SystemExit(126)\\n"
-    "os.execvpe(sys.argv[1], sys.argv[1:], os.environ)\\n"
+    "import os, sys\n"
+    "if sys.stdin.buffer.read(1) != b'1':\n"
+    "    raise SystemExit(126)\n"
+    "os.execvpe(sys.argv[1], sys.argv[1:], os.environ)\n"
 )
 
 
