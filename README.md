@@ -74,3 +74,5 @@ See [Codespaces development guide](docs/implementation/CODESPACES.md) for cost c
 - Require human approval for sensitive decisions and production-impacting actions.
 - Verify changes with evidence before proposing a merge.
 - Workers are not permitted to execute against real project repositories until the local sandbox proof suite passes.
+
+See [ACA Sandbox pilot plan](docs/implementation/ACA-SANDBOX-PILOT-PLAN.md) for the side-effect-free cost and safety preflight.

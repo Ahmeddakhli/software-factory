@@ -1,3 +1,5 @@
+from datetime import date
+
 from software_factory.cli import main
 
 
@@ -338,3 +340,59 @@ def test_runtime_status_cli_reports_fixture_only_mode(tmp_path, capsys):
     assert status["local_sandbox_runtime"] == "disabled"
     assert status["local_sandbox_qualification"] == "not_qualified"
     assert status["execution_performed"] is False
+
+
+def test_sandbox_plan_aca_is_a_side_effect_free_cost_gated_plan(capsys):
+    import json
+
+    digest = "sha256:" + "a" * 64
+    result = main([
+        "sandbox", "plan-aca",
+        "--region", "uaenorth",
+        "--allowed-region", "uaenorth",
+        "--allowed-region", "francecentral",
+        "--image-reference", f"ghcr.io/example/factory-worker@{digest}",
+        "--image-digest", digest,
+        "--tier", "XS",
+        "--max-runtime-seconds", "120",
+        "--vcpu-rate", "0.00001",
+        "--memory-rate", "0.000002",
+        "--storage-rate", "0.10",
+        "--image-storage-gib", "5",
+        "--image-retention-hours", "1",
+        "--max-cost-usd", "0.01",
+        "--pricing-source-url", "https://azure.microsoft.com/pricing/calculator/",
+        "--pricing-checked-on", date.today().isoformat(),
+    ])
+
+    assert result == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["side_effects"] is False
+    assert payload["provisioning_authorized"] is False
+    assert payload["region"] == "uaenorth"
+    assert payload["network"]["default_action"] == "Deny"
+    assert payload["network"]["traffic_inspection"] == "Full"
+
+
+def test_sandbox_plan_aca_refuses_budget_overrun_without_azure_side_effects(capsys):
+    digest = "sha256:" + "a" * 64
+    result = main([
+        "sandbox", "plan-aca",
+        "--region", "uaenorth",
+        "--allowed-region", "uaenorth",
+        "--image-reference", f"ghcr.io/example/factory-worker@{digest}",
+        "--image-digest", digest,
+        "--tier", "M",
+        "--max-runtime-seconds", "600",
+        "--vcpu-rate", "0.1",
+        "--memory-rate", "0.1",
+        "--storage-rate", "0.1",
+        "--image-storage-gib", "5",
+        "--image-retention-hours", "24",
+        "--max-cost-usd", "0.00001",
+        "--pricing-source-url", "https://azure.microsoft.com/pricing/calculator/",
+        "--pricing-checked-on", __import__("datetime").date.today().isoformat(),
+    ])
+
+    assert result == 2
+    assert "exceeds approved ceiling" in capsys.readouterr().err

@@ -17,6 +17,7 @@ from software_factory.models import ModelProviderDescriptor, ModelEgressBroker, 
 from software_factory.inference import resource_aware_status
 from software_factory.context import build_context, context_builder_status
 from software_factory.skills import skill_status, verify_inventory, write_inventory
+from software_factory.aca_sandbox_plan import TIERS, SandboxCostRates, build_aca_sandbox_plan
 from software_factory.sandbox import (
     inspect_sandbox_environment,
     load_attestation_trust_store,
@@ -261,6 +262,21 @@ def build_parser() -> argparse.ArgumentParser:
     sandbox_validate = sandbox_commands.add_parser("validate-report", help="Validate a sandbox proof report")
     sandbox_validate.add_argument("--file", type=Path, required=True)
     sandbox_validate.add_argument("--trust-store", type=Path, help="Pinned Ed25519 public-key trust store")
+    sandbox_plan = sandbox_commands.add_parser("plan-aca", help="Build a side-effect-free ACA Sandbox pilot plan")
+    sandbox_plan.add_argument("--region", required=True)
+    sandbox_plan.add_argument("--allowed-region", action="append", required=True, help="Subscription-allowed region; repeat for each region")
+    sandbox_plan.add_argument("--image-reference", required=True, help="Immutable OCI image reference ending in @sha256:<digest>")
+    sandbox_plan.add_argument("--image-digest", required=True, help="Pinned lowercase sha256:<64 hex> digest")
+    sandbox_plan.add_argument("--tier", choices=sorted(TIERS), default="XS")
+    sandbox_plan.add_argument("--max-runtime-seconds", type=int, default=120)
+    sandbox_plan.add_argument("--vcpu-rate", required=True, help="Current regional USD per vCPU-second")
+    sandbox_plan.add_argument("--memory-rate", required=True, help="Current regional USD per GiB-second")
+    sandbox_plan.add_argument("--storage-rate", required=True, help="Current regional USD per GiB-month")
+    sandbox_plan.add_argument("--image-storage-gib", required=True)
+    sandbox_plan.add_argument("--image-retention-hours", type=int, default=1)
+    sandbox_plan.add_argument("--max-cost-usd", required=True, help="Explicit planning ceiling in USD; not a provider-enforced spend cap")
+    sandbox_plan.add_argument("--pricing-source-url", required=True, help="HTTPS Microsoft Azure pricing/documentation source")
+    sandbox_plan.add_argument("--pricing-checked-on", required=True, help="Pricing verification date in YYYY-MM-DD format")
 
     tool = commands.add_parser("tool", help="Inspect Tool Gateway capability enforcement")
     tool_commands = tool.add_subparsers(dest="tool_command", required=True)
@@ -637,6 +653,28 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.command == "sandbox" and args.sandbox_command == "status":
             print(json.dumps(sandbox_status(), ensure_ascii=False, indent=2))
+            return 0
+
+        if args.command == "sandbox" and args.sandbox_command == "plan-aca":
+            result = build_aca_sandbox_plan(
+                region=args.region,
+                subscription_allowed_regions=args.allowed_region,
+                image_reference=args.image_reference,
+                image_digest=args.image_digest,
+                tier_name=args.tier,
+                max_runtime_seconds=args.max_runtime_seconds,
+                rates=SandboxCostRates(
+                    vcpu_second_usd=args.vcpu_rate,
+                    gib_second_usd=args.memory_rate,
+                    storage_gib_month_usd=args.storage_rate,
+                ),
+                image_storage_gib=args.image_storage_gib,
+                image_retention_hours=args.image_retention_hours,
+                max_cost_usd=args.max_cost_usd,
+                pricing_source_url=args.pricing_source_url,
+                pricing_checked_on=args.pricing_checked_on,
+            )
+            print(json.dumps(result, ensure_ascii=False, indent=2))
             return 0
 
         if args.command == "sandbox" and args.sandbox_command == "validate-report":
