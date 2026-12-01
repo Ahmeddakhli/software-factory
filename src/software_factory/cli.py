@@ -160,7 +160,7 @@ def _write_new_json_file(path: Path, value: dict) -> None:
         raise ValueError("refusing to overwrite an existing or symlink output file") from error
     with os.fdopen(file_descriptor, "w", encoding="utf-8") as stream:
         json.dump(value, stream, ensure_ascii=False, indent=2)
-        stream.write("\\n")
+        stream.write("\n")
 
 
 def build_parser() -> argparse.ArgumentParser:
