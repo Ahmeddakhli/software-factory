@@ -229,7 +229,8 @@ def test_aca_canary_sets_and_verifies_egress_before_any_probe_and_cleans_all_res
     assert result["report"]["checks"]["resource_limits"]["status"] == "Passed"
     assert result["report"]["checks"]["process_namespace"]["status"] == "NotRun"
     assert result["report"]["checks"]["filesystem_isolation"]["status"] == "NotRun"
-    assert result["evidence_bundle_digest"].startswith("sha256:")
+    assert len(result["evidence_bundle_digest"]) == 64
+    assert all(char in "0123456789abcdef" for char in result["evidence_bundle_digest"])
 
 
 def test_aca_canary_refuses_to_run_probe_when_egress_policy_readback_is_not_deny(tmp_path):
