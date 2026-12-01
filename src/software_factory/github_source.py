@@ -10,6 +10,8 @@ import base64
 import json
 import os
 import re
+import resource
+import signal
 import subprocess
 import tarfile
 import threading
@@ -33,7 +35,37 @@ _MAX_SOURCE_FILES = 20_000
 _MAX_SOURCE_FILE_BYTES = 10 * 1024 * 1024
 _MAX_SOURCE_TOTAL_BYTES = 100 * 1024 * 1024
 _MAX_SOURCE_MEMBERS = 40_000
+_MAX_GIT_MEMORY_BYTES = 2 * 1024 * 1024 * 1024
 _CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f]")
+
+
+def _apply_git_resource_limits(cpu_seconds: int, max_file_bytes: int) -> None:
+    """Apply inherited POSIX limits before Git or any of its helpers execute."""
+    resource.setrlimit(resource.RLIMIT_CPU, (cpu_seconds, cpu_seconds + 1))
+    resource.setrlimit(resource.RLIMIT_FSIZE, (max_file_bytes, max_file_bytes))
+    resource.setrlimit(resource.RLIMIT_AS, (_MAX_GIT_MEMORY_BYTES, _MAX_GIT_MEMORY_BYTES))
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+
+
+def _terminate_git_process_group(process: subprocess.Popen) -> None:
+    """Stop Git and every helper process in its dedicated process group."""
+    try:
+        os.killpg(process.pid, signal.SIGTERM)
+    except ProcessLookupError:
+        pass
+    try:
+        process.wait(timeout=1)
+    except subprocess.TimeoutExpired:
+        pass
+    try:
+        os.killpg(process.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    try:
+        process.wait(timeout=1)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait()
 
 
 class GitHubSourceError(ValueError):
@@ -376,26 +408,43 @@ class GitHubRepositorySourceProvider:
         operation: str,
         capture_stdout: bool = False,
     ) -> str:
+        process = None
         try:
-            completed = subprocess.run(
+            process = subprocess.Popen(
                 [self.git_executable, *arguments],
                 cwd=cwd,
                 env=env,
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE if capture_stdout else subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
-                timeout=self.timeout_seconds,
-                check=False,
+                close_fds=True,
+                start_new_session=True,
                 shell=False,
+                preexec_fn=lambda: _apply_git_resource_limits(
+                    self.timeout_seconds, self.max_source_archive_bytes
+                ),
             )
+            stdout, _ = process.communicate(timeout=self.timeout_seconds)
         except subprocess.TimeoutExpired as error:
+            if process is not None:
+                _terminate_git_process_group(process)
+                try:
+                    process.communicate(timeout=2)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.communicate()
             raise GitHubSourceError(f"GitHub source {operation} timed out") from error
         except OSError as error:
+            if process is not None and process.poll() is None:
+                _terminate_git_process_group(process)
             raise GitHubSourceError(f"GitHub source {operation} could not start") from error
-        if completed.returncode != 0:
+        if process.returncode != 0:
             raise GitHubSourceError(f"GitHub source {operation} failed")
         if capture_stdout:
-            return completed.stdout.decode("ascii", errors="strict").strip()
+            try:
+                return stdout.decode("ascii", errors="strict").strip()
+            except UnicodeDecodeError as error:
+                raise GitHubSourceError(f"GitHub source {operation} returned invalid output") from error
         return ""
 
     @staticmethod
