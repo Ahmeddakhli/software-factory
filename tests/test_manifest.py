@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from software_factory.manifest import ManifestError, load_manifest, validate_manifest
+from software_factory.manifest import ManifestError, diagnose_manifest, load_manifest, validate_manifest
 
 
 def valid_manifest():
@@ -67,7 +67,7 @@ def test_manifest_rejects_unknown_fields():
         validate_manifest(data)
 
 
-@pytest.mark.parametrize("path", ["/etc/passwd", "../outside", "src/../../outside", "."])
+@pytest.mark.parametrize("path", ["/etc/passwd", "../outside", "src/../../outside"])
 def test_manifest_rejects_unsafe_workspace_paths(path):
     data = valid_manifest()
     data["workspace"]["root"] = path
@@ -124,3 +124,37 @@ def test_load_manifest_reports_invalid_json(tmp_path):
 
     with pytest.raises(ManifestError, match="invalid JSON"):
         load_manifest(path)
+
+
+
+def test_manifest_allows_repository_root_as_workspace():
+    data = valid_manifest()
+    data["workspace"]["root"] = "."
+
+    assert validate_manifest(data)["workspace"]["root"] == "."
+
+
+def test_empty_repository_diagnosis_blocks_execution_readiness():
+    result = diagnose_manifest(valid_manifest())
+
+    assert result["status"] == "needs_discovery"
+    assert result["execution_performed"] is False
+    assert {item["code"] for item in result["findings"]} >= {
+        "repository_empty",
+        "workspace_root_unknown",
+        "stack_incomplete",
+        "test_command_unknown",
+    }
+
+
+def test_populated_manifest_with_workspace_is_ready_for_specification():
+    data = valid_manifest()
+    data["discovery"]["source_state"] = "populated"
+    data["workspace"]["root"] = "."
+    data["stack"] = {"language": "Python", "runtime": "3.12"}
+    data["commands"]["test"] = [["python", "-m", "pytest"]]
+
+    result = diagnose_manifest(data)
+
+    assert result["status"] == "ready_for_specification"
+    assert not any(item["severity"] == "blocking" for item in result["findings"])
