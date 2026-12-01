@@ -67,6 +67,7 @@ class WorkspaceSnapshotBuilder:
         self,
         artifact_store: ArtifactStore,
         *,
+        allowed_root: str | Path,
         max_files: int = 20_000,
         max_file_bytes: int = 10 * 1024 * 1024,
         max_total_bytes: int = 100 * 1024 * 1024,
@@ -97,6 +98,7 @@ class WorkspaceSnapshotBuilder:
             )
 
         self.artifact_store = artifact_store
+        self.allowed_root = Path(os.path.abspath(Path(allowed_root).expanduser()))
         self.max_files = max_files
         self.max_file_bytes = max_file_bytes
         self.max_total_bytes = max_total_bytes
@@ -192,6 +194,46 @@ class WorkspaceSnapshotBuilder:
         finally:
             os.close(descriptor)
 
+    @staticmethod
+    def _open_absolute_directory(path: Path, flags: int) -> int:
+        if not path.is_absolute():
+            raise WorkspaceSnapshotError("allowed workspace root must be absolute")
+        descriptor = os.open(path.anchor, flags)
+        try:
+            for component in path.parts[1:]:
+                if component in {"", ".", ".."}:
+                    raise WorkspaceSnapshotError("allowed workspace root has an unsafe path component")
+                next_descriptor = os.open(component, flags, dir_fd=descriptor)
+                os.close(descriptor)
+                descriptor = next_descriptor
+            return descriptor
+        except Exception:
+            os.close(descriptor)
+            raise
+
+    def _open_workspace_root(self, root: Path, flags: int) -> int:
+        try:
+            relative = root.relative_to(self.allowed_root)
+        except ValueError as error:
+            raise WorkspaceSnapshotError("workspace root is outside the configured allowed_root") from error
+
+        allowed_fd = self._open_absolute_directory(self.allowed_root, flags)
+        try:
+            current_fd = os.dup(allowed_fd)
+            for component in relative.parts:
+                if component in {"", ".", ".."}:
+                    raise WorkspaceSnapshotError("workspace root has an unsafe path component")
+                next_fd = os.open(component, flags, dir_fd=current_fd)
+                os.close(current_fd)
+                current_fd = next_fd
+            return current_fd
+        except Exception:
+            if "current_fd" in locals():
+                os.close(current_fd)
+            raise
+        finally:
+            os.close(allowed_fd)
+
     def build(self, root: str | Path) -> WorkspaceSnapshot:
         if (
             os.name != "posix"
@@ -201,17 +243,7 @@ class WorkspaceSnapshotBuilder:
         ):
             raise WorkspaceSnapshotError("secure workspace snapshots require POSIX dir_fd and O_NOFOLLOW support")
         raw_root = Path(root).expanduser()
-        try:
-            absolute_root = Path(os.path.abspath(raw_root))
-            resolved_root = raw_root.resolve(strict=True)
-            root_stat = absolute_root.lstat()
-        except OSError as error:
-            raise WorkspaceSnapshotError("workspace root is missing or inaccessible") from error
-        if absolute_root != resolved_root:
-            raise WorkspaceSnapshotError("workspace root path must not traverse symbolic links")
-        if stat.S_ISLNK(root_stat.st_mode) or not stat.S_ISDIR(root_stat.st_mode):
-            raise WorkspaceSnapshotError("workspace root must be a real directory, not a symlink")
-
+        absolute_root = Path(os.path.abspath(raw_root))
         directory_flags = (
             os.O_RDONLY
             | getattr(os, "O_DIRECTORY", 0)
@@ -219,9 +251,11 @@ class WorkspaceSnapshotBuilder:
             | getattr(os, "O_CLOEXEC", 0)
         )
         try:
-            root_fd = os.open(absolute_root, directory_flags)
+            root_fd = self._open_workspace_root(absolute_root, directory_flags)
         except OSError as error:
-            raise WorkspaceSnapshotError("workspace root cannot be opened without following symlinks") from error
+            raise WorkspaceSnapshotError(
+                "workspace root cannot be opened within allowed_root without following symlinks"
+            ) from error
 
         entries: list[tuple[str, bytes, int]] = []
         excluded_reasons: Counter[str] = Counter()
@@ -289,8 +323,8 @@ class WorkspaceSnapshotBuilder:
 
         try:
             opened_root = os.fstat(root_fd)
-            if (opened_root.st_dev, opened_root.st_ino) != (root_stat.st_dev, root_stat.st_ino):
-                raise WorkspaceSnapshotError("workspace root changed during snapshot initialization")
+            if not stat.S_ISDIR(opened_root.st_mode):
+                raise WorkspaceSnapshotError("workspace root is not a directory")
             walk(root_fd)
         finally:
             os.close(root_fd)
