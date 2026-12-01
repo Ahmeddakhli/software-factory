@@ -275,7 +275,9 @@ def test_trusted_ed25519_verifier_rejects_unknown_signer_and_signature_tampering
     assert result["reason"] == "trusted_attestation_missing"
 
     tampered = json.loads(json.dumps(report))
-    tampered["attestation"]["signature"] = base64.b64encode(b"not a valid signature").decode()
+    tampered_signature = b"not a valid signature"
+    tampered["attestation"]["signature"] = base64.b64encode(tampered_signature).decode()
+    tampered["attestation"]["signature_digest"] = hashlib.sha256(tampered_signature).hexdigest()
     resign(tampered)
     verifier = TrustedEd25519AttestationVerifier({"owner-approval": public_key})
     result = validate_proof_report(
