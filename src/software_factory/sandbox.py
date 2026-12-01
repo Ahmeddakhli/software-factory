@@ -372,9 +372,14 @@ def load_attestation_trust_store(path: str | Path) -> TrustedEd25519AttestationV
     if trust_path.is_symlink() or not trust_path.is_file() or trust_path.stat().st_size > 64 * 1024:
         raise SandboxProofError("attestation trust store must be a regular file no larger than 64 KiB")
     try:
-        mode = stat.S_IMODE(trust_path.stat().st_mode)
-        if mode & 0o022:
-            raise SandboxProofError("attestation trust store must not be group/world writable")
+        file_stat = trust_path.stat()
+        parent_stat = trust_path.parent.stat()
+        mode = stat.S_IMODE(file_stat.st_mode)
+        parent_mode = stat.S_IMODE(parent_stat.st_mode)
+        if mode & 0o022 or parent_mode & 0o022:
+            raise SandboxProofError("attestation trust store and parent directory must not be group/world writable")
+        if hasattr(os, "geteuid") and file_stat.st_uid != os.geteuid():
+            raise SandboxProofError("attestation trust store must be owned by the current user")
         raw = trust_path.read_text(encoding="utf-8")
         store = json.loads(raw, object_pairs_hook=_unique_object_pairs)
     except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError) as error:
