@@ -116,7 +116,7 @@ def test_fresh_database_applies_schema_migration_once(tmp_path):
         versions = connection.execute(
             "SELECT version FROM schema_migrations ORDER BY version"
         ).fetchall()
-        assert [row["version"] for row in versions] == [SCHEMA_VERSION]
+        assert [row["version"] for row in versions] == list(range(1, SCHEMA_VERSION + 1))
     finally:
         connection.close()
 
