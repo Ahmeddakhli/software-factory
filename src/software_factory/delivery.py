@@ -223,10 +223,10 @@ def prepare_delivery(
                     approval_id, artifact_digest, artifact_size_bytes, package_digest,
                     repository, base_branch, proposed_branch, status, created_at,
                     updated_at, version
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Prepared', ?, ?, 0)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Prepared', ?, ?, 0)
                 """,
                 (
-                    delivery_id, item["work_item_id"], attempt["attempt_id"],
+                    delivery_id, item["work_item_id"], item["version"], attempt["attempt_id"],
                     verification["verification_id"], review["review_id"], approval_id,
                     artifact_digest, artifact["size_bytes"], package_digest, repository,
                     base_branch, proposed_branch, now, now,
@@ -270,12 +270,17 @@ def authorize_delivery(
     *,
     delivery_id: str,
     approval_id: str,
+    artifact_root: str | Path,
 ) -> dict[str, Any]:
     """Atomically consume the exact approved git.push permission for this package."""
     if not isinstance(delivery_id, str) or not delivery_id.strip():
         raise ValueError("delivery_id must not be empty")
     if not isinstance(approval_id, str) or not approval_id.strip():
         raise ValueError("approval_id must not be empty")
+    preflight = get_delivery_package(database_path, delivery_id=delivery_id.strip())
+    artifact = ArtifactStore(artifact_root).verify(preflight["artifact_digest"])
+    if artifact["size_bytes"] != preflight["artifact_size_bytes"]:
+        raise ValueError("artifact size does not match the approved delivery package")
     now = _now()
     with session(database_path) as connection:
         connection.execute("BEGIN IMMEDIATE")
@@ -302,6 +307,91 @@ def authorize_delivery(
             raise ValueError(f"Unknown approval: {approval_id}")
         if approval["action"] != "git.push" or approval["subject_digest"] != package["package_digest"]:
             raise ValueError("approval action or package digest mismatch")
+
+        current_item = connection.execute(
+            "SELECT status, version FROM work_items WHERE work_item_id = ?",
+            (package["work_item_id"],),
+        ).fetchone()
+        current_attempt = connection.execute(
+            "SELECT status, contract_digest FROM dispatch_attempts WHERE attempt_id = ?",
+            (package["attempt_id"],),
+        ).fetchone()
+        current_verification = connection.execute(
+            """
+            SELECT verification_id FROM verification_runs
+            WHERE verification_id = ? AND work_item_id = ? AND attempt_id = ?
+              AND contract_digest = ? AND trusted = 1 AND result_status = 'Passed'
+            """,
+            (
+                package["verification_id"], package["work_item_id"],
+                package["attempt_id"],
+                current_attempt["contract_digest"] if current_attempt is not None else "",
+            ),
+        ).fetchone()
+        current_review = connection.execute(
+            """
+            SELECT review_id FROM review_runs
+            WHERE review_id = ? AND work_item_id = ? AND attempt_id = ?
+              AND verification_id = ? AND work_item_version = ?
+              AND patch_digest = ? AND trusted = 1 AND result_status = 'Accepted'
+            """,
+            (
+                package["review_id"], package["work_item_id"], package["attempt_id"],
+                package["verification_id"], package["work_item_version"],
+                package["artifact_digest"],
+            ),
+        ).fetchone()
+        stale = (
+            current_item is None
+            or current_item["status"] != "InReview"
+            or current_item["version"] != package["work_item_version"]
+            or current_attempt is None
+            or current_attempt["status"] != "Succeeded"
+            or current_verification is None
+            or current_review is None
+        )
+        if stale:
+            if approval["status"] in {"Pending", "Approved"}:
+                next_approval_version = approval["version"] + 1
+                connection.execute(
+                    """
+                    UPDATE approvals
+                    SET status = 'Revoked', version = ?, updated_at = ?, revoked_at = ?
+                    WHERE approval_id = ? AND version = ?
+                    """,
+                    (next_approval_version, now, now, approval_id.strip(), approval["version"]),
+                )
+                _append_event(
+                    connection,
+                    aggregate_type="Approval",
+                    aggregate_id=approval_id.strip(),
+                    event_type="ApprovalRevoked",
+                    payload={"work_item_id": package["work_item_id"], "delivery_id": delivery_id.strip()},
+                    created_at=now,
+                )
+            next_package_version = package["version"] + 1
+            connection.execute(
+                """
+                UPDATE delivery_packages
+                SET status = 'Cancelled', updated_at = ?, version = ?
+                WHERE delivery_id = ? AND version = ?
+                """,
+                (now, next_package_version, delivery_id.strip(), package["version"]),
+            )
+            _append_event(
+                connection,
+                aggregate_type="DeliveryPackage",
+                aggregate_id=delivery_id.strip(),
+                event_type="DeliveryPackageCancelled",
+                payload={"reason": "delivery evidence or WorkItem version is stale"},
+                created_at=now,
+            )
+            row = connection.execute(
+                "SELECT * FROM delivery_packages WHERE delivery_id = ?",
+                (delivery_id.strip(),),
+            ).fetchone()
+            return _delivery_record(row)
+
         if approval["status"] != "Approved":
             raise ValueError(f"delivery approval is not Approved: {approval['status']}")
 
