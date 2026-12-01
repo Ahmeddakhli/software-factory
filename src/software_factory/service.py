@@ -320,7 +320,7 @@ def _approval_scope(scope: dict[str, Any], *, project_id: str, work_item_id: str
         cleaned_value = value.strip()
         if len(cleaned_value) > 512:
             raise ValueError(f"approval scope value for {cleaned_key} exceeds 512 characters")
-        if cleaned_value in {"*", "all", "**"}:
+        if cleaned_value.lower() in {"*", "all", "**"} or any(char in cleaned_value for char in "*?[]"):
             raise ValueError("wildcard approval scopes are not allowed")
         normalized[cleaned_key] = cleaned_value
     if normalized.get("project_id") != project_id:
