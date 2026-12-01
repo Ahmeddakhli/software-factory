@@ -8,6 +8,7 @@ import pytest
 from software_factory.aca_sandbox_canary import (
     AcaSandboxGACanary,
     AcaSandboxCanaryError,
+    AcaSandboxGroupSnapshotLoader,
     AcaSandboxGroupSnapshotVerifier,
     verify_aca_sandbox_group_snapshot,
 )
@@ -404,3 +405,60 @@ def test_group_snapshot_verifier_rejects_identity_vnet_and_existing_sandboxes():
             verify_aca_sandbox_group_snapshot(
                 altered, plan_value, expected_resource_id=base["resource_id"]
             )
+
+
+def test_sdk_snapshot_loader_reads_group_vnet_and_sandbox_state_without_mutations():
+    class Management:
+        def __init__(self):
+            self.calls = []
+
+        def get_group(self, name):
+            self.calls.append(("get_group", name))
+            return SimpleNamespace(
+                id="/subscriptions/sub/resourceGroups/rg/providers/Microsoft.App/sandboxGroups/factory",
+                location="uaenorth",
+                identity=None,
+                properties=SimpleNamespace(
+                    provisioning_state="Succeeded",
+                    max_sandbox_count=1,
+                    default_timeout_seconds=120,
+                ),
+            )
+
+        def list_vnet_connections(self, name):
+            self.calls.append(("list_vnet_connections", name))
+            return []
+
+    class Group:
+        def __init__(self):
+            self.calls = []
+
+        def list_sandboxes(self):
+            self.calls.append("list_sandboxes")
+            return []
+
+    management = Management()
+    group = Group()
+    loader = AcaSandboxGroupSnapshotLoader(
+        management, group, group_name="factory"
+    )
+    snapshot = loader()
+    verified = verify_aca_sandbox_group_snapshot(
+        snapshot,
+        make_plan(),
+        expected_resource_id="/subscriptions/sub/resourceGroups/rg/providers/Microsoft.App/sandboxGroups/factory",
+    )
+    assert verified["verified"] is True
+    assert management.calls == [("get_group", "factory"), ("list_vnet_connections", "factory")]
+    assert group.calls == ["list_sandboxes"]
+
+
+def test_sdk_snapshot_loader_fails_closed_when_sdk_lacks_vnet_inspection():
+    class Management:
+        def get_group(self, name):
+            return {}
+
+    with pytest.raises(AcaSandboxCanaryError, match="read-only group inspection"):
+        AcaSandboxGroupSnapshotLoader(
+            Management(), object(), group_name="factory"
+        )()
