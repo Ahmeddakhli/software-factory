@@ -1,0 +1,53 @@
+# Executable Foundation v0.1
+
+**Status:** Initial implementation slice; not the complete Software Factory  
+**Runtime:** Python 3.12+  
+**Persistence:** SQLite (WAL, foreign keys, busy timeout)  
+**Execution:** Intake and registry only; no coding Worker is enabled
+
+## Included behavior
+
+- `sf init` initializes the local Factory database.
+- `sf project add` registers a project identity and repository reference.
+- `sf project list` lists registered projects.
+- `sf work create` creates a WorkItem only for a registered project and requires at least one acceptance criterion.
+- `sf work list` lists WorkItems, optionally filtered by project.
+- Project and WorkItem creation append domain events in the same database transaction.
+- Event records are protected from update and deletion by SQLite triggers.
+- SQLite connections are scoped to a transaction and always closed.
+
+## Install
+
+```bash
+python3.12 -m venv .venv
+. .venv/bin/activate
+python -m pip install -e ".[dev]"
+pytest
+```
+
+## Example
+
+```bash
+sf --db ~/.software-factory/factory.sqlite3 init
+sf --db ~/.software-factory/factory.sqlite3 project add \
+  --id transitx --name TransitX --repository Ahmeddakhli/TransitX
+sf --db ~/.software-factory/factory.sqlite3 work create \
+  --project transitx \
+  --title "Document the current booking flow" \
+  --description "Read-only discovery task" \
+  --acceptance-criteria "The flow is documented with source references"
+sf --db ~/.software-factory/factory.sqlite3 work list --project transitx
+```
+
+## Safety and limitations
+
+This slice does **not** execute code, clone repositories, invoke models, install project dependencies, access credentials, create branches in project repositories, or deploy anything. The CLI is an intake/persistence foundation only.
+
+The following are still required before real Worker execution:
+- A qualified OS-level local sandbox and adversarial isolation proof suite.
+- Task-scoped filesystem and process capabilities.
+- Dispatch leases, cancellation, fencing, and resource limits.
+- Independent patch verification and review.
+- Model egress broker and explicit per-attempt authorization before remote inference.
+
+No claim is made that a coding runtime or model provider is qualified. TransitX is not onboarded or modified by this implementation.

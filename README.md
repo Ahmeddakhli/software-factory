@@ -1,10 +1,17 @@
 # Software Factory
 
-A private, spec-driven workspace for building and operating multiple software projects.
+A local-first, spec-driven workspace for building and operating multiple software projects.
 
-## Repository status
+## Current implementation
 
-This repository is being initialized. The foundation documents and project templates are maintained on the `setup/factory-foundation` branch until reviewed.
+The first executable foundation is available as a Python 3.12+ CLI:
+- Initialize a local SQLite Factory database.
+- Register and list projects.
+- Create and list WorkItems with explicit acceptance criteria.
+- Record append-only domain events for project registration and WorkItem creation.
+- Run the automated test suite in GitHub Actions.
+
+See [Foundation v0.1](docs/implementation/FOUNDATION-v0.1.md) for installation, commands, and current limitations.
 
 ## Working principles
 
@@ -12,3 +19,4 @@ This repository is being initialized. The foundation documents and project templ
 - Follow the Spec-Driven Development lifecycle.
 - Require human approval for sensitive decisions and production-impacting actions.
 - Verify changes with evidence before proposing a merge.
+- Workers are not permitted to execute against real project repositories until the local sandbox proof suite passes.
