@@ -77,8 +77,7 @@ def build_context(
         "role": role,
         "sources": [],
     }
-    used_bytes = len(_canonical(base_context))
-    if used_bytes > budget_bytes:
+    if len(_canonical(base_context)) > budget_bytes:
         raise ContextBuildError(
             f"mandatory WorkItem context requires {used_bytes} bytes, exceeding budget {budget_bytes}"
         )
@@ -106,6 +105,9 @@ def build_context(
         key=lambda item: (-item["priority"], item["source_id"])
     )
     included: list[dict[str, Any]] = []
+    classification_rank = {
+        "public": 0, "internal": 1, "confidential": 2, "restricted": 3
+    }
 
     for source in normalized_sources:
         candidate = {
@@ -120,18 +122,21 @@ def build_context(
         }
         trial = dict(base_context)
         trial["sources"] = included + [candidate]
+        trial["data_classification"] = max(
+            ["internal"] + [item["classification"] for item in trial["sources"]],
+            key=lambda value: classification_rank[value],
+        )
+        trial["contains_source_code"] = any(
+            item["contains_source_code"] for item in trial["sources"]
+        )
         trial_size = len(_canonical(trial))
         if trial_size > budget_bytes:
             omitted.append({"source_id": source["source_id"], "reason": "budget_exceeded"})
             continue
         included.append(candidate)
-        used_bytes = trial_size
 
     final_context = dict(base_context)
     final_context["sources"] = included
-    classification_rank = {
-        "public": 0, "internal": 1, "confidential": 2, "restricted": 3
-    }
     final_context["data_classification"] = max(
         ["internal"] + [item["classification"] for item in included],
         key=lambda value: classification_rank[value],
@@ -245,6 +250,7 @@ def _validate_source(
         "allowed_roles": list(dict.fromkeys(roles)),
         "priority": source["priority"],
     }, None)
+
 
 def _canonical(value: dict[str, Any]) -> bytes:
     return json.dumps(
