@@ -4,11 +4,13 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 
 from software_factory.azure_sessions import (
+    azure_session_status,
     AzureCodeInterpreterClient,
     AzureSessionConfig,
     AzureSessionError,
     HttpResponse,
 )
+from software_factory.cli import main
 
 
 POOL = (
@@ -229,3 +231,16 @@ def test_api_error_does_not_echo_token_or_session_identifier_in_error():
     with pytest.raises(AzureSessionError, match="HTTP 403") as captured:
         client.execute_code("a" * 32, "print(1)")
     assert "fake-entra-token" not in str(captured.value)
+
+
+
+def test_azure_session_status_cli_keeps_runtime_disabled(capsys):
+    status = azure_session_status()
+    assert status["session_pool"] == "not_provisioned"
+    assert status["worker_execution_enabled"] is False
+    assert status["cloud_resources_created"] is False
+
+    assert main(["azure-session", "status"]) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["runtime_supervisor_integration"] == "disabled"
+    assert result["worker_execution_enabled"] is False
