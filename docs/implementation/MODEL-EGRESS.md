@@ -9,7 +9,7 @@ An available local provider wins by default. If no local provider is available, 
 ## Remote egress requirements
 
 Remote authorization checks:
-- Exact context bundle SHA-256 digest.
+- Exact Context Builder bundle SHA-256 digest, including its source-data policy, provenance, derived classification, and source-code flag.
 - Project and WorkItem identity embedded in the context bundle.
 - Data classification derived by the Context Builder and matching the request.
 - Source-code presence derived by the Context Builder and matching the request.
