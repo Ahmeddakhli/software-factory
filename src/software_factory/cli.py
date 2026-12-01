@@ -194,7 +194,7 @@ def main(argv: list[str] | None = None) -> int:
             )
             return 0
 
-        if args.command == "approval" and args.approval_command in {"approve", "deny"}:
+        if args.command == "approval" and args.approval_command in {"approve", "deny", "revoke"}:
             status = {
                 "approve": "Approved",
                 "deny": "Denied",
