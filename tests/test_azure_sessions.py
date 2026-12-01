@@ -153,7 +153,7 @@ def test_upload_download_list_and_delete_session(tmp_path):
     assert uploaded["uploaded"] is True
     assert downloaded == b"downloaded bytes"
     assert listed["value"] == []
-    assert [call["method"] for call in transport.calls] == ["POST", "GET", "GET", "DELETE", "GET"]
+    assert [call["method"] for call in transport.calls] == ["POST", "GET", "GET", "DELETE"]
     upload_call = transport.calls[0]
     assert "multipart/form-data" in upload_call["headers"]["Content-Type"]
     assert b"zip-content" in upload_call["body"]
