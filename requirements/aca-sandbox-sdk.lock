@@ -1,0 +1,4 @@
+--only-binary=:all:
+--no-deps
+azure-containerapps-sandbox==0.1.0b4 \
+    --hash=sha256:a4eff5ffe8ef941132b517ef768064626d0f78c4c21ebd7268d74935e1444f0a
