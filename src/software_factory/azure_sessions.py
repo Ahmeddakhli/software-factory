@@ -386,11 +386,12 @@ def azure_session_status() -> dict[str, Any]:
         "provider": "Azure Container Apps Code Interpreter Dynamic Sessions",
         "client": "available",
         "session_pool": "not_configured",
-        "pool_policy_verifier": "required_external_trusted_implementation",
+        "pool_policy_verifier": "read_only_arm_verifier_implemented_requires_az_login",
         "network_requirement": "EgressDisabled",
         "managed_identity_in_session": "denied",
         "max_concurrent_sessions": 1,
         "runtime_supervisor_integration": "disabled",
+        "arm_pool_verification_cli": "available_as_azure_session_verify_pool",
         "worker_execution_enabled": False,
         "cloud_resources_created": False,
     }
