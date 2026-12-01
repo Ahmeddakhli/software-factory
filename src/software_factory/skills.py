@@ -133,7 +133,7 @@ def write_inventory(
 ) -> dict[str, Any]:
     root = Path(project_root).expanduser().resolve()
     output = Path(output_path).expanduser()
-    if output.exists() and output.is_symlink():
+    if output.is_symlink():
         raise SkillInventoryError("inventory output must not be a symlink")
     output_resolved = output.resolve()
     if output_resolved == root or root in output_resolved.parents:
