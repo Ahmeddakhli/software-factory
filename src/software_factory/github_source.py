@@ -447,7 +447,7 @@ class GitHubRepositorySourceProvider:
         archive_path: Path,
         destination: Path,
         builder: WorkspaceSnapshotBuilder,
-    ) -> None:
+    ) -> dict[str, int]:
         try:
             if archive_path.is_symlink() or not archive_path.is_file():
                 raise GitHubSourceError("Git archive output is not a regular file")
@@ -503,6 +503,7 @@ class GitHubRepositorySourceProvider:
                     members=selected,
                     filter="data",
                 )
+                return dict(excluded_counts)
         except GitHubSourceError:
             raise
         except (OSError, tarfile.TarError, EOFError) as error:
@@ -578,11 +579,13 @@ class GitHubRepositorySourceProvider:
                     env=env,
                     operation="archive export",
                 )
-                self._extract_git_archive(archive_path, checkout, workspace_builder)
+                excluded_counts = self._extract_git_archive(
+                    archive_path, checkout, workspace_builder
+                )
                 snapshot = workspace_builder.build(
                     checkout,
                     source_revision=commit_sha,
-                    pre_excluded_counts=dict(excluded_counts),
+                    pre_excluded_counts=excluded_counts,
                 )
                 return GitHubSourceSnapshot(
                     repository=slug,
