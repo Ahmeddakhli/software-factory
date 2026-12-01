@@ -14,12 +14,14 @@ from software_factory.cli import main
 
 
 
-def create_workspace_snapshot(tmp_path, name, content):
+def create_workspace_snapshot(tmp_path, name, content, source_revision=None):
     root = tmp_path / name
     root.mkdir()
     (root / "app.py").write_text(content, encoding="utf-8")
     store = ArtifactStore(tmp_path / "workspace-artifacts")
-    snapshot = WorkspaceSnapshotBuilder(store, allowed_root=tmp_path).build(root)
+    snapshot = WorkspaceSnapshotBuilder(store, allowed_root=tmp_path).build(
+        root, source_revision=source_revision
+    )
     return store, snapshot.to_dispatch_descriptor()
 
 
@@ -472,7 +474,9 @@ def test_claim_after_contract_expiry_marks_attempt_expired(tmp_path, monkeypatch
 
 def test_dispatch_approval_scope_binds_exact_workspace_snapshot(tmp_path):
     database = tmp_path / "factory.sqlite3"
-    artifact_store, workspace = create_workspace_snapshot(tmp_path, "source", "print('approved')")
+    artifact_store, workspace = create_workspace_snapshot(
+        tmp_path, "source", "print('approved')", source_revision="a" * 40
+    )
     item, approval, contract = build_dispatch(database, workspace=workspace)
 
     created = dispatch_store.create_dispatch_attempt(
@@ -483,6 +487,7 @@ def test_dispatch_approval_scope_binds_exact_workspace_snapshot(tmp_path):
     assert stored_approval["status"] == "Consumed"
     assert stored_approval["scope"]["workspace_artifact_digest"] == workspace["artifact_digest"]
     assert stored_approval["scope"]["workspace_manifest_digest"] == workspace["manifest_digest"]
+    assert stored_approval["scope"]["workspace_source_revision"] == workspace["source_revision"]
 
 
 def test_dispatch_rejects_workspace_approval_scope_mismatch_without_consuming_approval(tmp_path):
