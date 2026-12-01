@@ -271,6 +271,21 @@ class WorkspaceSnapshotBuilder:
         finally:
             os.close(allowed_fd)
 
+    def assert_allowed_root(self) -> None:
+        """Verify the configured staging root by opening every path component without following symlinks."""
+        if os.name != "posix" or not hasattr(os, "O_NOFOLLOW") or os.open not in os.supports_dir_fd:
+            raise WorkspaceSnapshotError("safe workspace staging requires POSIX dir_fd and O_NOFOLLOW support")
+        flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+        try:
+            descriptor = self._open_absolute_directory(self.allowed_root, flags)
+        except OSError as error:
+            raise WorkspaceSnapshotError("workspace allowed_root cannot be opened without following symlinks") from error
+        try:
+            if not stat.S_ISDIR(os.fstat(descriptor).st_mode):
+                raise WorkspaceSnapshotError("workspace allowed_root is not a directory")
+        finally:
+            os.close(descriptor)
+
     def exclusion_reason(self, relative_path: str, *, is_directory: bool) -> str | None:
         """Expose the immutable default/project exclusion policy to source importers."""
         return self._exclude_reason(relative_path, is_directory=is_directory)
