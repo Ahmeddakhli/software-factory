@@ -11,7 +11,7 @@ The `sf sandbox plan-aca` command validates a single-sandbox pilot configuration
 - A tier and maximum runtime (the first pilot is capped at 600 seconds and one sandbox).
 - Current regional vCPU-second, GiB-second, and storage GiB-month rates.
 - Image storage size and retention duration.
-- An explicit maximum USD spend ceiling.
+- An explicit USD planning ceiling (not an Azure-enforced spend cap).
 
 Do not copy rates from another region. Obtain the current values from the Azure pricing source for the target region. If the price cannot be verified, do not generate a plan for provisioning.
 
