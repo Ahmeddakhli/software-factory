@@ -4,6 +4,7 @@ import pytest
 
 from software_factory.artifacts import ArtifactStore
 from software_factory.aca_sandbox_runtime import (
+    IndependentAttestationGate,
     AcaSandboxCleanupError,
     AcaSandboxError,
     AcaSandboxRuntime,
@@ -11,6 +12,10 @@ from software_factory.aca_sandbox_runtime import (
     WorkspaceTransferResult,
 )
 from software_factory.runtime import ExecutionResult, RuntimeNotQualified
+from software_factory.sandbox import REQUIRED_CHECKS, attestation_signing_payload, build_proof_report, collect_host_fingerprint
+import base64
+import hashlib
+import json
 from software_factory.workspace import WorkspaceSnapshotBuilder
 
 
@@ -22,7 +27,8 @@ class FakeGate:
     def __init__(self, qualified=True):
         self.qualified = qualified
 
-    def assert_qualified(self):
+    def assert_qualified(self, adapter_id):
+        self.adapter_id = adapter_id
         if not self.qualified:
             raise RuntimeNotQualified("G-A/G-B not qualified")
 
@@ -175,3 +181,133 @@ def test_aca_sandbox_spec_rejects_unpinned_image_and_unapproved_resources():
         AcaSandboxSpec("uaenorth", RESOURCE_ID, DIGEST, 1000, 8192)
     with pytest.raises(ValueError, match="max_runtime_seconds"):
         AcaSandboxSpec("uaenorth", RESOURCE_ID, DIGEST, 1000, 2048, 601)
+
+
+def write_independent_signed_report(tmp_path, adapter_id, signer_id="independent-reviewer"):
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+
+    host_fingerprint = collect_host_fingerprint()["fingerprint"]
+    checks = {
+        name: {
+            "status": "Passed",
+            "evidence_digest": hashlib.sha256(name.encode("utf-8")).hexdigest(),
+        }
+        for name in REQUIRED_CHECKS
+    }
+    report = build_proof_report(
+        adapter_id=adapter_id,
+        host_fingerprint=host_fingerprint,
+        checks=checks,
+    )
+    private_key = Ed25519PrivateKey.generate()
+    public_key = private_key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
+    report["qualification_status"] = "qualified"
+    report["attestation"] = {
+        "status": "Verified",
+        "signer_id": signer_id,
+        "algorithm": "Ed25519",
+        "signature": None,
+        "signature_digest": None,
+    }
+    signature = private_key.sign(attestation_signing_payload(report))
+    report["attestation"]["signature"] = base64.b64encode(signature).decode("ascii")
+    report["attestation"]["signature_digest"] = hashlib.sha256(signature).hexdigest()
+    unsigned = dict(report)
+    unsigned.pop("report_digest", None)
+    report["report_digest"] = hashlib.sha256(
+        json.dumps(unsigned, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+
+    report_path = tmp_path / "proof-report.json"
+    report_path.write_text(json.dumps(report), encoding="utf-8")
+    trust_store_path = tmp_path / "attestors.json"
+    trust_store_path.write_text(json.dumps({
+        "schema_version": 1,
+        "trusted_signers": {
+            signer_id: {
+                "algorithm": "Ed25519",
+                "public_key": base64.b64encode(public_key).decode("ascii"),
+            }
+        },
+    }), encoding="utf-8")
+    trust_store_path.chmod(0o600)
+    return (
+        report_path,
+        trust_store_path,
+        host_fingerprint,
+        hashlib.sha256(public_key).hexdigest(),
+    )
+
+
+def test_independent_attestation_gate_accepts_only_pinned_independent_signer(tmp_path):
+    spec = AcaSandboxSpec(
+        region="uaenorth",
+        disk_image_id=RESOURCE_ID,
+        image_digest=DIGEST,
+        cpu_millicores=1000,
+        memory_mib=2048,
+    )
+    report_path, trust_path, host_fingerprint, key_fingerprint = write_independent_signed_report(
+        tmp_path, spec.adapter_id
+    )
+    gate = IndependentAttestationGate(
+        report_path=report_path,
+        trust_store_path=trust_path,
+        expected_host_fingerprint=host_fingerprint,
+        independent_signers={"independent-reviewer": key_fingerprint},
+        owner_signer_ids={"owner-approval"},
+    )
+    gate.assert_qualified(spec.adapter_id)
+
+
+def test_independent_attestation_gate_rejects_owner_key_even_when_trusted(tmp_path):
+    spec = AcaSandboxSpec(
+        region="uaenorth",
+        disk_image_id=RESOURCE_ID,
+        image_digest=DIGEST,
+        cpu_millicores=1000,
+        memory_mib=2048,
+    )
+    report_path, trust_path, host_fingerprint, key_fingerprint = write_independent_signed_report(
+        tmp_path, spec.adapter_id, signer_id="owner-approval"
+    )
+    gate = IndependentAttestationGate(
+        report_path=report_path,
+        trust_store_path=trust_path,
+        expected_host_fingerprint=host_fingerprint,
+        independent_signers={"independent-reviewer": key_fingerprint},
+        owner_signer_ids={"owner-approval"},
+    )
+    with pytest.raises(RuntimeNotQualified, match="independent reviewer"):
+        gate.assert_qualified(spec.adapter_id)
+
+
+def test_independent_attestation_gate_rejects_different_adapter_and_overlapping_signers(tmp_path):
+    spec = AcaSandboxSpec(
+        region="uaenorth",
+        disk_image_id=RESOURCE_ID,
+        image_digest=DIGEST,
+        cpu_millicores=1000,
+        memory_mib=2048,
+    )
+    report_path, trust_path, host_fingerprint, key_fingerprint = write_independent_signed_report(
+        tmp_path, "aca-sandbox:wrong-image"
+    )
+    gate = IndependentAttestationGate(
+        report_path=report_path,
+        trust_store_path=trust_path,
+        expected_host_fingerprint=host_fingerprint,
+        independent_signers={"independent-reviewer": key_fingerprint},
+        owner_signer_ids={"owner-approval"},
+    )
+    with pytest.raises(RuntimeNotQualified, match="different adapter"):
+        gate.assert_qualified(spec.adapter_id)
+    with pytest.raises(ValueError, match="cannot also be independent"):
+        IndependentAttestationGate(
+            report_path=report_path,
+            trust_store_path=trust_path,
+            expected_host_fingerprint=host_fingerprint,
+            independent_signers={"owner-approval": key_fingerprint},
+            owner_signer_ids={"owner-approval"},
+        )

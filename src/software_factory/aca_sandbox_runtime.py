@@ -9,10 +9,13 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from typing import Any, Callable, Mapping, Protocol
+from pathlib import Path
+import hashlib
 
 from software_factory.artifacts import ArtifactStore
 from software_factory.runtime import ExecutionResult, RuntimeNotQualified
 from software_factory.workspace import verify_workspace_artifact
+from software_factory.sandbox import load_attestation_trust_store, load_proof_report_file, validate_proof_report
 
 _SHA256 = re.compile(r"^sha256:[0-9a-f]{64}$")
 _HEX_DIGEST = re.compile(r"^[0-9a-f]{64}$")
@@ -35,7 +38,7 @@ class AcaSandboxCleanupError(AcaSandboxError):
 
 
 class QualificationGate(Protocol):
-    def assert_qualified(self) -> None: ...
+    def assert_qualified(self, adapter_id: str) -> None: ...
 
 
 @dataclass(frozen=True)
@@ -60,6 +63,13 @@ class AcaSandboxSpec:
             raise ValueError("CPU and memory must match an approved pilot tier")
         if type(self.max_runtime_seconds) is not int or not 1 <= self.max_runtime_seconds <= _MAX_RUNTIME_SECONDS:
             raise ValueError(f"max_runtime_seconds must be between 1 and {_MAX_RUNTIME_SECONDS}")
+
+    @property
+    def adapter_id(self) -> str:
+        return (
+            f"aca-sandbox:{self.region}:{self.image_digest}:"
+            f"{self.cpu_millicores}m:{self.memory_mib}Mi"
+        )
 
     @property
     def expected_egress_policy(self) -> dict[str, Any]:
@@ -152,6 +162,64 @@ class AcaSandboxClient(Protocol):
     def delete_sandbox(self, sandbox_id: str) -> bool: ...
 
 
+class IndependentAttestationGate:
+    """Require a signed report from a pinned independent reviewer for one exact adapter."""
+
+    def __init__(
+        self,
+        *,
+        report_path: str | Path,
+        trust_store_path: str | Path,
+        expected_host_fingerprint: str,
+        independent_signers: Mapping[str, str],
+        owner_signer_ids: set[str],
+    ) -> None:
+        if not isinstance(expected_host_fingerprint, str) or not _HEX_DIGEST.fullmatch(
+            expected_host_fingerprint
+        ):
+            raise ValueError("expected_host_fingerprint must be a lowercase SHA-256 digest")
+        if not isinstance(independent_signers, Mapping) or not independent_signers:
+            raise ValueError("at least one independently pinned reviewer key is required")
+        if not isinstance(owner_signer_ids, set) or not owner_signer_ids:
+            raise ValueError("owner_signer_ids must explicitly identify owner approval keys")
+        if set(independent_signers) & owner_signer_ids:
+            raise ValueError("owner approval signers cannot also be independent reviewers")
+        for signer_id, fingerprint in independent_signers.items():
+            if not isinstance(signer_id, str) or not re.fullmatch(r"[A-Za-z0-9._:-]{1,128}", signer_id):
+                raise ValueError("independent signer IDs must be safe identifiers")
+            if not isinstance(fingerprint, str) or not _HEX_DIGEST.fullmatch(fingerprint):
+                raise ValueError("independent signer fingerprints must be lowercase SHA-256 digests")
+        self.report_path = Path(report_path).expanduser()
+        self.trust_store_path = Path(trust_store_path).expanduser()
+        self.expected_host_fingerprint = expected_host_fingerprint
+        self.independent_signers = dict(independent_signers)
+        self.owner_signer_ids = set(owner_signer_ids)
+
+    def assert_qualified(self, adapter_id: str) -> None:
+        report = load_proof_report_file(self.report_path)
+        if report.get("adapter_id") != adapter_id:
+            raise RuntimeNotQualified("sandbox proof report is for a different adapter, region, image, or tier")
+        if report.get("host_fingerprint") != self.expected_host_fingerprint:
+            raise RuntimeNotQualified("sandbox proof report host fingerprint does not match the pinned environment")
+        verifier = load_attestation_trust_store(self.trust_store_path)
+        validation = validate_proof_report(
+            report,
+            expected_host_fingerprint=self.expected_host_fingerprint,
+            attestation_verifier=verifier,
+        )
+        if validation.get("qualified") is not True:
+            raise RuntimeNotQualified(
+                f"sandbox proof report is not qualified: {validation.get('reason', 'unknown')}"
+            )
+        signer_id = report["attestation"]["signer_id"]
+        expected_fingerprint = self.independent_signers.get(signer_id)
+        if signer_id in self.owner_signer_ids or expected_fingerprint is None:
+            raise RuntimeNotQualified("sandbox proof must be signed by a separately pinned independent reviewer")
+        public_key = verifier.public_key_for(signer_id)
+        if public_key is None or hashlib.sha256(public_key).hexdigest() != expected_fingerprint:
+            raise RuntimeNotQualified("independent reviewer public-key fingerprint does not match the pinned value")
+
+
 class AcaSandboxRuntime:
     """RuntimeAdapter that cannot provision or execute before an external G-A/G-B gate."""
 
@@ -173,7 +241,7 @@ class AcaSandboxRuntime:
         self.command_provider = command_provider
 
     def assert_qualified(self) -> None:
-        self.qualification_gate.assert_qualified()
+        self.qualification_gate.assert_qualified(self.spec.adapter_id)
 
     def execute(
         self,

@@ -31,3 +31,7 @@ The current PyPI Python SDK (`azure-containerapps-sandbox` 1.0.0b1) is preview, 
 ## First live canary
 
 The first canary is one fresh sandbox per attempt, no VNet, no auto-suspend/resume, no inbound ports, no identity, no secrets, no volumes, no snapshots, deny-default egress, and explicit deletion. The current public service reports include private-VNet readiness delays and intermittent auto-suspend resume failures, so neither feature is used until independently qualified.
+
+## Independent attestation gate
+
+`IndependentAttestationGate` validates the proof report against the pinned trust store, exact adapter ID (region, image digest, CPU, and memory), and expected host fingerprint. It accepts only signer IDs whose raw Ed25519 public-key SHA-256 fingerprint was pinned as an independent reviewer. Owner signer IDs must be configured separately and cannot overlap the independent reviewer set. A valid owner signature alone never enables ACA execution.
