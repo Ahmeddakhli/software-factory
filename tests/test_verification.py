@@ -172,7 +172,9 @@ def test_fixture_verification_does_not_open_trusted_delivery_gate(tmp_path):
 
     gate = verification_gate(database, work_item_id=item["work_item_id"])
     assert gate["trusted_passed_for_current_version"] is False
+    assert gate["ready_for_independent_review"] is False
     assert gate["delivery_eligible"] is False
+    assert gate["delivery_gate"] == "not_implemented"
     assert gate["fixture_results_count_as_trusted"] is False
 
 
