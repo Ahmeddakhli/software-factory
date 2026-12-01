@@ -153,7 +153,7 @@ def test_upload_download_list_and_delete_session(tmp_path):
     assert uploaded["uploaded"] is True
     assert downloaded == b"downloaded bytes"
     assert listed["value"] == []
-    assert [call["method"] for call in transport.calls] == ["POST", "GET", "GET", "DELETE"]
+    assert [call["method"] for call in transport.calls] == ["POST", "GET", "GET", "DELETE", "GET"]
     upload_call = transport.calls[0]
     assert "multipart/form-data" in upload_call["headers"]["Content-Type"]
     assert b"zip-content" in upload_call["body"]
@@ -169,6 +169,7 @@ def test_execute_scoped_always_deletes_session_and_does_not_return_identifier():
         HttpResponse(200, {}, b'{"stdout":"ok"}'),
         HttpResponse(200, {}, b"artifact bytes"),
         HttpResponse(204, {}, b""),
+        HttpResponse(404, {}, b'{"error":"not found"}'),
     ])
 
     result = client.execute_scoped(
@@ -180,8 +181,9 @@ def test_execute_scoped_always_deletes_session_and_does_not_return_identifier():
     assert result["execution"]["stdout"] == "ok"
     assert result["downloaded_files"]["output.zip"] == b"artifact bytes"
     assert result["session_deleted"] is True
+    assert result["session_deletion_verified"] is True
     assert result["session_identifier_returned"] is False
-    assert [call["method"] for call in transport.calls] == ["POST", "POST", "GET", "DELETE"]
+    assert [call["method"] for call in transport.calls] == ["POST", "POST", "GET", "DELETE", "GET"]
     ids = {
         parse_qs(urlsplit(call["url"]).query)["identifier"][0]
         for call in transport.calls
@@ -193,12 +195,13 @@ def test_execute_scoped_attempts_cleanup_after_execution_failure():
     client, _, _, transport = make_client([
         HttpResponse(500, {}, b'{"error":"failed"}'),
         HttpResponse(204, {}, b""),
+        HttpResponse(404, {}, b'{"error":"not found"}'),
     ])
 
     with pytest.raises(AzureSessionError, match="HTTP 500"):
         client.execute_scoped("raise RuntimeError('failure')")
 
-    assert [call["method"] for call in transport.calls] == ["POST", "DELETE"]
+    assert [call["method"] for call in transport.calls] == ["POST", "DELETE", "GET"]
 
 
 def test_invalid_session_filename_and_execution_limits_are_rejected():
@@ -321,6 +324,7 @@ def test_execute_scoped_enforces_combined_download_size_and_cleans_session():
         HttpResponse(200, {}, b"123"),
         HttpResponse(200, {}, b"456"),
         HttpResponse(204, {}, b""),
+        HttpResponse(404, {}, b'{"error":"not found"}'),
     ])
     client = AzureCodeInterpreterClient(
         config,
@@ -341,3 +345,17 @@ def test_json_response_is_bounded():
 
     with pytest.raises(AzureSessionError, match="exceeds 1 MiB"):
         _json_response(HttpResponse(200, {}, b"x" * (1024 * 1024 + 1)), "session metadata")
+
+
+
+def test_execute_scoped_fails_if_deleted_session_is_still_visible():
+    from software_factory.azure_sessions import AzureSessionCleanupError
+
+    client, _, _, transport = make_client([
+        HttpResponse(200, {}, b'{"stdout":"ok"}'),
+        HttpResponse(204, {}, b""),
+        HttpResponse(200, {}, b'{"status":"Running"}'),
+    ])
+    with pytest.raises(AzureSessionCleanupError, match="cleanup could not be verified"):
+        client.execute_scoped("print('ok')")
+    assert [call["method"] for call in transport.calls] == ["POST", "DELETE", "GET"]
