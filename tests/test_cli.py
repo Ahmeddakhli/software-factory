@@ -326,3 +326,15 @@ def test_dispatch_validate_cli_is_non_executing(tmp_path, capsys):
     assert report["valid"] is True
     assert report["execution_performed"] is False
     assert len(report["contract_digest"]) == 64
+
+
+
+def test_runtime_status_cli_reports_fixture_only_mode(tmp_path, capsys):
+    import json
+
+    assert main(["runtime", "status"]) == 0
+    status = json.loads(capsys.readouterr().out)
+    assert status["fixture_runtime"] == "available"
+    assert status["local_sandbox_runtime"] == "disabled"
+    assert status["local_sandbox_qualification"] == "not_qualified"
+    assert status["execution_performed"] is False
