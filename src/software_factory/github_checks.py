@@ -154,6 +154,7 @@ class GitHubActionsChecksRuntime:
                     item for item in payload["check_runs"]
                     if isinstance(item, dict)
                     and item.get("name") == name
+                    and item.get("head_sha") == commit_sha
                     and isinstance(item.get("app"), dict)
                     and item["app"].get("slug") == "github-actions"
                 ]
