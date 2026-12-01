@@ -116,9 +116,7 @@ az containerapp sessionpool create \
   --location "$LOCATION" \
   --container-type PythonLTS \
   --max-sessions 1 \
-  --ready-sessions 0 \
   --cooldown-period 300 \
-  --lifecycle-type Timed \
   --network-status EgressDisabled \
   --output none \
   --only-show-errors
