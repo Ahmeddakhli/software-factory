@@ -33,7 +33,7 @@ _MAX_PILOT_SECONDS = 600
 
 
 def _decimal(value: Decimal | str, label: str) -> Decimal:
-    if isinstance(value, bool):
+    if isinstance(value, bool) or not isinstance(value, (Decimal, str)):
         raise ValueError(f"{label} must be a finite non-negative decimal")
     try:
         parsed = value if isinstance(value, Decimal) else Decimal(value)
@@ -84,7 +84,8 @@ def build_aca_sandbox_plan(
     max_runtime_seconds: int,
     rates: SandboxCostRates,
     max_cost_usd: Decimal | str,
-    storage_retention_hours: int = 0,
+    image_storage_gib: Decimal | str = Decimal("0"),
+    image_retention_hours: int = 0,
 ) -> dict[str, Any]:
     """Validate and estimate a one-sandbox, default-deny pilot without side effects."""
     normalized_region = region.strip().lower() if isinstance(region, str) else ""
@@ -107,8 +108,11 @@ def build_aca_sandbox_plan(
         raise ValueError(f"tier_name must be one of {', '.join(TIERS)}")
     if type(max_runtime_seconds) is not int or not 1 <= max_runtime_seconds <= _MAX_PILOT_SECONDS:
         raise ValueError(f"max_runtime_seconds must be between 1 and {_MAX_PILOT_SECONDS}")
-    if type(storage_retention_hours) is not int or not 0 <= storage_retention_hours <= 24:
-        raise ValueError("storage_retention_hours must be between 0 and 24")
+    if type(image_retention_hours) is not int or not 0 <= image_retention_hours <= 24:
+        raise ValueError("image_retention_hours must be between 0 and 24")
+    image_size = _decimal(image_storage_gib, "image_storage_gib")
+    if image_size > 100:
+        raise ValueError("image_storage_gib must not exceed 100 GiB for the pilot")
     if not isinstance(rates, SandboxCostRates):
         raise ValueError("rates must be a SandboxCostRates instance")
 
@@ -122,10 +126,12 @@ def build_aca_sandbox_plan(
         tier.vcpu * rates.vcpu_second_usd * seconds
         + tier.memory_gib * rates.gib_second_usd * seconds
     )
+    # The sandbox's ephemeral OS disk is not billed as persistent storage.
+    # Estimate only the retained custom disk image, snapshot, or volume data.
     storage = (
-        tier.disk_gib
+        image_size
         * rates.storage_gib_month_usd
-        * Decimal(storage_retention_hours)
+        * Decimal(image_retention_hours)
         / Decimal(24 * 30)
     )
     estimated = compute + storage
@@ -150,7 +156,8 @@ def build_aca_sandbox_plan(
             "max_runtime_seconds": max_runtime_seconds,
             "max_sandboxes": 1,
             "max_concurrent_sandboxes": 1,
-            "storage_retention_hours": storage_retention_hours,
+            "image_storage_gib": str(image_size),
+            "image_retention_hours": image_retention_hours,
         },
         "network": {
             "default_action": "Deny",
