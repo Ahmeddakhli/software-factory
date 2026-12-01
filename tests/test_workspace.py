@@ -172,3 +172,26 @@ def test_snapshot_excludes_additional_credential_file_patterns(tmp_path):
     with tarfile.open(fileobj=io.BytesIO(archive), mode="r:") as tar:
         assert tar.getnames() == ["main.py", "__software_factory__/manifest.json"]
     assert snapshot.excluded_count == 3
+
+
+def test_snapshot_enforces_file_count_and_per_file_limits(tmp_path):
+    root = tmp_path / "project"
+    root.mkdir()
+    (root / "one.txt").write_text("123", encoding="utf-8")
+    (root / "two.txt").write_text("456", encoding="utf-8")
+
+    snapshot_builder, _ = builder(tmp_path, max_files=1)
+    with pytest.raises(WorkspaceSnapshotError, match="maximum file count"):
+        snapshot_builder.build(root)
+
+    snapshot_builder, _ = builder(tmp_path, max_file_bytes=2, max_total_bytes=20)
+    with pytest.raises(WorkspaceSnapshotError, match="per-file limit"):
+        snapshot_builder.build(root)
+
+
+def test_snapshot_rejects_string_instead_of_exclude_path_list(tmp_path):
+    with pytest.raises(WorkspaceSnapshotError, match="additional_excludes must be an iterable"):
+        WorkspaceSnapshotBuilder(
+            ArtifactStore(tmp_path / "other"),
+            additional_excludes="secrets",
+        )
