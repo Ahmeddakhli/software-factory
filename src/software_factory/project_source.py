@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from software_factory import service
-from software_factory.github_source import GitHubRepositorySourceProvider, GitHubSourceSnapshot
+from software_factory.github_source import GitHubRepositorySourceProvider, GitHubSourceSnapshot, normalize_github_repository
 from software_factory.workspace import WorkspaceSnapshotBuilder
 
 
@@ -46,6 +46,9 @@ class ProjectSourceResolver:
             commit_sha,
             self.workspace_builder,
         )
+        expected_repository = normalize_github_repository(project["repository"])
+        if source.repository != expected_repository:
+            raise ProjectSourceError("source provider returned a different repository than the registered project")
         if source.commit_sha != commit_sha:
             raise ProjectSourceError("source provider returned a different commit than requested")
         if source.workspace.source_repository != source.repository:
