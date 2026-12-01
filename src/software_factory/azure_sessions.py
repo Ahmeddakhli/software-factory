@@ -162,11 +162,11 @@ class AzureCodeInterpreterClient:
             raise AzureSessionError("execution timeout exceeds the configured limit")
 
         body = json.dumps({
-            "properties": {
-                "codeInputType": "inline",
-                "executionType": "synchronous",
-                "code": code,
-            }
+            "codeInputType": "Inline",
+            "executionType": "Synchronous",
+            "code": code,
+            "timeoutInSeconds": timeout_seconds,
+            "outputStreamsMaxLength": 8192,
         }, ensure_ascii=False).encode("utf-8")
         response = self._request(
             "POST",
