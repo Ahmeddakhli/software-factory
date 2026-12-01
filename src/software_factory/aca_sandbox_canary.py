@@ -870,12 +870,6 @@ class AcaSandboxGACanary:
                     )
                 except Exception as error:
                     errors.append("disk_image_list_" + type(error).__name__)
-            close = getattr(self.group_client, "close", None)
-            if callable(close):
-                try:
-                    close()
-                except Exception:
-                    errors.append("client_close_failed")
 
         protected_after = _protected_file_digests()
         protected_unchanged = (
