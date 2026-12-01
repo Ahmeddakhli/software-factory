@@ -2,7 +2,7 @@ name: Experimental Worker Smoke
 
 on:
   push:
-    branches: [fix/experimental-runtime-enforced-limits]
+    branches: [fix/experimental-runtime-enforced-limits, security/bound-git-source-acquisition]
     paths:
       - "src/software_factory/**"
       - "scripts/experimental_worker_smoke.py"
