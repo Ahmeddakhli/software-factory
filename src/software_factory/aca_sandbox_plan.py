@@ -9,6 +9,8 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from datetime import date
+from urllib.parse import urlsplit
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from typing import Any, Iterable
@@ -84,6 +86,8 @@ def build_aca_sandbox_plan(
     max_runtime_seconds: int,
     rates: SandboxCostRates,
     max_cost_usd: Decimal | str,
+    pricing_source_url: str,
+    pricing_checked_on: str,
     image_storage_gib: Decimal | str = Decimal("0"),
     image_retention_hours: int = 0,
 ) -> dict[str, Any]:
@@ -119,6 +123,23 @@ def build_aca_sandbox_plan(
         raise ValueError("image_retention_hours must be between 1 and 24 for a retained custom image")
     if not isinstance(rates, SandboxCostRates):
         raise ValueError("rates must be a SandboxCostRates instance")
+
+    pricing_url = urlsplit(pricing_source_url) if isinstance(pricing_source_url, str) else None
+    if (
+        pricing_url is None
+        or pricing_url.scheme != "https"
+        or pricing_url.hostname not in {"azure.microsoft.com", "sandboxes.azure.com", "learn.microsoft.com"}
+        or pricing_url.username is not None
+        or pricing_url.password is not None
+    ):
+        raise ValueError("pricing_source_url must be an HTTPS Microsoft Azure pricing/documentation URL")
+    try:
+        pricing_date = date.fromisoformat(pricing_checked_on)
+    except (TypeError, ValueError) as error:
+        raise ValueError("pricing_checked_on must use YYYY-MM-DD") from error
+    pricing_age_days = (date.today() - pricing_date).days
+    if not 0 <= pricing_age_days <= 7:
+        raise ValueError("pricing_checked_on must be today or within the last 7 days")
 
     ceiling = _decimal(max_cost_usd, "max_cost_usd")
     if ceiling <= 0:
@@ -172,6 +193,8 @@ def build_aca_sandbox_plan(
         },
         "identity": {"managed_identity": False, "secrets_in_guest": False},
         "persistence": {"volumes": [], "snapshots": False},
+        "pricing_source_url": pricing_source_url,
+        "pricing_checked_on": pricing_checked_on,
         "rates_usd": {
             "vcpu_second": str(rates.vcpu_second_usd),
             "gib_second": str(rates.gib_second_usd),
@@ -181,10 +204,13 @@ def build_aca_sandbox_plan(
             "compute": f"{compute:.8f}",
             "storage": f"{storage:.8f}",
             "total": f"{estimated:.8f}",
-            "approved_ceiling": f"{ceiling:.8f}",
+            "planning_ceiling": f"{ceiling:.8f}",
+            "included": ["sandbox compute", "retained custom image storage"],
+            "excluded": ["taxes", "network or egress charges", "additional storage, snapshots, and volumes", "other Azure control-plane charges"],
         },
         "side_effects": False,
         "provisioning_authorized": False,
+        "spend_cap_enforced": False,
     }
     canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"))
     payload["plan_digest"] = "sha256:" + hashlib.sha256(canonical.encode("utf-8")).hexdigest()
