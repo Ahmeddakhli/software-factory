@@ -149,7 +149,7 @@ def test_snapshot_rejects_root_and_parent_symlink_paths(tmp_path):
     root_link.symlink_to(real_root, target_is_directory=True)
 
     snapshot_builder, _ = builder(tmp_path)
-    with pytest.raises(WorkspaceSnapshotError, match="symlink"):
+    with pytest.raises(WorkspaceSnapshotError, match="symbolic links"):
         snapshot_builder.build(root_link)
 
     parent_link = tmp_path / "parent-link"
