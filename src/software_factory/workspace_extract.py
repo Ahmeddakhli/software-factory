@@ -262,7 +262,7 @@ def safe_extract_workspace_archive(
         raise WorkspaceExtractionError("extraction limits must be positive integers")
 
     try:
-        with tarfile.open(fileobj=io.BytesIO(archive_bytes), mode="r:") as archive:
+        with tarfile.open(fileobj=io.BytesIO(archive_bytes), mode="r:gz") as archive:
             members = []
             for member in archive:
                 members.append(member)
