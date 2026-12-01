@@ -139,6 +139,7 @@ class FakeGroupClient:
 
     def begin_create_sandbox(self, *, disk_id, cpu, memory, labels):
         self.events.append("create_sandbox")
+        self.sandbox.labels = labels
         assert disk_id == "disk-1"
         assert cpu == "250m"
         assert memory == "512Mi"
@@ -166,6 +167,20 @@ def canary(tmp_path, client):
     return AcaSandboxGACanary(
         group_client=client,
         egress_policy_factory=lambda **kwargs: SimpleNamespace(**kwargs),
+        group_policy_verifier=lambda plan: {
+            "verified": True,
+            "region": plan["region"],
+            "network": plan["network"],
+            "identity": plan["identity"],
+            "persistence": plan["persistence"],
+            "policy_digest": "b" * 64,
+        },
+        image_attestation_verifier=lambda reference, digest: {
+            "verified": True,
+            "subject_digest": digest,
+            "attestation_digest": "c" * 64,
+            "signer_id": "test-signer",
+        },
         artifact_store=ArtifactStore(tmp_path / "artifacts"),
     )
 
@@ -275,3 +290,75 @@ def test_aca_canary_recovers_orphaned_resources_by_unique_labels_and_name(tmp_pa
     assert client.sandbox_deleted is True
     assert client.image_deleted is True
     assert result["report"]["checks"]["cleanup"]["status"] == "Passed"
+
+
+def test_aca_canary_refuses_unverified_group_or_image_before_any_resource_creation(tmp_path):
+    client = FakeGroupClient()
+    instance = AcaSandboxGACanary(
+        group_client=client,
+        egress_policy_factory=lambda **kwargs: SimpleNamespace(**kwargs),
+        group_policy_verifier=lambda plan: {"verified": False},
+        image_attestation_verifier=lambda reference, digest: {
+            "verified": True,
+            "subject_digest": digest,
+            "attestation_digest": "c" * 64,
+            "signer_id": "test-signer",
+        },
+        artifact_store=ArtifactStore(tmp_path / "artifacts"),
+    )
+    with pytest.raises(AcaSandboxCanaryError, match="sandbox-group"):
+        run(instance)
+    assert client.events == []
+
+
+def test_aca_canary_rejects_image_attestation_for_wrong_digest(tmp_path):
+    client = FakeGroupClient()
+    instance = AcaSandboxGACanary(
+        group_client=client,
+        egress_policy_factory=lambda **kwargs: SimpleNamespace(**kwargs),
+        group_policy_verifier=lambda plan: {
+            "verified": True,
+            "region": plan["region"],
+            "network": plan["network"],
+            "identity": plan["identity"],
+            "persistence": plan["persistence"],
+            "policy_digest": "b" * 64,
+        },
+        image_attestation_verifier=lambda reference, digest: {
+            "verified": True,
+            "subject_digest": "sha256:" + "d" * 64,
+            "attestation_digest": "c" * 64,
+            "signer_id": "test-signer",
+        },
+        artifact_store=ArtifactStore(tmp_path / "artifacts"),
+    )
+    with pytest.raises(AcaSandboxCanaryError, match="image attestation"):
+        run(instance)
+    assert client.events == []
+
+
+def test_aca_canary_refuses_evidence_that_contains_secrets(tmp_path):
+    client = FakeGroupClient()
+    instance = AcaSandboxGACanary(
+        group_client=client,
+        egress_policy_factory=lambda **kwargs: SimpleNamespace(**kwargs),
+        group_policy_verifier=lambda plan: {
+            "verified": True,
+            "region": plan["region"],
+            "network": plan["network"],
+            "identity": plan["identity"],
+            "persistence": plan["persistence"],
+            "policy_digest": "b" * 64,
+            "access_token": "must-not-be-recorded",
+        },
+        image_attestation_verifier=lambda reference, digest: {
+            "verified": True,
+            "subject_digest": digest,
+            "attestation_digest": "c" * 64,
+            "signer_id": "test-signer",
+        },
+        artifact_store=ArtifactStore(tmp_path / "artifacts"),
+    )
+    with pytest.raises(AcaSandboxCanaryError, match="sensitive field"):
+        run(instance)
+    assert client.events == []
