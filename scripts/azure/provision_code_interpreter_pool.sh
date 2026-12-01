@@ -127,11 +127,11 @@ USER_OBJECT_ID="$(az ad signed-in-user show --query id --output tsv --only-show-
 [[ -n "$USER_OBJECT_ID" ]] || { echo "Could not determine the signed-in Entra user object ID" >&2; exit 5; }
 EXISTING_EXECUTOR_ROLE="$(az role assignment list --scope "$POOL_RESOURCE_ID" --assignee-object-id "$USER_OBJECT_ID" --include-inherited --query "[?roleDefinitionName=='Azure ContainerApps Session Executor'].id | [0]" --output tsv --only-show-errors)"
 if [[ -z "$EXISTING_EXECUTOR_ROLE" ]]; then
-  ROLE_ASSIGNMENT_ID="$(az role assignment create \\
-    --role "Azure ContainerApps Session Executor" \\
-    --assignee-object-id "$USER_OBJECT_ID" \\
-    --assignee-principal-type User \\
-    --scope "$POOL_RESOURCE_ID" \\
+  ROLE_ASSIGNMENT_ID="$(az role assignment create \
+    --role "Azure ContainerApps Session Executor" \
+    --assignee-object-id "$USER_OBJECT_ID" \
+    --assignee-principal-type User \
+    --scope "$POOL_RESOURCE_ID" \
     --query id --output tsv --only-show-errors)"
   [[ -n "$ROLE_ASSIGNMENT_ID" ]] || { echo "Failed to assign the session executor role" >&2; exit 6; }
   ROLE_ASSIGNMENT_CREATED=1
