@@ -18,6 +18,12 @@ from software_factory.verification import (
     verification_gate,
     verifier_status,
 )
+from software_factory.review import (
+    list_reviews,
+    record_fixture_review,
+    review_gate,
+    reviewer_status,
+)
 from software_factory.dispatch_store import (
     cancel_dispatch_attempt,
     create_dispatch_attempt,
@@ -150,6 +156,23 @@ def build_parser() -> argparse.ArgumentParser:
     )
     verify_gate.add_argument("--work-item", required=True)
     verify_commands.add_parser("status", help="Show trusted verifier qualification status")
+
+    review = commands.add_parser("review", help="Record or inspect independent review evidence")
+    review_commands = review.add_subparsers(dest="review_command", required=True)
+    review_fixture = review_commands.add_parser(
+        "fixture", help="Record explicitly untrusted read-only review fixture"
+    )
+    review_fixture.add_argument("--attempt-id", required=True)
+    review_fixture.add_argument("--reviewer-id", required=True)
+    review_fixture.add_argument("--patch-digest", required=True)
+    review_fixture.add_argument("--file", type=Path, required=True)
+    review_list = review_commands.add_parser("list", help="List review evidence for a WorkItem")
+    review_list.add_argument("--work-item", required=True)
+    review_gate_command = review_commands.add_parser(
+        "gate", help="Inspect the trusted independent review gate"
+    )
+    review_gate_command.add_argument("--work-item", required=True)
+    review_commands.add_parser("status", help="Show independent reviewer qualification status")
     return parser
 
 
@@ -343,6 +366,36 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.command == "verify" and args.verify_command == "status":
             print(json.dumps(verifier_status(), ensure_ascii=False, indent=2))
+            return 0
+
+        if args.command == "review" and args.review_command == "fixture":
+            with args.file.open("r", encoding="utf-8") as stream:
+                payload = json.load(stream)
+            if not isinstance(payload, dict) or set(payload) != {"summary", "findings"}:
+                raise ValueError("review fixture file must contain only summary and findings")
+            report = record_fixture_review(
+                args.db,
+                attempt_id=args.attempt_id,
+                reviewer_id=args.reviewer_id,
+                patch_digest=args.patch_digest,
+                summary=payload["summary"],
+                findings=payload["findings"],
+            )
+            print(json.dumps(report, ensure_ascii=False, indent=2))
+            return 0
+
+        if args.command == "review" and args.review_command == "list":
+            report = list_reviews(args.db, work_item_id=args.work_item)
+            print(json.dumps(report, ensure_ascii=False, indent=2))
+            return 0
+
+        if args.command == "review" and args.review_command == "gate":
+            report = review_gate(args.db, work_item_id=args.work_item)
+            print(json.dumps(report, ensure_ascii=False, indent=2))
+            return 0
+
+        if args.command == "review" and args.review_command == "status":
+            print(json.dumps(reviewer_status(), ensure_ascii=False, indent=2))
             return 0
 
         parser.error("Unsupported command")
