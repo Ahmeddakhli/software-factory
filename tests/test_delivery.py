@@ -252,6 +252,7 @@ def test_prepare_delivery_is_idempotent_for_same_review_artifact_and_base_branch
 def test_prepare_delivery_rejects_wrong_patch_digest(tmp_path):
     database = tmp_path / "factory.sqlite3"
     context = make_review_ready_delivery(database, tmp_path / "artifacts")
+    different_artifact = ArtifactStore(context["artifact_root"]).put_bytes(b"different patch bytes")
     with pytest.raises(ValueError, match="exact patch artifact"):
         prepare_delivery(
             database,
@@ -260,7 +261,7 @@ def test_prepare_delivery_rejects_wrong_patch_digest(tmp_path):
             attempt_id=context["attempt"]["attempt_id"],
             verification_id=context["verification_id"],
             review_id=context["review_id"],
-            artifact_digest="f" * 64,
+            artifact_digest=different_artifact["digest"],
             base_branch="main",
         )
 
