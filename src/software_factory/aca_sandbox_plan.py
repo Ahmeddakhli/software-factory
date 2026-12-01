@@ -74,6 +74,8 @@ class SandboxCostRates:
     def __post_init__(self) -> None:
         for name in ("vcpu_second_usd", "gib_second_usd", "storage_gib_month_usd"):
             object.__setattr__(self, name, _decimal(getattr(self, name), name))
+        if self.vcpu_second_usd <= 0 or self.gib_second_usd <= 0:
+            raise ValueError("compute rates must be greater than zero")
 
 
 def build_aca_sandbox_plan(
@@ -117,6 +119,8 @@ def build_aca_sandbox_plan(
     if type(image_retention_hours) is not int or not 0 <= image_retention_hours <= 24:
         raise ValueError("image_retention_hours must be between 0 and 24")
     image_size = _decimal(image_storage_gib, "image_storage_gib")
+    if rates.storage_gib_month_usd <= 0:
+        raise ValueError("storage_gib_month_usd must be greater than zero for a custom image")
     if not Decimal("0") < image_size <= Decimal("100"):
         raise ValueError("image_storage_gib must be greater than 0 and at most 100 GiB")
     if not 1 <= image_retention_hours <= 24:
@@ -124,15 +128,22 @@ def build_aca_sandbox_plan(
     if not isinstance(rates, SandboxCostRates):
         raise ValueError("rates must be a SandboxCostRates instance")
 
-    pricing_url = urlsplit(pricing_source_url) if isinstance(pricing_source_url, str) else None
+    try:
+        pricing_url = urlsplit(pricing_source_url) if isinstance(pricing_source_url, str) else None
+        pricing_port = pricing_url.port if pricing_url is not None else None
+    except ValueError as error:
+        raise ValueError("pricing_source_url must be a valid HTTPS Microsoft Azure pricing URL") from error
     if (
         pricing_url is None
         or pricing_url.scheme != "https"
         or pricing_url.hostname not in {"azure.microsoft.com", "sandboxes.azure.com", "learn.microsoft.com"}
         or pricing_url.username is not None
         or pricing_url.password is not None
+        or pricing_port is not None
     ):
         raise ValueError("pricing_source_url must be an HTTPS Microsoft Azure pricing/documentation URL")
+    if not isinstance(pricing_checked_on, str) or not re.fullmatch(r"\\d{4}-\\d{2}-\\d{2}", pricing_checked_on):
+        raise ValueError("pricing_checked_on must use YYYY-MM-DD")
     try:
         pricing_date = date.fromisoformat(pricing_checked_on)
     except (TypeError, ValueError) as error:
