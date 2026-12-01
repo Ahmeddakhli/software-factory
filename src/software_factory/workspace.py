@@ -99,6 +99,8 @@ class WorkspaceSnapshotBuilder:
 
         self.artifact_store = artifact_store
         self.allowed_root = Path(os.path.abspath(Path(allowed_root).expanduser()))
+        if self.allowed_root == Path("/"):
+            raise WorkspaceSnapshotError("allowed_root must not be the filesystem root")
         self.max_files = max_files
         self.max_file_bytes = max_file_bytes
         self.max_total_bytes = max_total_bytes
