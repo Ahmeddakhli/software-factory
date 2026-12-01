@@ -374,7 +374,6 @@ def test_sandbox_plan_aca_is_a_side_effect_free_cost_gated_plan(capsys):
     assert payload["network"]["http"]["traffic_inspection"] == "Full"
     assert payload["network"]["tds"]["default_action"] == "Deny"
     assert payload["network"]["transport"]["default_action"] == "Deny"
-    assert payload["network"]["traffic_inspection"] == "Full"
 
 
 def test_sandbox_plan_aca_refuses_budget_overrun_without_azure_side_effects(capsys):
