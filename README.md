@@ -47,6 +47,9 @@ See [Local Sandbox Proof Suite](docs/implementation/LOCAL-SANDBOX-PROOF.md) for 
 See [Tool Gateway](docs/implementation/TOOL-GATEWAY.md) for capability token scope, replay protection, and fencing revocation.
 See [Cloud sandbox candidates](docs/research/CLOUD-SANDBOX-CANDIDATES.md) for the Azure Dynamic Sessions and GitHub-hosted runner comparison.
 See [Azure Code Interpreter client](docs/implementation/AZURE-CODE-INTERPRETER.md) for the guarded session API client and pool-policy requirements.
+See [Azure ARM pool policy](docs/implementation/AZURE-ARM-POOL-POLICY.md) for read-only ARM verification and Entra role boundaries.
+See [Azure pool operations](docs/implementation/AZURE-POOL-OPERATIONS.md) for the dry-run-first provisioner, rollback, and billing controls.
+See [Azure G-A canary](docs/implementation/AZURE-CODE-INTERPRETER-CANARY.md) for the billable fixed-code integration test and its evidence limits.
 
 ## Development with GitHub Codespaces
 
