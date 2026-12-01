@@ -19,7 +19,8 @@ from software_factory.context import build_context, context_builder_status
 from software_factory.skills import skill_status, verify_inventory, write_inventory
 from software_factory.sandbox import inspect_sandbox_environment, sandbox_status, validate_report_file
 from software_factory.tool_gateway import tool_gateway_status
-from software_factory.azure_sessions import azure_session_status
+from software_factory.azure_sessions import AzureSessionConfig, UrllibTransport, azure_session_status
+from software_factory.azure_arm_pool_policy import AzureArmPoolPolicyVerifier, AzureCliTokenProvider
 from software_factory.artifacts import ArtifactStore
 from software_factory.delivery import (
     authorize_delivery,
@@ -261,6 +262,8 @@ def build_parser() -> argparse.ArgumentParser:
     azure_session = commands.add_parser("azure-session", help="Inspect Azure Dynamic Sessions readiness")
     azure_session_commands = azure_session.add_subparsers(dest="azure_session_command", required=True)
     azure_session_commands.add_parser("status", help="Show provider and pool readiness")
+    verify_pool = azure_session_commands.add_parser("verify-pool", help="Read-only verify the configured Azure pool through ARM")
+    verify_pool.add_argument("--endpoint", required=True, help="Azure Dynamic Sessions pool management endpoint")
 
     coordinator = commands.add_parser("coordinator", help="Coordinate one queued Worker attempt")
     coordinator_commands = coordinator.add_subparsers(dest="coordinator_command", required=True)
@@ -637,6 +640,19 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.command == "azure-session" and args.azure_session_command == "status":
             print(json.dumps(azure_session_status(), ensure_ascii=False, indent=2))
+            return 0
+
+        if args.command == "azure-session" and args.azure_session_command == "verify-pool":
+            AzureSessionConfig(pool_endpoint=args.endpoint)
+            from urllib.parse import urlsplit
+            parts = urlsplit(args.endpoint).path.rstrip("/").split("/")
+            token_provider = AzureCliTokenProvider(subscription_id=parts[2])
+            verifier = AzureArmPoolPolicyVerifier(
+                token_provider=token_provider,
+                transport=UrllibTransport(),
+            )
+            result = verifier.verify_pool(args.endpoint)
+            print(json.dumps(result, ensure_ascii=False, indent=2))
             return 0
 
         if args.command == "coordinator" and args.coordinator_command == "status":

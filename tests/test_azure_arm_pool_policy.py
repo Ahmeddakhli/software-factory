@@ -177,3 +177,71 @@ def test_verifier_rejects_invalid_endpoint_syntax(endpoint):
     with pytest.raises(AzureSessionError):
         verifier.verify_pool(endpoint)
     assert transport.calls == []
+
+
+
+def test_azure_cli_token_provider_uses_subscription_and_scrubbed_environment(monkeypatch):
+    import json
+    import os
+    import subprocess
+
+    from software_factory.azure_arm_pool_policy import AzureCliTokenProvider
+
+    calls = []
+    def fake_run(command, **kwargs):
+        calls.append((command, kwargs))
+        return subprocess.CompletedProcess(command, 0, json.dumps({"accessToken": "secret-token"}), "")
+
+    monkeypatch.setenv("GITHUB_TOKEN", "must-not-pass")
+    monkeypatch.setenv("AZURE_CLIENT_SECRET", "must-not-pass")
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    provider = AzureCliTokenProvider(
+        subscription_id="00000000-0000-0000-0000-000000000000",
+        executable="/usr/bin/az",
+    )
+    assert provider.get_token("https://management.azure.com/") == "secret-token"
+    command, kwargs = calls[0]
+    assert command[:6] == [
+        "/usr/bin/az", "account", "get-access-token", "--resource",
+        "https://management.azure.com/", "--subscription",
+    ]
+    assert command[6] == "00000000-0000-0000-0000-000000000000"
+    assert kwargs["shell"] is False
+    assert kwargs["stdin"] == subprocess.DEVNULL
+    assert "GITHUB_TOKEN" not in kwargs["env"]
+    assert "AZURE_CLIENT_SECRET" not in kwargs["env"]
+
+
+def test_azure_cli_token_provider_rejects_unknown_audience_without_process(monkeypatch):
+    import subprocess
+
+    from software_factory.azure_arm_pool_policy import AzureCliTokenProvider
+
+    def unexpected_run(*args, **kwargs):
+        raise AssertionError("process must not start for an unapproved audience")
+
+    monkeypatch.setattr(subprocess, "run", unexpected_run)
+    provider = AzureCliTokenProvider(
+        subscription_id="00000000-0000-0000-0000-000000000000",
+        executable="/usr/bin/az",
+    )
+    with pytest.raises(AzureSessionError, match="audience"):
+        provider.get_token("https://attacker.invalid/")
+
+
+def test_azure_cli_token_provider_redacts_cli_failure(monkeypatch):
+    import subprocess
+
+    from software_factory.azure_arm_pool_policy import AzureCliTokenProvider
+
+    def fake_run(command, **kwargs):
+        return subprocess.CompletedProcess(command, 1, "", "secret-token must not leak")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    provider = AzureCliTokenProvider(
+        subscription_id="00000000-0000-0000-0000-000000000000",
+        executable="/usr/bin/az",
+    )
+    with pytest.raises(AzureSessionError, match="run az login") as captured:
+        provider.get_token("https://management.azure.com/")
+    assert "secret-token" not in str(captured.value)
