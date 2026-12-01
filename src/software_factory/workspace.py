@@ -470,7 +470,10 @@ def verify_workspace_artifact(
     }
     if not isinstance(artifact_store, ArtifactStore):
         raise WorkspaceSnapshotError("artifact_store must be an ArtifactStore")
-    if not isinstance(descriptor, dict) or set(descriptor) != expected_keys:
+    if not isinstance(descriptor, dict) or set(descriptor) not in {
+        frozenset(expected_keys),
+        frozenset(expected_keys | {"source_revision"}),
+    }:
         raise WorkspaceSnapshotError("workspace artifact descriptor has an invalid schema")
 
     artifact_digest = descriptor["artifact_digest"]
@@ -478,6 +481,7 @@ def verify_workspace_artifact(
     archive_size = descriptor["archive_size_bytes"]
     file_count = descriptor["file_count"]
     uncompressed_size = descriptor["uncompressed_size_bytes"]
+    source_revision = descriptor.get("source_revision")
     if not isinstance(artifact_digest, str) or not re.fullmatch(r"[0-9a-f]{64}", artifact_digest):
         raise WorkspaceSnapshotError("workspace artifact digest is invalid")
     if not isinstance(manifest_digest, str) or not re.fullmatch(r"[0-9a-f]{64}", manifest_digest):
@@ -488,6 +492,11 @@ def verify_workspace_artifact(
         raise WorkspaceSnapshotError("workspace file count is invalid")
     if type(uncompressed_size) is not int or not 0 <= uncompressed_size <= _MAX_DISPATCH_TOTAL_BYTES:
         raise WorkspaceSnapshotError("workspace uncompressed size is invalid")
+    if source_revision is not None and (
+        not isinstance(source_revision, str)
+        or not re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", source_revision)
+    ):
+        raise WorkspaceSnapshotError("workspace source revision is invalid")
 
     try:
         archive_bytes = artifact_store.get_bytes(artifact_digest)
@@ -532,7 +541,7 @@ def verify_workspace_artifact(
         raise WorkspaceSnapshotError("workspace archive manifest is invalid JSON") from error
     if (
         not isinstance(manifest, dict)
-        or set(manifest) != {"schema_version", "format", "files", "file_count", "uncompressed_size_bytes", "excluded_count", "excluded_reason_counts"}
+        or set(manifest) != ({"schema_version", "format", "files", "file_count", "uncompressed_size_bytes", "excluded_count", "excluded_reason_counts"} | ({"source_revision"} if source_revision is not None else set()))
         or type(manifest.get("schema_version")) is not int
         or manifest["schema_version"] != 1
         or manifest.get("format") != "software-factory-workspace"
@@ -547,6 +556,7 @@ def verify_workspace_artifact(
         or not isinstance(manifest.get("excluded_reason_counts"), dict)
         or any(not isinstance(key, str) or type(value) is not int or value < 0 for key, value in manifest["excluded_reason_counts"].items())
         or sum(manifest["excluded_reason_counts"].values()) != manifest["excluded_count"]
+        or (source_revision is not None and manifest.get("source_revision") != source_revision)
     ):
         raise WorkspaceSnapshotError("workspace manifest metadata does not match the dispatch descriptor")
     return archive_bytes
