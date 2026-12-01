@@ -154,7 +154,12 @@ class GitHubAppInstallationTokenProvider:
         self._lock = threading.Lock()
 
     @classmethod
-    def from_environment(cls, *, transport: GitHubApiTransport | None = None):
+    def from_environment(
+        cls,
+        *,
+        transport: GitHubApiTransport | None = None,
+        requested_permissions: dict[str, str] | None = None,
+    ):
         app_id = os.environ.get("SOFTWARE_FACTORY_GITHUB_APP_ID", "")
         installation = os.environ.get("SOFTWARE_FACTORY_GITHUB_APP_INSTALLATION_ID", "")
         private_key = os.environ.get("SOFTWARE_FACTORY_GITHUB_APP_PRIVATE_KEY_PEM", "")
@@ -169,6 +174,7 @@ class GitHubAppInstallationTokenProvider:
             installation_id=installation_id,
             private_key_pem=private_key,
             transport=transport,
+            requested_permissions=requested_permissions,
         )
 
     @staticmethod
