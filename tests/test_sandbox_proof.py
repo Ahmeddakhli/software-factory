@@ -358,3 +358,17 @@ def test_trust_store_symlink_is_rejected(tmp_path):
     link.symlink_to(target)
     with pytest.raises(SandboxProofError, match="regular file"):
         load_attestation_trust_store(link)
+
+
+
+def test_ed25519_trust_store_rejects_boolean_schema_version(tmp_path):
+    from software_factory.sandbox import SandboxProofError
+
+    path = tmp_path / "bad-version.json"
+    path.write_text(
+        json.dumps({"schema_version": True, "trusted_signers": {}}),
+        encoding="utf-8",
+    )
+    path.chmod(0o600)
+    with pytest.raises(SandboxProofError, match="schema is invalid"):
+        load_attestation_trust_store(path)
