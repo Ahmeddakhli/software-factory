@@ -15,6 +15,7 @@ from software_factory.runtime import runtime_status
 from software_factory.models import ModelProviderDescriptor, ModelEgressBroker, model_route_status, route as model_route
 from software_factory.context import build_context, context_builder_status
 from software_factory.skills import skill_status, verify_inventory, write_inventory
+from software_factory.sandbox import inspect_sandbox_environment, sandbox_status, validate_report_file
 from software_factory.artifacts import ArtifactStore
 from software_factory.delivery import (
     authorize_delivery,
@@ -241,6 +242,13 @@ def build_parser() -> argparse.ArgumentParser:
     context_build.add_argument("--budget-bytes", type=int, required=True)
     context_build.add_argument("--sources-file", type=Path, required=True)
     context_commands.add_parser("status", help="Show Context Builder guarantees")
+
+    sandbox = commands.add_parser("sandbox", help="Inspect and validate sandbox qualification evidence")
+    sandbox_commands = sandbox.add_subparsers(dest="sandbox_command", required=True)
+    sandbox_commands.add_parser("inspect", help="Inspect host capabilities and bounded namespace preflight")
+    sandbox_commands.add_parser("status", help="Show the current fail-closed sandbox gate")
+    sandbox_validate = sandbox_commands.add_parser("validate-report", help="Validate a sandbox proof report")
+    sandbox_validate.add_argument("--file", type=Path, required=True)
     return parser
 
 
@@ -584,6 +592,19 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "context" and args.context_command == "status":
             print(json.dumps(context_builder_status(), ensure_ascii=False, indent=2))
             return 0
+
+        if args.command == "sandbox" and args.sandbox_command == "inspect":
+            print(json.dumps(inspect_sandbox_environment(), ensure_ascii=False, indent=2))
+            return 0
+
+        if args.command == "sandbox" and args.sandbox_command == "status":
+            print(json.dumps(sandbox_status(), ensure_ascii=False, indent=2))
+            return 0
+
+        if args.command == "sandbox" and args.sandbox_command == "validate-report":
+            result = validate_report_file(args.file)
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+            return 0 if result["qualified"] else 1
 
         parser.error("Unsupported command")
     except ValueError as error:

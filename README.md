@@ -22,6 +22,7 @@ The first executable foundation is available as a Python 3.12+ CLI:
 - Inventory local skills by content digest while keeping all newly discovered skills unreviewed and non-executable.
 - Route model requests local-first and require exact per-attempt approval for any remote egress.
 - Build project-isolated, role-filtered, digest-bound context bundles under explicit byte budgets.
+- Inspect sandbox host capabilities and validate digest-bound G-A proof reports without enabling unqualified Worker execution.
 - Record append-only domain events for project registration, WorkItem creation and status changes, and approval decisions.
 - Run the automated test suite in GitHub Actions.
 
@@ -38,6 +39,7 @@ See [Delivery handoff](docs/implementation/DELIVERY-HANDOFF.md) for immutable ar
 See [Skill inventory](docs/implementation/SKILL-INVENTORY.md) for local discovery roots, digest verification, and the unreviewed trust default.
 See [Model egress](docs/implementation/MODEL-EGRESS.md) for local-first routing and exact remote approval requirements.
 See [Context Builder](docs/implementation/CONTEXT-BUILDER.md) for project isolation, role filtering, provenance, and context budgets.
+See [Local Sandbox Proof Suite](docs/implementation/LOCAL-SANDBOX-PROOF.md) for the G-A proof contract and trusted-attestation gate.
 
 ## Development with GitHub Codespaces
 
