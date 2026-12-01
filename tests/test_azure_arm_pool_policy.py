@@ -160,3 +160,20 @@ def test_verifier_rejects_empty_token_without_transport():
     with pytest.raises(AzureSessionError, match="empty Entra token"):
         verifier.verify_pool(POOL)
     assert transport.calls == []
+
+
+@pytest.mark.parametrize(
+    "endpoint",
+    [
+        POOL.replace("sf-rg", r"sf\\rg"),
+        POOL.replace("sf-rg", "bad/resource-group"),
+        POOL.replace("uaenorth.dynamicsessions.io", "uaenorth.dynamicsessions.io:bad"),
+        None,
+        "",
+    ],
+)
+def test_verifier_rejects_invalid_endpoint_syntax(endpoint):
+    verifier, _, transport = make_verifier()
+    with pytest.raises(AzureSessionError):
+        verifier.verify_pool(endpoint)
+    assert transport.calls == []
