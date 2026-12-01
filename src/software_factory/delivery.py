@@ -169,6 +169,7 @@ def prepare_delivery(
                 "schema_version": 1,
                 "delivery_id": delivery_id,
                 "work_item_id": item["work_item_id"],
+                "work_item_version": item["version"],
                 "attempt_id": attempt["attempt_id"],
                 "verification_id": verification["verification_id"],
                 "review_id": review["review_id"],
