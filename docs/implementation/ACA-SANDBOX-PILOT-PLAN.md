@@ -31,8 +31,8 @@ sf sandbox plan-aca \
   --storage-rate VERIFIED_USD_PER_GIB_MONTH \
   --image-storage-gib VERIFIED_IMAGE_SIZE_GIB \
   --image-retention-hours 1 \
-  --max-cost-usd PLANNING_CEILING_USD \\
-  --pricing-source-url https://azure.microsoft.com/pricing/calculator/ \\
+  --max-cost-usd PLANNING_CEILING_USD \
+  --pricing-source-url https://azure.microsoft.com/pricing/calculator/ \
   --pricing-checked-on YYYY-MM-DD
 ```
 
