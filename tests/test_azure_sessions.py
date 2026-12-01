@@ -64,7 +64,7 @@ class FakeTransport:
         return self.responses.pop(0)
 
 
-def make_client(*, responses=None, policy_overrides=None):
+def make_client(responses=None, *, policy_overrides=None):
     token_provider = FakeTokenProvider()
     verifier = FakePoolVerifier(**(policy_overrides or {}))
     transport = FakeTransport(responses)
