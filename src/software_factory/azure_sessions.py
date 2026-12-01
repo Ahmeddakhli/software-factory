@@ -20,6 +20,8 @@ from urllib.parse import urlsplit
 _AUDIENCE = "https://dynamicsessions.io"
 _EXECUTION_API_VERSION = "2025-10-02-preview"
 _SESSION_API_VERSION = "2025-02-02-preview"
+_ARM_API_VERSION = "2026-07-01"
+_ARM_AUDIENCE = "https://management.azure.com"
 _SESSION_ID = re.compile(r"^[A-Za-z0-9|&^%$#(){}\[\];<>-]{4,128}$")
 _FILENAME = re.compile(r"^[A-Za-z0-9 _.@$&=;,#%^()-]{1,180}$")
 _MAX_UPLOAD_BYTES = 128 * 1024 * 1024
@@ -119,6 +121,108 @@ class UrllibTransport:
                 headers={key.lower(): value for key, value in error.headers.items()},
                 body=error.read(),
             )
+
+
+class AzureDefaultCredentialProvider:
+    """Optional Azure Identity token provider; credentials stay on the Factory host."""
+
+    def __init__(self):
+        try:
+            from azure.identity import DefaultAzureCredential
+        except ImportError as error:
+            raise AzureSessionError(
+                "install the optional azure extra to use DefaultAzureCredential"
+            ) from error
+        self._credential = DefaultAzureCredential()
+
+    def get_token(self, audience: str) -> str:
+        if audience not in {_AUDIENCE, _ARM_AUDIENCE}:
+            raise AzureSessionError("token audience is not permitted")
+        scope = audience.rstrip("/") + "/.default"
+        return self._credential.get_token(scope).token
+
+    def close(self) -> None:
+        self._credential.close()
+
+
+class AzureArmPoolPolicyVerifier:
+    """Reads the ARM session-pool resource and verifies its security/cost posture."""
+
+    def __init__(
+        self,
+        token_provider: TokenProvider,
+        *,
+        transport: HttpTransport | None = None,
+    ):
+        self.token_provider = token_provider
+        self.transport = transport or UrllibTransport()
+
+    def verify_pool(self, pool_endpoint: str) -> dict[str, Any]:
+        parsed = urlsplit(pool_endpoint)
+        path_parts = parsed.path.rstrip("/").split("/")
+        if (
+            parsed.scheme != "https"
+            or not parsed.hostname
+            or not parsed.hostname.endswith(".dynamicsessions.io")
+            or len(path_parts) != 7
+            or path_parts[1] != "subscriptions"
+            or path_parts[3] != "resourceGroups"
+            or path_parts[5] != "sessionPools"
+        ):
+            raise AzureSessionError("invalid Azure Dynamic Sessions pool endpoint")
+        token = self.token_provider.get_token(_ARM_AUDIENCE)
+        if not isinstance(token, str) or not token:
+            raise AzureSessionError("ARM token provider returned an empty token")
+        query = urllib.parse.urlencode({"api-version": _ARM_API_VERSION})
+        url = f"https://management.azure.com{parsed.path}?{query}"
+        response = self.transport.request(
+            "GET",
+            url,
+            headers={"Authorization": f"Bearer {token}"},
+            body=None,
+            timeout=30,
+        )
+        if response.status != 200:
+            detail = response.body[:2048].decode("utf-8", errors="replace")
+            raise AzureSessionError(
+                f"Azure Resource Manager returned HTTP {response.status}: {detail}"
+            )
+        try:
+            payload = json.loads(response.body.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as error:
+            raise AzureSessionError("Azure Resource Manager returned invalid pool JSON") from error
+        if not isinstance(payload, dict):
+            raise AzureSessionError("Azure Resource Manager returned an unexpected pool shape")
+
+        properties = payload.get("properties")
+        if not isinstance(properties, dict):
+            raise AzureSessionError("Azure session pool is missing properties")
+        network = properties.get("sessionNetworkConfiguration") or {}
+        scale = properties.get("scaleConfiguration") or {}
+        lifecycle = (properties.get("dynamicPoolConfiguration") or {}).get("lifecycleConfiguration") or {}
+        identity = payload.get("identity") or {}
+        identity_type = identity.get("type", "Unknown") if isinstance(identity, dict) else "Unknown"
+        identity_settings = properties.get("managedIdentitySettings") or []
+        managed_identity_available = (
+            identity_type != "None"
+            or not isinstance(identity_settings, list)
+            or any(
+                not isinstance(setting, dict) or setting.get("lifecycle") != "None"
+                for setting in identity_settings
+            )
+        )
+        return {
+            "network_status": network.get("status"),
+            "managed_identity_available": managed_identity_available,
+            "max_concurrent_sessions": scale.get("maxConcurrentSessions"),
+            "ready_session_instances": scale.get("readySessionInstances", 0),
+            "container_type": properties.get("containerType"),
+            "pool_management_type": properties.get("poolManagementType"),
+            "cooldown_seconds": lifecycle.get("cooldownPeriodInSeconds", 0),
+            "lifecycle_type": lifecycle.get("lifecycleType"),
+            "resource_id": payload.get("id"),
+            "api_version": _ARM_API_VERSION,
+        }
 
 
 class AzureCodeInterpreterClient:
@@ -304,6 +408,12 @@ class AzureCodeInterpreterClient:
             raise AzureSessionError("session must not have managed identity access")
         if policy.get("max_concurrent_sessions") != 1:
             raise AzureSessionError("session pool must be capped at one concurrent session")
+        if policy.get("ready_session_instances", 0) != 0:
+            raise AzureSessionError("session pool must have zero pre-warmed sessions for the pilot")
+        if policy.get("pool_management_type") != "Dynamic":
+            raise AzureSessionError("session pool must use Dynamic pool management")
+        if policy.get("cooldown_seconds", 0) < 300 or policy.get("lifecycle_type") != "Timed":
+            raise AzureSessionError("session pool must use a timed cooldown of at least 300 seconds")
         if policy.get("container_type") != "PythonLTS":
             raise AzureSessionError("this adapter supports only the PythonLTS code interpreter pool")
 
