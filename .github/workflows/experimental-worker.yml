@@ -28,8 +28,13 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-      - name: Install project and test dependencies
-        run: python -m pip install -e ".[dev]"
+      - name: Install pinned binary-only build and test dependencies
+        run: >-
+          python -m pip install --only-binary=:all:
+          "setuptools==80.9.0" "pytest==8.4.2" "iniconfig==2.3.1"
+          "packaging==26.4" "pluggy==1.7.0" "pygments==2.21.0"
+      - name: Install the project without resolving additional dependencies
+        run: python -m pip install --no-build-isolation --no-deps -e .
       - name: Run one Experimental Worker attempt
         env:
           GITHUB_ACTIONS: "true"
