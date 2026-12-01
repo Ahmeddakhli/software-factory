@@ -1,6 +1,6 @@
 # Software Factory Architecture Blueprint v1.0
 
-**Status:** Approved architecture baseline; implementation not yet started  
+**Status:** Approved architecture baseline; initial intake/persistence foundation implemented; remaining architecture is staged behind verification and security gates  
 **Version:** 1.0.0  
 **Date:** 2026-12-01  
 **Repository:** Ahmeddakhli/software-factory  
