@@ -31,6 +31,7 @@ _SUPPORTED_REGIONS = frozenset(
     }
 )
 _IMAGE_DIGEST = re.compile(r"^sha256:[0-9a-f]{64}$")
+_OCI_IMAGE_REFERENCE = re.compile(r"^[a-z0-9][a-z0-9.-]*(?::[0-9]{1,5})?/[a-z0-9._/-]+@sha256:[0-9a-f]{64}$")
 _MAX_PILOT_SECONDS = 600
 
 
@@ -110,6 +111,8 @@ def build_aca_sandbox_plan(
         raise ValueError("image_reference must be a non-empty immutable image reference")
     if not isinstance(image_digest, str) or not _IMAGE_DIGEST.fullmatch(image_digest):
         raise ValueError("image_digest must be a lowercase sha256:<64 hex> digest")
+    if not _OCI_IMAGE_REFERENCE.fullmatch(image_reference.strip()):
+        raise ValueError("image_reference must be a credential-free OCI reference pinned by digest")
     if not image_reference.strip().endswith("@" + image_digest):
         raise ValueError("image_reference must end with @ and the exact pinned image_digest")
     if not isinstance(tier_name, str) or tier_name not in TIERS:
@@ -268,7 +271,9 @@ def validate_aca_sandbox_plan(plan: Any) -> dict[str, Any]:
     image_reference = plan["image_reference"]
     if not isinstance(image_digest, str) or not _IMAGE_DIGEST.fullmatch(image_digest):
         raise ValueError("ACA Sandbox plan image digest is invalid")
-    if not isinstance(image_reference, str) or not image_reference.endswith("@" + image_digest):
+    if not isinstance(image_reference, str) or not _OCI_IMAGE_REFERENCE.fullmatch(image_reference):
+        raise ValueError("ACA Sandbox plan image reference must be a credential-free OCI reference")
+    if not image_reference.endswith("@" + image_digest):
         raise ValueError("ACA Sandbox plan image reference is not pinned to its digest")
 
     tier = plan["tier"]
