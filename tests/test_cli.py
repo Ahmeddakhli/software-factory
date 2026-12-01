@@ -428,6 +428,7 @@ def test_aca_canary_cli_requires_explicit_authorization_and_spend_acknowledgemen
             "--sandbox-group", "group",
             "--max-approved-spend-usd", "0.01",
             "--report-output", "report.json",
+            "--expected-workflow", ".github/workflows/build-worker-image.yml",
             "--authorize-live-provisioning",
         ])
 
