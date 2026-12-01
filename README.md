@@ -24,6 +24,7 @@ The first executable foundation is available as a Python 3.12+ CLI:
 - Build project-isolated, role-filtered, digest-bound context bundles under explicit byte budgets.
 - Resolve a registered project's GitHub repository to a secret-filtered workspace at an explicit immutable commit SHA.
 - Inspect sandbox host capabilities and validate digest-bound G-A proof reports without enabling unqualified Worker execution.
+- Define a fail-closed ACA Sandbox runtime adapter contract that verifies image identity, all egress protocols, workspace provenance, and cleanup before execution.
 - Issue one-time, lease-bound Tool Gateway capabilities with automatic fencing revocation.
 - Record append-only domain events for project registration, WorkItem creation and status changes, and approval decisions.
 - Run the automated test suite in GitHub Actions.

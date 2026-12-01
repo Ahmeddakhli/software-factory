@@ -239,6 +239,8 @@ def runtime_status() -> dict[str, Any]:
         "fixture_runtime": "available",
         "local_sandbox_runtime": "disabled",
         "local_sandbox_qualification": "not_qualified",
+        "aca_sandbox_runtime": "disabled",
+        "aca_sandbox_qualification": "not_qualified",
         "execution_performed": False,
-        "reason": "G-A isolation proof has not passed in a qualified environment.",
+        "reason": "G-A/G-B isolation, egress, and independent-attestation gates have not passed in a qualified environment.",
     }
