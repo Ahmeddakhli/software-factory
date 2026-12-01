@@ -1,9 +1,10 @@
 # SPIKE-01 — Spec Kit CLI qualification
 
-**Status:** Executable qualification in progress  
+**Status:** Passed for pinned CLI installation and disposable headless scaffold generation  
 **Pinned release:** Spec Kit `v1.4.5`  
-**Source:** Official `github/spec-kit` release tag  
-**Execution boundary:** Disposable GitHub Actions runner fixture only; no Factory or project files are initialized or modified.
+**Resolved upstream tag commit:** `6ba8beefff8d6408cadd62038e92d459093e33a8`  
+**Runner:** GitHub-hosted Ubuntu 26.04, Python 3.12.16, x86_64  
+**Execution boundary:** Disposable GitHub Actions runner fixture only; no Factory or project files were initialized or modified.
 
 ## Why this pin
 
@@ -13,42 +14,63 @@ The official Spec Kit release page identifies `v1.4.5` as the latest stable rele
 uv tool install specify-cli --from git+https://github.com/github/spec-kit.git@v1.4.5
 ```
 
-The exact tag is pinned so a future upstream release cannot silently change the spike result.
+The exact tag resolved in CI to commit `6ba8beefff8d6408cadd62038e92d459093e33a8`.
 
-## Qualification procedure
+## Qualification procedure and observed result
 
 Workflow: `.github/workflows/spec-kit-spike.yml`
 
-1. Use a clean Ubuntu GitHub Actions runner with Python 3.12.
-2. Install the official CLI from the exact `v1.4.5` source tag.
-3. Record `specify version` and the top-level CLI command surface.
-4. Run a non-interactive initialization into a disposable directory under `$RUNNER_TEMP`, using the Copilot scaffold integration while skipping the agent executable check.
-5. Assert that the generated `.specify` directory exists.
-6. Record the generated file inventory and SHA-256 hashes in the workflow log.
+1. Clean Ubuntu GitHub Actions runner with Python 3.12.16 — **passed**.
+2. Install official CLI from exact `v1.4.5` source tag — **passed**; installed package reported `specify-cli==1.4.5`.
+3. Run `specify version` — **passed**; reported CLI 1.4.5, Python 3.12.16, Linux, x86_64.
+4. Run `specify --help` — **passed**; observed top-level commands: `init`, `check`, `version`, `mcp`, and `self`.
+5. Initialize fixture non-interactively with Copilot integration and shell scripts — **passed**:
+   ```bash
+   specify init sf-spike-fixture --integration copilot --non-interactive --ignore-agent-tools --script sh
+   ```
+6. Assert `.specify` exists — **passed**.
+7. Record file inventory and SHA-256 hashes — **passed** in CI logs.
 
-The fixture is not a project onboarding, does not contain application code or secrets, and is discarded with the hosted runner. No coding agent is invoked.
+CI run: [Spec Kit qualification run](https://github.com/Ahmeddakhli/software-factory/actions/runs/46583201723).
+
+## Observed command-to-artifact mapping
+
+The disposable fixture generated the following groups:
+
+| Area | Observed artifacts |
+|---|---|
+| Agent skills | `.github/skills/speckit-{analyze,checklist,clarify,constitution,converge,implement,plan,specify,tasks}/SKILL.md` |
+| Integration metadata | `.specify/integration.json`, `.specify/integrations/copilot.manifest.json`, `.specify/integrations/speckit.manifest.json` |
+| Constitution | `.specify/memory/constitution.md`, `.specify/memory/.constitution-template.json` |
+| Shell helpers | `.specify/scripts/bash/{check-prerequisites,common,create-new-feature,resolve-template,setup-plan,setup-tasks}.sh` and `markdown_sections.py` |
+| Templates | `.specify/templates/{checklist,constitution,plan,spec,tasks}-template.md` |
+| Workflow | `.specify/workflows/speckit/workflow.yml`, `.specify/workflows/workflow-registry.json` |
+
+The complete observed inventory and per-file SHA-256 values are preserved in the workflow log. This is a scaffold inventory, not an endorsement or security review of every generated file.
+
+## Important observations
+
+- The process commands such as specify, plan, tasks, implement, clarify, and analyze are invoked inside the coding agent; they are not equivalent to top-level terminal subcommands.
+- The installer displayed an explicit warning that agent folders may contain credentials or private artifacts and recommended reviewing `.github/` ignore rules. Therefore, generated agent folders must not be copied into a repository blindly.
+- The `--ignore-agent-tools` option allowed scaffold generation without installing or invoking GitHub Copilot.
+- No coding agent was invoked and no project repository was opened.
 
 ## Acceptance criteria
 
-- [ ] Exact pinned release installs successfully.
-- [ ] CLI reports its version and exposes a usable help/command surface.
-- [ ] Headless initialization completes without interactive input.
-- [ ] Generated scaffold is present in the disposable fixture.
-- [ ] File inventory and hashes are captured in CI logs.
-- [ ] Factory repository and any project repository remain untouched by the fixture command.
+- [x] Exact pinned release installs successfully.
+- [x] CLI reports its version and exposes a usable help/command surface.
+- [x] Headless initialization completes without interactive input.
+- [x] Generated scaffold is present in the disposable fixture.
+- [x] File inventory and hashes are captured in CI logs.
+- [x] Factory repository and any project repository remain untouched by the fixture command.
 
-## Command-to-artifact mapping
+## Decision
 
-Pending the first successful run. Record only commands and artifacts actually observed in the workflow logs; do not infer generated paths from examples or upstream docs.
-
-## Result
-
-Pending GitHub Actions run.
+**Accept Spec Kit v1.4.5 as a qualified SDD scaffolding candidate for a controlled adapter experiment.** Do not make it a mandatory runtime dependency and do not bulk-import generated skills, scripts, templates, or workflow components. Next, inspect only the specific files needed for the adapter, pin their source hashes, and wrap them behind Factory-owned contracts and policies.
 
 ## Boundaries and follow-up
 
 - This spike qualifies CLI installation and headless scaffold generation only.
 - It does not qualify any coding-agent integration, Worker, model provider, project repository access, or sandbox.
 - It does not authorize importing upstream/community extensions, presets, workflows, or skills.
-- Review generated scaffold content before selecting any artifacts for the Factory's own SDD adapter.
-- If the spike fails, preserve the logs, diagnose the failure, and update this record before changing the pin or flags.
+- A future adapter must preserve Factory-owned SDD stages and record source/version/digest for any adopted upstream artifact.
