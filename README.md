@@ -20,6 +20,8 @@ The first executable foundation is available as a Python 3.12+ CLI:
 - Record structured, read-only review evidence with distinct reviewer identity and an explicit untrusted-fixture mode.
 - Store immutable SHA-256 artifacts and prepare exact-scope owner-approved Draft PR handoff packages.
 - Inventory local skills by content digest while keeping all newly discovered skills unreviewed and non-executable.
+- Route model requests local-first and require exact per-attempt approval for any remote egress.
+- Build project-isolated, role-filtered, digest-bound context bundles under explicit byte budgets.
 - Record append-only domain events for project registration, WorkItem creation and status changes, and approval decisions.
 - Run the automated test suite in GitHub Actions.
 
@@ -34,6 +36,8 @@ See [Verification evidence](docs/implementation/VERIFICATION-EVIDENCE.md) for pe
 See [Independent review](docs/implementation/INDEPENDENT-REVIEW.md) for reviewer identity, structured findings, and the read-only trust boundary.
 See [Delivery handoff](docs/implementation/DELIVERY-HANDOFF.md) for immutable artifacts, final owner approval, and the disabled GitHub push boundary.
 See [Skill inventory](docs/implementation/SKILL-INVENTORY.md) for local discovery roots, digest verification, and the unreviewed trust default.
+See [Model egress](docs/implementation/MODEL-EGRESS.md) for local-first routing and exact remote approval requirements.
+See [Context Builder](docs/implementation/CONTEXT-BUILDER.md) for project isolation, role filtering, provenance, and context budgets.
 
 ## Development with GitHub Codespaces
 
