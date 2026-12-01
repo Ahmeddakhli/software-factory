@@ -153,6 +153,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     create_dispatch = dispatch_commands.add_parser("create", help="Persist a validated dispatch attempt")
     create_dispatch.add_argument("--file", type=Path, required=True)
+    create_dispatch.add_argument("--artifact-store", type=Path, help="Required when the dispatch contract references a workspace snapshot")
     list_dispatch = dispatch_commands.add_parser("list", help="List dispatch attempts for a WorkItem")
     list_dispatch.add_argument("--work-item", required=True)
     cancel_dispatch = dispatch_commands.add_parser("cancel", help="Cancel an unstarted or running attempt")
@@ -432,7 +433,12 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
         if args.command == "dispatch" and args.dispatch_command == "create":
-            attempt = create_dispatch_attempt(args.db, load_dispatch_contract(args.file))
+            artifact_store = ArtifactStore(args.artifact_store) if args.artifact_store else None
+            attempt = create_dispatch_attempt(
+                args.db,
+                load_dispatch_contract(args.file),
+                artifact_store=artifact_store,
+            )
             print(json.dumps({
                 "dispatch_id": attempt["dispatch_id"],
                 "attempt_id": attempt["attempt_id"],
