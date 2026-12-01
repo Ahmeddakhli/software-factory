@@ -12,6 +12,7 @@ from software_factory.manifest import diagnose_manifest, load_manifest
 from software_factory.policy import load_policy, resolve_policy
 from software_factory.dispatch import load_dispatch_contract
 from software_factory.runtime import runtime_status
+from software_factory.skills import skill_status, verify_inventory, write_inventory
 from software_factory.artifacts import ArtifactStore
 from software_factory.delivery import (
     authorize_delivery,
@@ -210,6 +211,16 @@ def build_parser() -> argparse.ArgumentParser:
     delivery_payload = delivery_commands.add_parser("payload", help="Generate a Draft PR payload without creating a PR")
     delivery_payload.add_argument("--id", required=True)
     delivery_commands.add_parser("status", help="Show Draft PR handoff qualification")
+
+    skill = commands.add_parser("skill", help="Inventory local skills without executing them")
+    skill_commands = skill.add_subparsers(dest="skill_command", required=True)
+    skill_scan = skill_commands.add_parser("scan", help="Create a digest-pinned local skill inventory")
+    skill_scan.add_argument("--root", type=Path, required=True)
+    skill_scan.add_argument("--output", type=Path, required=True)
+    skill_verify = skill_commands.add_parser("verify", help="Verify a skill inventory against current files")
+    skill_verify.add_argument("--root", type=Path, required=True)
+    skill_verify.add_argument("--manifest", type=Path, required=True)
+    skill_commands.add_parser("status", help="Show skill trust and execution defaults")
     return parser
 
 
@@ -481,6 +492,20 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.command == "delivery" and args.delivery_command == "status":
             print(json.dumps(handoff_status(), ensure_ascii=False, indent=2))
+            return 0
+
+        if args.command == "skill" and args.skill_command == "scan":
+            result = write_inventory(args.root, args.output)
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+            return 0
+
+        if args.command == "skill" and args.skill_command == "verify":
+            result = verify_inventory(args.root, args.manifest)
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+            return 0 if result["valid"] else 1
+
+        if args.command == "skill" and args.skill_command == "status":
+            print(json.dumps(skill_status(), ensure_ascii=False, indent=2))
             return 0
 
         parser.error("Unsupported command")
