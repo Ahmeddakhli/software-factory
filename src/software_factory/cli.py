@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 
 from software_factory import service
+from software_factory.manifest import load_manifest
 
 
 def _default_database() -> Path:
@@ -27,6 +28,10 @@ def build_parser() -> argparse.ArgumentParser:
     add_project.add_argument("--name", required=True)
     add_project.add_argument("--repository", required=True)
     project_commands.add_parser("list", help="List registered projects")
+    validate_manifest = project_commands.add_parser(
+        "validate-manifest", help="Validate a declarative project manifest"
+    )
+    validate_manifest.add_argument("--file", type=Path, required=True)
 
     work = commands.add_parser("work", help="Manage WorkItems")
     work_commands = work.add_subparsers(dest="work_command", required=True)
@@ -63,6 +68,16 @@ def main(argv: list[str] | None = None) -> int:
                 repository=args.repository,
             )
             print(f"Project registered: {project['project_id']} ({project['name']})")
+            return 0
+
+        if args.command == "project" and args.project_command == "validate-manifest":
+            manifest = load_manifest(args.file)
+            repository = manifest["repository"]
+            print(
+                "Manifest valid: "
+                f"{manifest['project_id']} "
+                f"({repository['owner']}/{repository['name']})"
+            )
             return 0
 
         if args.command == "project" and args.project_command == "list":
