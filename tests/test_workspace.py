@@ -123,6 +123,7 @@ def test_snapshot_rejects_reserved_paths_and_unsafe_excludes(tmp_path):
     with pytest.raises(WorkspaceSnapshotError, match="unsafe additional exclude"):
         WorkspaceSnapshotBuilder(
             ArtifactStore(tmp_path / "other"),
+            allowed_root=tmp_path,
             additional_excludes=["../outside"],
         )
 
@@ -149,7 +150,7 @@ def test_snapshot_rejects_root_and_parent_symlink_paths(tmp_path):
     root_link.symlink_to(real_root, target_is_directory=True)
 
     snapshot_builder, _ = builder(tmp_path)
-    with pytest.raises(WorkspaceSnapshotError, match="symbolic links"):
+    with pytest.raises(WorkspaceSnapshotError, match="symlinks"):
         snapshot_builder.build(root_link)
 
     parent_link = tmp_path / "parent-link"
@@ -193,5 +194,27 @@ def test_snapshot_rejects_string_instead_of_exclude_path_list(tmp_path):
     with pytest.raises(WorkspaceSnapshotError, match="additional_excludes must be an iterable"):
         WorkspaceSnapshotBuilder(
             ArtifactStore(tmp_path / "other"),
+            allowed_root=tmp_path,
             additional_excludes="secrets",
+        )
+
+
+def test_snapshot_rejects_root_outside_allowed_workspace(tmp_path):
+    allowed = tmp_path / "allowed"
+    allowed.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "app.py").write_text("print('outside')", encoding="utf-8")
+
+    store = ArtifactStore(tmp_path / "artifacts")
+    snapshot_builder = WorkspaceSnapshotBuilder(store, allowed_root=allowed)
+    with pytest.raises(WorkspaceSnapshotError, match="outside the configured allowed_root"):
+        snapshot_builder.build(outside)
+
+
+def test_snapshot_rejects_filesystem_root_as_allowed_root(tmp_path):
+    with pytest.raises(WorkspaceSnapshotError, match="filesystem root"):
+        WorkspaceSnapshotBuilder(
+            ArtifactStore(tmp_path / "artifacts"),
+            allowed_root="/",
         )
