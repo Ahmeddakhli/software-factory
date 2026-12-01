@@ -259,7 +259,7 @@ def validate_aca_sandbox_plan(plan: Any) -> dict[str, Any]:
     if (
         not isinstance(allowed_regions, list)
         or not allowed_regions
-        or any(not isinstance(item, str) or item not in _SUPPORTED_REGIONS for item in allowed_regions)
+        or any(not isinstance(item, str) or not re.fullmatch(r"[a-z0-9]{2,64}", item) for item in allowed_regions)
         or allowed_regions != sorted(set(allowed_regions))
         or region not in allowed_regions
     ):
