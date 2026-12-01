@@ -47,4 +47,10 @@ The CLI validates the fixture shape and passes the selected result to FixtureRun
 
 ## Concurrency
 
-This slice enforces one active dispatch attempt per Worker ID across concurrent Coordinator processes using SQLite write serialization. It does not automatically spawn Workers and does not enforce a global maximum across distinct Worker IDs; callers could still run different Worker IDs concurrently. Keep the first real pilot to one Worker operationally. A global one/two-Worker scheduler limit and the later two-Worker ceiling still require resource and write-conflict qualification.
+The dispatch store enforces a global maximum of **one Running attempt** across all Worker IDs. The check and claim share the same SQLite `BEGIN IMMEDIATE` transaction, so concurrent Coordinator processes cannot claim different Worker IDs beyond the cap.
+
+- A second Worker receives `Busy` while another attempt is Running.
+- Direct claim calls fail closed with a concurrency-limit error when another attempt owns the slot.
+- An expired lease belonging to another Worker still occupies the global slot until that Worker reclaims/finishes it or an explicit recovery operation changes its state. This avoids silently allowing overlapping execution after lease expiry.
+- The Coordinator does not automatically spawn Workers or retry failures.
+- Increasing the cap above one requires sandbox qualification, resource measurements, and file-conflict controls.
