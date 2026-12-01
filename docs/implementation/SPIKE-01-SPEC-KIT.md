@@ -4,6 +4,7 @@
 **Pinned release:** Spec Kit `v1.4.5`  
 **Resolved upstream commit:** `6ba8beefff8d6408cadd62038e92d459093e33a8`  
 **Runner:** GitHub-hosted Ubuntu 26.04, Python 3.12.16, x86_64  
+**Toolchain pinning:** immutable action commit SHAs and uv 0.13.10  
 **Execution boundary:** Disposable GitHub Actions runner fixture only; no Factory or project files were initialized or modified.
 
 ## Why this pin
