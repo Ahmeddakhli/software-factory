@@ -470,7 +470,7 @@ def verify_workspace_artifact(
     }
     if not isinstance(artifact_store, ArtifactStore):
         raise WorkspaceSnapshotError("artifact_store must be an ArtifactStore")
-    if not isinstance(descriptor, dict) or set(descriptor) not in {
+    if not isinstance(descriptor, dict) or frozenset(descriptor) not in {
         frozenset(expected_keys),
         frozenset(expected_keys | {"source_revision"}),
     }:
@@ -482,6 +482,8 @@ def verify_workspace_artifact(
     file_count = descriptor["file_count"]
     uncompressed_size = descriptor["uncompressed_size_bytes"]
     source_revision = descriptor.get("source_revision")
+    if "source_revision" in descriptor and source_revision is None:
+        raise WorkspaceSnapshotError("workspace source revision must not be null")
     if not isinstance(artifact_digest, str) or not re.fullmatch(r"[0-9a-f]{64}", artifact_digest):
         raise WorkspaceSnapshotError("workspace artifact digest is invalid")
     if not isinstance(manifest_digest, str) or not re.fullmatch(r"[0-9a-f]{64}", manifest_digest):
