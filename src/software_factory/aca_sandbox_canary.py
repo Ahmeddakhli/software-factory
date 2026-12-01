@@ -12,6 +12,7 @@ import base64
 import binascii
 import hashlib
 import json
+from importlib.metadata import PackageNotFoundError, version as package_version
 import os
 import re
 import socket
@@ -54,6 +55,14 @@ def create_aca_sandbox_clients(
         or not sandbox_group.strip()
     ):
         raise ValueError("supported region, credential, subscription, resource group, and sandbox group are required")
+    try:
+        installed_version = package_version("azure-containerapps-sandbox")
+    except PackageNotFoundError as error:
+        raise AcaSandboxCanaryError("the ACA Sandbox SDK is not installed") from error
+    if installed_version != "0.1.0b4":
+        raise AcaSandboxCanaryError(
+            f"unsupported ACA Sandbox SDK version {installed_version!r}; expected 0.1.0b4"
+        )
     try:
         from azure.containerapps.sandbox import (
             EgressPolicy,
