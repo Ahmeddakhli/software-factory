@@ -372,7 +372,7 @@ def test_work_item_transition_and_event_roll_back_together(tmp_path, monkeypatch
     assert current["version"] == 0
 
 
-def test_schema_v1_work_items_are_preserved_by_v2_migration(tmp_path):
+def test_schema_v1_work_items_are_preserved_by_all_migrations(tmp_path):
     database = tmp_path / "legacy.sqlite3"
     connection = sqlite3.connect(database)
     connection.executescript(
