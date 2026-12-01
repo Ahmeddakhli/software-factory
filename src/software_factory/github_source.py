@@ -58,6 +58,9 @@ class GitHubApiTransport(Protocol):
     def post(self, url: str, *, headers: dict[str, str], body: bytes, timeout: int) -> GitHubHttpResponse:
         """Make one HTTPS POST without following redirects."""
 
+    def get(self, url: str, *, headers: dict[str, str], timeout: int) -> GitHubHttpResponse:
+        """Make one HTTPS GET without following redirects."""
+
 
 class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
@@ -67,8 +70,14 @@ class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
 class UrllibGitHubApiTransport:
     """Small HTTPS transport that never forwards App JWTs through redirects."""
 
+    def get(self, url: str, *, headers: dict[str, str], timeout: int) -> GitHubHttpResponse:
+        return self._request("GET", url, headers=headers, body=None, timeout=timeout)
+
     def post(self, url: str, *, headers: dict[str, str], body: bytes, timeout: int) -> GitHubHttpResponse:
-        request = urllib.request.Request(url, data=body, headers=headers, method="POST")
+        return self._request("POST", url, headers=headers, body=body, timeout=timeout)
+
+    def _request(self, method: str, url: str, *, headers: dict[str, str], body: bytes | None, timeout: int) -> GitHubHttpResponse:
+        request = urllib.request.Request(url, data=body, headers=headers, method=method)
         opener = urllib.request.build_opener(_NoRedirectHandler())
         try:
             response = opener.open(request, timeout=timeout)
