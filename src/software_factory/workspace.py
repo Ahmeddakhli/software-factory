@@ -511,8 +511,12 @@ def verify_workspace_artifact(
         raise WorkspaceSnapshotError("workspace archive manifest is invalid JSON") from error
     if (
         not isinstance(manifest, dict)
-        or manifest.get("schema_version") != 1
+        or set(manifest) != {"schema_version", "format", "files", "file_count", "uncompressed_size_bytes", "excluded_count", "excluded_reason_counts"}
+        or type(manifest.get("schema_version")) is not int
+        or manifest["schema_version"] != 1
         or manifest.get("format") != "software-factory-workspace"
+        or not isinstance(manifest.get("files"), list)
+        or len(manifest["files"]) != file_count
         or type(manifest.get("file_count")) is not int
         or manifest["file_count"] != file_count
         or type(manifest.get("uncompressed_size_bytes")) is not int
