@@ -119,3 +119,15 @@ def test_plan_rejects_invalid_cost_rates():
             vcpu_second_usd=Decimal("0.1"),
             gib_second_usd=Decimal("NaN"),
         )
+
+
+def test_plan_rejects_missing_rate_model_and_zero_storage_rate():
+    with pytest.raises(ValueError, match="SandboxCostRates"):
+        plan(rates={"vcpu_second_usd": "0.1"})
+    zero_storage = SandboxCostRates(
+        vcpu_second_usd=Decimal("0.1"),
+        gib_second_usd=Decimal("0.1"),
+        storage_gib_month_usd=Decimal("0"),
+    )
+    with pytest.raises(ValueError, match="storage_gib_month_usd"):
+        plan(rates=zero_storage)
