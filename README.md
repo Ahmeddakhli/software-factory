@@ -23,6 +23,7 @@ The first executable foundation is available as a Python 3.12+ CLI:
 - Route model requests local-first and require exact per-attempt approval for any remote egress.
 - Build project-isolated, role-filtered, digest-bound context bundles under explicit byte budgets.
 - Inspect sandbox host capabilities and validate digest-bound G-A proof reports without enabling unqualified Worker execution.
+- Issue one-time, lease-bound Tool Gateway capabilities with automatic fencing revocation.
 - Record append-only domain events for project registration, WorkItem creation and status changes, and approval decisions.
 - Run the automated test suite in GitHub Actions.
 
@@ -40,6 +41,7 @@ See [Skill inventory](docs/implementation/SKILL-INVENTORY.md) for local discover
 See [Model egress](docs/implementation/MODEL-EGRESS.md) for local-first routing and exact remote approval requirements.
 See [Context Builder](docs/implementation/CONTEXT-BUILDER.md) for project isolation, role filtering, provenance, and context budgets.
 See [Local Sandbox Proof Suite](docs/implementation/LOCAL-SANDBOX-PROOF.md) for the G-A proof contract and trusted-attestation gate.
+See [Tool Gateway](docs/implementation/TOOL-GATEWAY.md) for capability token scope, replay protection, and fencing revocation.
 
 ## Development with GitHub Codespaces
 
