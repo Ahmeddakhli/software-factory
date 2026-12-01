@@ -394,3 +394,46 @@ def test_source_snapshot_cli_uses_explicit_allowlist_and_emits_dispatch_descript
     assert output["commit_sha"] == COMMIT
     assert output["workspace"]["source_revision"] == COMMIT
     assert seen["allowlist"] == {"Ahmeddakhli/TransitX"}
+
+
+def test_github_app_provider_can_issue_checks_only_read_token():
+    pytest.importorskip("cryptography")
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    from datetime import datetime, timezone
+
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    pem = key.private_bytes(
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.PKCS8,
+        serialization.NoEncryption(),
+    )
+    now = 1_800_000_000
+    expiry = datetime.fromtimestamp(now + 3600, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    class FakeApi:
+        def __init__(self):
+            self.request_body = None
+
+        def post(self, url, *, headers, body, timeout):
+            self.request_body = json.loads(body.decode())
+            return GitHubHttpResponse(201, {}, json.dumps({
+                "token": "ghs_checks_only_token_123456789",
+                "expires_at": expiry,
+                "permissions": {"checks": "read", "metadata": "read"},
+            }).encode())
+
+    api = FakeApi()
+    provider = GitHubAppInstallationTokenProvider(
+        app_id="12345",
+        installation_id=67890,
+        private_key_pem=pem,
+        transport=api,
+        requested_permissions={"checks": "read"},
+        clock=lambda: now,
+    )
+    assert provider.get_token("Ahmeddakhli/TransitX").startswith("ghs_")
+    assert api.request_body == {
+        "repositories": ["TransitX"],
+        "permissions": {"checks": "read"},
+    }
