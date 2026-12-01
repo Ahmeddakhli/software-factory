@@ -12,6 +12,24 @@ from typing import Any
 from software_factory.db import session
 
 
+WORK_ITEM_TRANSITIONS = {
+    "Created": {"Clarifying", "Blocked", "Cancelled"},
+    "Clarifying": {"Specified", "Blocked", "Cancelled"},
+    "Specified": {"Planned", "Blocked", "Cancelled"},
+    "Planned": {"Ready", "Blocked", "Cancelled"},
+    "Ready": {"InProgress", "Blocked", "Cancelled"},
+    "InProgress": {"Verifying", "Blocked", "Cancelled"},
+    "Verifying": {"InReview", "InProgress", "Blocked", "Cancelled"},
+    "InReview": {"Completed", "InProgress", "Blocked", "Cancelled"},
+    "Blocked": {
+        "Created", "Clarifying", "Specified", "Planned",
+        "Ready", "InProgress", "Verifying", "InReview", "Cancelled",
+    },
+    "Completed": set(),
+    "Cancelled": set(),
+}
+
+
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
@@ -113,10 +131,13 @@ def create_work_item(
             """
             INSERT INTO work_items(
                 work_item_id, project_id, title, description,
-                acceptance_criteria_json, status, created_at
-            ) VALUES (?, ?, ?, ?, ?, 'Created', ?)
+                acceptance_criteria_json, status, created_at, updated_at, version
+            ) VALUES (?, ?, ?, ?, ?, 'Created', ?, ?, 0)
             """,
-            (work_item_id, project_id, title, description, criteria_json, created_at),
+            (
+                work_item_id, project_id, title, description,
+                criteria_json, created_at, created_at,
+            ),
         )
         _append_event(
             connection,
@@ -139,6 +160,91 @@ def create_work_item(
         "acceptance_criteria": criteria,
         "status": "Created",
         "created_at": created_at,
+        "updated_at": created_at,
+        "version": 0,
+    }
+
+
+def transition_work_item(
+    database_path: str | Path,
+    *,
+    work_item_id: str,
+    target_status: str,
+    expected_version: int,
+    reason: str | None = None,
+) -> dict[str, Any]:
+    """Apply one allowed state transition using optimistic concurrency."""
+    work_item_id = _required(work_item_id, "work item id")
+    target_status = _required(target_status, "target status")
+    if type(expected_version) is not int or expected_version < 0:
+        raise ValueError("expected version must be a non-negative integer")
+    if reason is not None and not isinstance(reason, str):
+        raise ValueError("reason must be a string")
+    cleaned_reason = reason.strip() if reason is not None else None
+    if cleaned_reason == "":
+        cleaned_reason = None
+
+    with session(database_path) as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        row = connection.execute(
+            """
+            SELECT work_item_id, project_id, status, version
+            FROM work_items
+            WHERE work_item_id = ?
+            """,
+            (work_item_id,),
+        ).fetchone()
+        if row is None:
+            raise ValueError(f"Unknown WorkItem: {work_item_id}")
+
+        current_status = row["status"]
+        current_version = row["version"]
+        if current_version != expected_version:
+            raise ValueError(
+                f"WorkItem version conflict: expected {expected_version}, "
+                f"current {current_version}"
+            )
+        if target_status not in WORK_ITEM_TRANSITIONS[current_status]:
+            raise ValueError(
+                f"Invalid WorkItem transition: {current_status} -> {target_status}"
+            )
+
+        updated_at = _now()
+        next_version = current_version + 1
+        cursor = connection.execute(
+            """
+            UPDATE work_items
+            SET status = ?, version = ?, updated_at = ?
+            WHERE work_item_id = ? AND version = ?
+            """,
+            (target_status, next_version, updated_at, work_item_id, expected_version),
+        )
+        if cursor.rowcount != 1:
+            raise ValueError(f"WorkItem version conflict: {work_item_id}")
+
+        _append_event(
+            connection,
+            aggregate_type="WorkItem",
+            aggregate_id=work_item_id,
+            event_type="WorkItemStatusChanged",
+            payload={
+                "project_id": row["project_id"],
+                "from_status": current_status,
+                "to_status": target_status,
+                "previous_version": current_version,
+                "version": next_version,
+                "reason": cleaned_reason,
+            },
+            created_at=updated_at,
+        )
+
+    return {
+        "work_item_id": work_item_id,
+        "project_id": row["project_id"],
+        "from_status": current_status,
+        "status": target_status,
+        "version": next_version,
+        "updated_at": updated_at,
     }
 
 
@@ -152,7 +258,8 @@ def list_work_items(
             rows = connection.execute(
                 """
                 SELECT work_item_id, project_id, title, description,
-                       acceptance_criteria_json, status, created_at
+                       acceptance_criteria_json, status, created_at,
+                       updated_at, version
                 FROM work_items
                 WHERE project_id = ?
                 ORDER BY created_at, work_item_id
@@ -163,7 +270,8 @@ def list_work_items(
             rows = connection.execute(
                 """
                 SELECT work_item_id, project_id, title, description,
-                       acceptance_criteria_json, status, created_at
+                       acceptance_criteria_json, status, created_at,
+                       updated_at, version
                 FROM work_items
                 ORDER BY created_at, work_item_id
                 """
