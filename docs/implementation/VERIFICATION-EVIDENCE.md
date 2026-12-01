@@ -16,7 +16,7 @@ Fixture records are always stored as `verifier_kind=fixture`, `trusted=0`, and `
 
 ## Trusted verification gate
 
-`verification_gate` reports delivery eligibility only when a trusted Passed verification exists for the current WorkItem version. The `TrustedVerificationAdapter` currently fails closed: it cannot be used until an isolated verifier and protected evidence channel are qualified.
+`verification_gate` reports readiness for independent review only when a trusted Passed verification exists for the current WorkItem version and its linked dispatch attempt remains Succeeded. It does not authorize delivery: the final delivery gate remains unimplemented until independent review and T-016 are complete. The `TrustedVerificationAdapter` currently fails closed: it cannot be used until an isolated verifier and protected evidence channel are qualified.
 
 ## CLI
 
