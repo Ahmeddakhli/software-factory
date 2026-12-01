@@ -9,6 +9,7 @@ from software_factory.aca_sandbox_canary import (
     AcaSandboxGACanary,
     AcaSandboxCanaryError,
     AcaSandboxGroupSnapshotLoader,
+    create_aca_sandbox_clients,
     AcaSandboxGroupSnapshotVerifier,
     OwnerSignedImageAttestationVerifier,
     sign_image_attestation,
@@ -574,7 +575,6 @@ def test_owner_signed_image_attestation_rejects_stale_timestamp_and_unsafe_key_p
     with pytest.raises(AcaSandboxCanaryError, match="stale"):
         verifier.verify(IMAGE_REFERENCE, IMAGE_DIGEST)
 
-    unsafe_path, _ = _image_signer(tmp_path / "unsafe", mode=0o644) if False else (None, None)
     unsafe_dir = tmp_path / "unsafe"
     unsafe_dir.mkdir()
     unsafe_key, _ = _image_signer(unsafe_dir, mode=0o644)
@@ -588,4 +588,63 @@ def test_owner_signed_image_attestation_rejects_stale_timestamp_and_unsafe_key_p
             run_id="12345678",
             signer_id="image-owner",
             private_key_path=unsafe_key,
+        )
+
+
+def test_sdk_client_factory_uses_region_endpoint_and_scoped_clients(monkeypatch):
+    import sys
+    import types
+
+    calls = []
+    azure = types.ModuleType("azure")
+    azure.__path__ = []
+    containerapps = types.ModuleType("azure.containerapps")
+    containerapps.__path__ = []
+    sandbox_module = types.ModuleType("azure.containerapps.sandbox")
+
+    class GroupClient:
+        def __init__(self, *args):
+            calls.append(("group", args))
+
+    class ManagementClient:
+        def __init__(self, *args):
+            calls.append(("management", args))
+
+    class EgressPolicy:
+        pass
+
+    sandbox_module.SandboxGroupClient = GroupClient
+    sandbox_module.SandboxGroupManagementClient = ManagementClient
+    sandbox_module.EgressPolicy = EgressPolicy
+    sandbox_module.endpoint_for_region = lambda region: "https://endpoint/" + region
+
+    monkeypatch.setitem(sys.modules, "azure", azure)
+    monkeypatch.setitem(sys.modules, "azure.containerapps", containerapps)
+    monkeypatch.setitem(sys.modules, "azure.containerapps.sandbox", sandbox_module)
+
+    credential = object()
+    group, management, policy_type = create_aca_sandbox_clients(
+        region="uaenorth",
+        credential=credential,
+        subscription_id="subscription",
+        resource_group="factory-rg",
+        sandbox_group="factory-group",
+    )
+    assert isinstance(group, GroupClient)
+    assert isinstance(management, ManagementClient)
+    assert policy_type is EgressPolicy
+    assert calls == [
+        ("group", ("https://endpoint/uaenorth", credential, "subscription", "factory-rg", "factory-group")),
+        ("management", ("https://endpoint/uaenorth", credential, "subscription", "factory-rg")),
+    ]
+
+
+def test_sdk_client_factory_rejects_invalid_scope_before_import():
+    with pytest.raises(ValueError, match="supported region"):
+        create_aca_sandbox_clients(
+            region="unknown-region",
+            credential=object(),
+            subscription_id="subscription",
+            resource_group="factory-rg",
+            sandbox_group="factory-group",
         )
