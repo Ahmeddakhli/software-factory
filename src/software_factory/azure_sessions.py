@@ -70,12 +70,17 @@ class AzureSessionConfig:
     max_concurrent_sessions: int = 1
 
     def __post_init__(self) -> None:
-        parsed = urlsplit(self.pool_endpoint)
+        try:
+            parsed = urlsplit(self.pool_endpoint)
+            parsed_port = parsed.port
+        except ValueError as error:
+            raise ValueError("pool_endpoint must be a valid HTTPS Azure Dynamic Sessions endpoint") from error
         path_parts = parsed.path.rstrip("/").split("/")
         if (
             parsed.scheme != "https"
             or not parsed.hostname
             or not parsed.hostname.endswith(".dynamicsessions.io")
+            or parsed_port is not None
             or parsed.username is not None
             or parsed.password is not None
             or parsed.query
@@ -97,6 +102,13 @@ class AzureSessionConfig:
             raise ValueError("pilot configuration requires exactly one concurrent session")
 
 
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Reject redirects so bearer tokens cannot be forwarded to another origin."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
 class UrllibTransport:
     def request(
         self,
@@ -109,7 +121,8 @@ class UrllibTransport:
     ) -> HttpResponse:
         request = urllib.request.Request(url, data=body, headers=headers, method=method)
         try:
-            with urllib.request.urlopen(request, timeout=timeout) as response:
+            opener = urllib.request.build_opener(_NoRedirectHandler())
+            with opener.open(request, timeout=timeout) as response:
                 return HttpResponse(
                     status=response.status,
                     headers={key.lower(): value for key, value in response.headers.items()},

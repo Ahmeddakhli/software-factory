@@ -361,3 +361,69 @@ def test_execute_scoped_fails_if_deleted_session_is_still_visible():
     with pytest.raises(AzureSessionCleanupError, match="cleanup could not be verified"):
         client.execute_scoped("print('ok')")
     assert [call["method"] for call in transport.calls] == ["POST", "DELETE", "GET"]
+
+
+def test_urllib_transport_rejects_redirects_on_bearer_authenticated_requests(monkeypatch):
+    import io
+    import urllib.error
+    from email.message import Message
+
+    from software_factory import azure_sessions
+    from software_factory.azure_sessions import UrllibTransport
+
+    captured = {}
+
+    class FakeOpener:
+        def open(self, request, timeout):
+            captured["request"] = request
+            captured["timeout"] = timeout
+            raise urllib.error.HTTPError(
+                request.full_url,
+                302,
+                "Found",
+                Message(),
+                io.BytesIO(b"redirect response"),
+            )
+
+    def fake_build_opener(handler):
+        captured["handler"] = handler
+        return FakeOpener()
+
+    monkeypatch.setattr(
+        azure_sessions.urllib.request,
+        "build_opener",
+        fake_build_opener,
+    )
+    response = UrllibTransport().request(
+        "GET",
+        POOL + "/session",
+        headers={"Authorization": "Bearer sensitive-token"},
+        body=None,
+        timeout=7,
+    )
+
+    assert response.status == 302
+    assert response.body == b"redirect response"
+    assert captured["timeout"] == 7
+    assert captured["request"].get_header("Authorization") == "Bearer sensitive-token"
+    assert captured["handler"].redirect_request(
+        captured["request"],
+        None,
+        302,
+        "Found",
+        {},
+        "https://attacker.example/collect",
+    ) is None
+
+
+def test_config_rejects_custom_or_malformed_ports():
+    with pytest.raises(ValueError, match="HTTPS Azure Dynamic Sessions"):
+        AzureSessionConfig(POOL.replace(
+            "uaenorth.dynamicsessions.io",
+            "uaenorth.dynamicsessions.io:444",
+        ))
+    with pytest.raises(ValueError, match="valid HTTPS"):
+        AzureSessionConfig(POOL.replace(
+            "uaenorth.dynamicsessions.io",
+            "uaenorth.dynamicsessions.io:not-a-port",
+        ))
