@@ -68,6 +68,7 @@ class WorkspaceSnapshot:
     file_count: int
     excluded_count: int
     source_revision: str | None = None
+    source_repository: str | None = None
 
     def to_dispatch_descriptor(self) -> dict[str, int | str]:
         """Return the bounded immutable snapshot reference for a dispatch contract."""
@@ -80,6 +81,8 @@ class WorkspaceSnapshot:
         }
         if self.source_revision is not None:
             descriptor["source_revision"] = self.source_revision
+        if self.source_repository is not None:
+            descriptor["source_repository"] = self.source_repository
         return descriptor
 
 
@@ -295,8 +298,15 @@ class WorkspaceSnapshotBuilder:
         root: str | Path,
         *,
         source_revision: str | None = None,
+        source_repository: str | None = None,
         pre_excluded_counts: dict[str, int] | None = None,
     ) -> WorkspaceSnapshot:
+        if source_repository is not None and (
+            not isinstance(source_repository, str)
+            or not _SOURCE_REPOSITORY.fullmatch(source_repository)
+            or any(part in {".", ".."} for part in source_repository.split("/"))
+        ):
+            raise WorkspaceSnapshotError("source_repository must be an owner/repository slug")
         if source_revision is not None and (
             not isinstance(source_revision, str)
             or not re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", source_revision)
@@ -437,6 +447,8 @@ class WorkspaceSnapshotBuilder:
         }
         if source_revision is not None:
             manifest["source_revision"] = source_revision
+        if source_repository is not None:
+            manifest["source_repository"] = source_repository
         manifest_bytes = json.dumps(
             manifest, sort_keys=True, separators=(",", ":"), ensure_ascii=False
         ).encode("utf-8")
@@ -491,6 +503,7 @@ class WorkspaceSnapshotBuilder:
             file_count=len(manifest_files),
             excluded_count=sum(excluded_reasons.values()),
             source_revision=source_revision,
+            source_repository=source_repository,
         )
 
 
