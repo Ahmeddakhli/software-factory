@@ -69,7 +69,7 @@ def test_safe_extractor_rejects_archive_or_manifest_digest_mismatch(tmp_path):
 def test_safe_extractor_rejects_duplicate_and_unsafe_tar_members(tmp_path):
     digest = "0" * 64
     buffer = io.BytesIO()
-    with tarfile.open(fileobj=buffer, mode="w") as archive:
+    with tarfile.open(fileobj=buffer, mode="w:gz") as archive:
         for name in ("../escape.txt",):
             info = tarfile.TarInfo(name)
             info.size = 1
@@ -122,12 +122,12 @@ def test_safe_extractor_enforces_archive_and_manifest_limits(tmp_path):
 
 def test_safe_extractor_rejects_symlink_members_even_with_matching_manifest(tmp_path):
     archive_bytes, snapshot = create_snapshot(tmp_path)
-    with tarfile.open(fileobj=io.BytesIO(archive_bytes), mode="r:") as original:
+    with tarfile.open(fileobj=io.BytesIO(archive_bytes), mode="r:gz") as original:
         manifest_bytes = original.extractfile("__software_factory__/manifest.json").read()
         run_script = original.extractfile("bin/run.sh").read()
 
     malicious = io.BytesIO()
-    with tarfile.open(fileobj=malicious, mode="w") as archive:
+    with tarfile.open(fileobj=malicious, mode="w:gz") as archive:
         symlink = tarfile.TarInfo("app.py")
         symlink.type = tarfile.SYMTYPE
         symlink.linkname = "/etc/passwd"
