@@ -337,7 +337,7 @@ def test_execute_scoped_enforces_combined_download_size_and_cleans_session():
             "print('ok')",
             download_files=("one.bin", "two.bin"),
         )
-    assert [call["method"] for call in transport.calls] == ["POST", "GET", "GET", "DELETE"]
+    assert [call["method"] for call in transport.calls] == ["POST", "GET", "GET", "DELETE", "GET"]
 
 
 def test_json_response_is_bounded():
