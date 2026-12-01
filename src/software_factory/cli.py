@@ -122,6 +122,10 @@ def build_parser() -> argparse.ArgumentParser:
     cancel_dispatch = dispatch_commands.add_parser("cancel", help="Cancel an unstarted or running attempt")
     cancel_dispatch.add_argument("--attempt-id", required=True)
     cancel_dispatch.add_argument("--reason")
+
+    runtime = commands.add_parser("runtime", help="Inspect available execution runtimes")
+    runtime_commands = runtime.add_subparsers(dest="runtime_command", required=True)
+    runtime_commands.add_parser("status", help="Show runtime qualification status")
     return parser
 
 
@@ -288,6 +292,10 @@ def main(argv: list[str] | None = None) -> int:
                 args.db, attempt_id=args.attempt_id, reason=args.reason
             )
             print(json.dumps(result, ensure_ascii=False, indent=2))
+            return 0
+
+        if args.command == "runtime" and args.runtime_command == "status":
+            print(json.dumps(runtime_status(), ensure_ascii=False, indent=2))
             return 0
 
         parser.error("Unsupported command")
