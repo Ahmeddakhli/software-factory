@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import json
-from decimal import Decimal
 import sys
 from pathlib import Path
 
@@ -663,13 +662,13 @@ def main(argv: list[str] | None = None) -> int:
                 tier_name=args.tier,
                 max_runtime_seconds=args.max_runtime_seconds,
                 rates=SandboxCostRates(
-                    vcpu_second_usd=Decimal(args.vcpu_rate),
-                    gib_second_usd=Decimal(args.memory_rate),
-                    storage_gib_month_usd=Decimal(args.storage_rate),
+                    vcpu_second_usd=args.vcpu_rate,
+                    gib_second_usd=args.memory_rate,
+                    storage_gib_month_usd=args.storage_rate,
                 ),
-                image_storage_gib=Decimal(args.image_storage_gib),
+                image_storage_gib=args.image_storage_gib,
                 image_retention_hours=args.image_retention_hours,
-                max_cost_usd=Decimal(args.max_cost_usd),
+                max_cost_usd=args.max_cost_usd,
             )
             print(json.dumps(result, ensure_ascii=False, indent=2))
             return 0
