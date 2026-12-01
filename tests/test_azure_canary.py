@@ -97,3 +97,57 @@ def test_canary_fails_if_input_roundtrip_fails():
     client = FakeClient(result_for(payload))
     with pytest.raises(AzureSessionError, match="input file"):
         run_azure_code_interpreter_canary(client)
+
+
+
+def test_canary_cli_requires_explicit_one_session_hour_acknowledgement(monkeypatch, capsys):
+    import software_factory.cli as cli
+
+    class FakeConfig:
+        def __init__(self, *, pool_endpoint):
+            pass
+
+    class FakeTokenProvider:
+        def __init__(self, *, subscription_id):
+            assert subscription_id == "00000000-0000-0000-0000-000000000000"
+
+    class FakeVerifier:
+        def __init__(self, *, token_provider, transport):
+            pass
+
+    class FakeClient:
+        def __init__(self, config, *, token_provider, pool_policy_verifier, transport):
+            pass
+
+    monkeypatch.setattr(cli, "AzureSessionConfig", FakeConfig)
+    monkeypatch.setattr(cli, "AzureCliTokenProvider", FakeTokenProvider)
+    monkeypatch.setattr(cli, "AzureArmPoolPolicyVerifier", FakeVerifier)
+    monkeypatch.setattr(cli, "AzureCodeInterpreterClient", FakeClient)
+    monkeypatch.setattr(
+        cli,
+        "run_azure_code_interpreter_canary",
+        lambda client: {"passed": True, "session_deletion_verified": True},
+    )
+    endpoint = (
+        "https://uaenorth.dynamicsessions.io/subscriptions/"
+        "00000000-0000-0000-0000-000000000000/resourceGroups/sf-rg/"
+        "sessionPools/sfpythonpool"
+    )
+    assert cli.main([
+        "azure-session", "canary", "--endpoint", endpoint,
+        "--acknowledge-one-session-hour",
+    ]) == 0
+    output = json.loads(capsys.readouterr().out)
+    assert output["passed"] is True
+
+
+def test_canary_cli_rejects_missing_cost_acknowledgement():
+    from software_factory.cli import build_parser
+
+    with pytest.raises(SystemExit):
+        build_parser().parse_args([
+            "azure-session", "canary", "--endpoint",
+            "https://uaenorth.dynamicsessions.io/subscriptions/"
+            "00000000-0000-0000-0000-000000000000/resourceGroups/sf-rg/"
+            "sessionPools/sfpythonpool",
+        ])
