@@ -43,6 +43,7 @@ See [Context Builder](docs/implementation/CONTEXT-BUILDER.md) for project isolat
 See [Local Sandbox Proof Suite](docs/implementation/LOCAL-SANDBOX-PROOF.md) for the G-A proof contract and trusted-attestation gate.
 See [Tool Gateway](docs/implementation/TOOL-GATEWAY.md) for capability token scope, replay protection, and fencing revocation.
 See [Cloud sandbox candidates](docs/research/CLOUD-SANDBOX-CANDIDATES.md) for the Azure Dynamic Sessions and GitHub-hosted runner comparison.
+See [Azure Code Interpreter client](docs/implementation/AZURE-CODE-INTERPRETER.md) for the guarded session API client and pool-policy requirements.
 
 ## Development with GitHub Codespaces
 

@@ -8,7 +8,7 @@ The current Codespaces host failed the user/mount, PID, and network namespace pr
 
 | Candidate | Isolation / network | Workload fit | Cost / limitation | Decision |
 |---|---|---|---|---|
-| Azure Container Apps Code Interpreter Dynamic Sessions | Hyper-V isolation; designed for untrusted code; outbound network disabled by default | Python-only code execution, file upload/download, API execution limit 220 seconds | Session billing is per allocated session in one-hour increments; not a full custom Linux runtime | Best first G-A canary |
+| Azure Container Apps Code Interpreter Dynamic Sessions | Hyper-V isolation; designed for untrusted code; outbound network disabled by default | Python-only code execution, file upload/download, API execution limit 220 seconds | Billed per session-hour; a recent East US price extraction suggests about USD 0.03/session-hour, but UAE North pricing must be checked; not a full custom Linux runtime | Best first G-A canary |
 | Azure Container Apps Custom Container Dynamic Sessions | Hyper-V-isolated custom containers; egress can be disabled | Full custom image, arbitrary supported runtime stack | Dedicated plan; session pools use E16 compute instances, so cost must be estimated before provisioning | Candidate for PHP/Laravel or longer tasks only after cost review |
 | GitHub-hosted Actions runner + Docker container | Each hosted job gets a fresh VM; Docker can further constrain the Worker container and disable its network | Good for trusted CI and bounded build/test jobs | Runner VM still has host networking; Docker shares the VM kernel. Treat as lower-assurance than Hyper-V sessions for hostile code. Private-repo Actions minutes may be chargeable | Keep as CI; not the first hostile-code boundary |
 | Current Codespaces namespace runtime | Namespace creation denied by the observed preflight | No safe untrusted Worker execution | Missing required isolation primitives | Not qualified |
@@ -23,6 +23,8 @@ Microsoft documents that Code Interpreter sessions:
 - Use a secure session identifier and Microsoft Entra authentication for the management API.
 
 The documented supported regions include France Central, Germany West Central, and UAE North. Availability can change and must be confirmed in the Azure portal before deployment.
+
+The official pricing page lists a per-session-hour meter but does not render a fixed numeric price in its static table. A third-party extraction of the Azure Retail Prices API reported about USD 0.03 per session-hour for East US on 2026-11-30; this is not a UAE North quote. See the cost section in the implementation guide.
 
 Official references:
 - Dynamic Sessions overview: https://learn.microsoft.com/en-us/azure/container-apps/sessions
