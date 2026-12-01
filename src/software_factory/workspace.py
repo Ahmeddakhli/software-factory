@@ -20,6 +20,11 @@ from typing import Iterable
 
 from software_factory.artifacts import ArtifactError, ArtifactStore
 
+_MAX_DISPATCH_FILES = 20_000
+_MAX_DISPATCH_FILE_BYTES = 10 * 1024 * 1024
+_MAX_DISPATCH_TOTAL_BYTES = 100 * 1024 * 1024
+_MAX_DISPATCH_ARCHIVE_BYTES = 25 * 1024 * 1024
+
 _DEFAULT_EXCLUDED_DIRS = frozenset(
     {
         ".git", ".hg", ".svn", ".idea", ".vscode",
