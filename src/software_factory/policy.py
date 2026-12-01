@@ -21,6 +21,8 @@ def normalize_policy(policy: Any) -> dict[str, dict[str, list[str]]]:
     """Validate and normalize all policy layers; absent layers grant nothing."""
     if not isinstance(policy, dict):
         raise PolicyError("policy document must be an object")
+    if any(not isinstance(layer, str) for layer in policy):
+        raise PolicyError("policy layer names must be strings")
     unknown_layers = set(policy) - set(LAYERS)
     if unknown_layers:
         raise PolicyError(f"unknown policy layers: {', '.join(sorted(unknown_layers))}")
@@ -30,6 +32,8 @@ def normalize_policy(policy: Any) -> dict[str, dict[str, list[str]]]:
         rules = policy.get(layer, {})
         if not isinstance(rules, dict):
             raise PolicyError(f"policy layer {layer} must be an object")
+        if any(not isinstance(rule, str) for rule in rules):
+            raise PolicyError(f"rule names in {layer} must be strings")
         unknown_rules = set(rules) - {"allow", "deny"}
         if unknown_rules:
             raise PolicyError(
