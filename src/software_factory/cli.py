@@ -83,7 +83,7 @@ def build_parser() -> argparse.ArgumentParser:
     request_approval.add_argument("--scope", action="append", required=True, help="Exact scope KEY=VALUE; repeat as needed")
     request_approval.add_argument("--ttl-seconds", type=int, default=3600)
 
-    for decision in ("approve", "deny"):
+    for decision in ("approve", "deny", "revoke"):
         decide = approval_commands.add_parser(decision, help=f"{decision.title()} a pending approval")
         decide.add_argument("--id", required=True)
         decide.add_argument("--expected-version", type=int, required=True)
@@ -195,7 +195,11 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
         if args.command == "approval" and args.approval_command in {"approve", "deny"}:
-            status = "Approved" if args.approval_command == "approve" else "Denied"
+            status = {
+                "approve": "Approved",
+                "deny": "Denied",
+                "revoke": "Revoked",
+            }[args.approval_command]
             result = service.decide_approval(
                 args.db,
                 approval_id=args.id,
