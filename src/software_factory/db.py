@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 _MIGRATIONS = {
     1: """
@@ -140,6 +140,63 @@ _MIGRATIONS = {
         ON dispatch_attempts(work_item_id, created_at);
     CREATE INDEX idx_dispatch_attempts_status_lease
         ON dispatch_attempts(status, lease_expires_at);
+    """,
+    5: """
+    CREATE TABLE verification_runs (
+        verification_id TEXT PRIMARY KEY,
+        work_item_id TEXT NOT NULL REFERENCES work_items(work_item_id),
+        attempt_id TEXT NOT NULL REFERENCES dispatch_attempts(attempt_id),
+        work_item_version INTEGER NOT NULL CHECK (work_item_version >= 0),
+        contract_digest TEXT NOT NULL CHECK (length(contract_digest) = 64),
+        verifier_kind TEXT NOT NULL CHECK (verifier_kind IN ('fixture', 'trusted')),
+        trusted INTEGER NOT NULL CHECK (trusted IN (0, 1)),
+        result_status TEXT NOT NULL CHECK (result_status IN ('Passed', 'Failed', 'Incomplete')),
+        created_at TEXT NOT NULL,
+        CHECK ((verifier_kind = 'fixture' AND trusted = 0) OR
+               (verifier_kind = 'trusted' AND trusted = 1))
+    );
+
+    CREATE INDEX idx_verification_runs_work_item
+        ON verification_runs(work_item_id, created_at);
+    CREATE INDEX idx_verification_runs_attempt
+        ON verification_runs(attempt_id, created_at);
+
+    CREATE TABLE verification_checks (
+        check_id TEXT PRIMARY KEY,
+        verification_id TEXT NOT NULL REFERENCES verification_runs(verification_id),
+        criterion_index INTEGER NOT NULL CHECK (criterion_index >= 0),
+        criterion_text TEXT NOT NULL,
+        status TEXT NOT NULL CHECK (status IN ('Passed', 'Failed', 'NotRun')),
+        evidence_type TEXT NOT NULL,
+        evidence_summary TEXT NOT NULL,
+        evidence_digest TEXT NOT NULL CHECK (length(evidence_digest) = 64),
+        created_at TEXT NOT NULL,
+        UNIQUE (verification_id, criterion_index)
+    );
+
+    CREATE INDEX idx_verification_checks_run
+        ON verification_checks(verification_id, criterion_index);
+
+    CREATE TRIGGER verification_runs_no_update
+    BEFORE UPDATE ON verification_runs
+    BEGIN
+        SELECT RAISE(ABORT, 'verification evidence is append-only');
+    END;
+    CREATE TRIGGER verification_runs_no_delete
+    BEFORE DELETE ON verification_runs
+    BEGIN
+        SELECT RAISE(ABORT, 'verification evidence is append-only');
+    END;
+    CREATE TRIGGER verification_checks_no_update
+    BEFORE UPDATE ON verification_checks
+    BEGIN
+        SELECT RAISE(ABORT, 'verification evidence is append-only');
+    END;
+    CREATE TRIGGER verification_checks_no_delete
+    BEFORE DELETE ON verification_checks
+    BEGIN
+        SELECT RAISE(ABORT, 'verification evidence is append-only');
+    END;
     """,
 }
 
