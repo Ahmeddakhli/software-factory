@@ -15,7 +15,7 @@ The first executable foundation is available as a Python 3.12+ CLI:
 - Resolve exact operation permissions across factory, project, role, task, environment, and skill policy layers.
 - Validate digest-bound Worker dispatch contracts without executing project code.
 - Persist idempotent dispatch attempts with one-time approvals, leases, fencing, and cancellation.
-- Coordinate fixture-only execution through a Runtime Supervisor while the real local sandbox remains disabled.
+- Coordinate one queued attempt per Worker ID through a SQLite-backed Coordinator and Runtime Supervisor; fixture-only until a real sandbox is qualified.
 - Record append-only per-criterion verification evidence while keeping fixture results untrusted.
 - Record structured, read-only review evidence with distinct reviewer identity and an explicit untrusted-fixture mode.
 - Store immutable SHA-256 artifacts and prepare exact-scope owner-approved Draft PR handoff packages.
@@ -35,6 +35,7 @@ See [Dispatch contract](docs/implementation/DISPATCH-CONTRACT.md) for the Worker
 See [Dispatch attempts](docs/implementation/DISPATCH-ATTEMPTS.md) for idempotency, lease, fencing, and cancellation semantics.
 See [Runtime supervisor](docs/implementation/RUNTIME-SUPERVISOR.md) for fixture-only operation and the G-A execution gate.
 See [Resource-Aware Inference](docs/implementation/RESOURCE-AWARE-INFERENCE.md) for local-first model selection and remote-egress controls.
+See [Coordinator queue](docs/implementation/COORDINATOR-QUEUE.md) for one-at-a-time dispatch and lease recovery.
 See [Verification evidence](docs/implementation/VERIFICATION-EVIDENCE.md) for per-criterion evidence and the trusted verification gate.
 See [Independent review](docs/implementation/INDEPENDENT-REVIEW.md) for reviewer identity, structured findings, and the read-only trust boundary.
 See [Delivery handoff](docs/implementation/DELIVERY-HANDOFF.md) for immutable artifacts, final owner approval, and the disabled GitHub push boundary.
