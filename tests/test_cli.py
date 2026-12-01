@@ -359,6 +359,8 @@ def test_sandbox_plan_aca_is_a_side_effect_free_cost_gated_plan(capsys):
         "--image-storage-gib", "5",
         "--image-retention-hours", "1",
         "--max-cost-usd", "0.01",
+        "--pricing-source-url", "https://azure.microsoft.com/pricing/calculator/",
+        "--pricing-checked-on", __import__("datetime").date.today().isoformat(),
     ])
 
     assert result == 0
@@ -386,6 +388,8 @@ def test_sandbox_plan_aca_refuses_budget_overrun_without_azure_side_effects(caps
         "--image-storage-gib", "5",
         "--image-retention-hours", "24",
         "--max-cost-usd", "0.00001",
+        "--pricing-source-url", "https://azure.microsoft.com/pricing/calculator/",
+        "--pricing-checked-on", __import__("datetime").date.today().isoformat(),
     ])
 
     assert result == 2
