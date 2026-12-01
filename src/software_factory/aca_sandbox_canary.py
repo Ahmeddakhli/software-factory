@@ -216,14 +216,23 @@ class AcaSandboxGACanary:
         *,
         group_client: Any,
         egress_policy_factory: Callable[..., Any],
+        group_policy_verifier: Callable[[dict[str, Any]], dict[str, Any]],
+        image_attestation_verifier: Callable[[str, str], dict[str, Any]],
         artifact_store: ArtifactStore,
     ) -> None:
-        if group_client is None or not callable(egress_policy_factory):
-            raise ValueError("an authenticated sandbox-group client and egress policy factory are required")
+        if (
+            group_client is None
+            or not callable(egress_policy_factory)
+            or not callable(group_policy_verifier)
+            or not callable(image_attestation_verifier)
+        ):
+            raise ValueError("sandbox client, egress policy factory, read-only group verifier, and image attestation verifier are required")
         if not isinstance(artifact_store, ArtifactStore):
             raise ValueError("artifact_store must be an ArtifactStore")
         self.group_client = group_client
         self.egress_policy_factory = egress_policy_factory
+        self.group_policy_verifier = group_policy_verifier
+        self.image_attestation_verifier = image_attestation_verifier
         self.artifact_store = artifact_store
 
     def run(
@@ -246,6 +255,21 @@ class AcaSandboxGACanary:
             raise AcaSandboxCanaryError("approved spend ceiling must be a valid decimal") from error
         if not approved_ceiling.is_finite() or approved_ceiling <= 0 or estimated > approved_ceiling:
             raise AcaSandboxCanaryError("plan estimate exceeds or invalidates the explicitly approved spend ceiling")
+
+        try:
+            group_evidence = self.group_policy_verifier(validated)
+        except Exception as error:
+            raise AcaSandboxCanaryError("read-only sandbox-group policy verification failed") from error
+        if not isinstance(group_evidence, dict) or group_evidence.get("verified") is not True:
+            raise AcaSandboxCanaryError("actual sandbox-group configuration does not match the approved plan")
+        try:
+            image_evidence = self.image_attestation_verifier(
+                validated["image_reference"], validated["image_digest"]
+            )
+        except Exception as error:
+            raise AcaSandboxCanaryError("pinned Worker image attestation verification failed") from error
+        if not isinstance(image_evidence, dict) or image_evidence.get("verified") is not True:
+            raise AcaSandboxCanaryError("Worker image lacks a trusted build attestation")
 
         run_id = uuid.uuid4().hex
         disk_name = f"sf-ga-{run_id[:16]}"
@@ -455,6 +479,8 @@ class AcaSandboxGACanary:
             "run_id": run_id,
             "plan_digest": validated["plan_digest"],
             "region": validated["region"],
+            "sandbox_group_policy_evidence": group_evidence,
+            "image_attestation_evidence": image_evidence,
             "disk_image": {"id": image_id, "name": disk_name, "reference": validated["image_reference"]},
             "sandbox": {"id": sandbox_id, "labels": labels, "resource_request": {"cpu": cpu, "memory": memory}},
             "started_at_unix": started_at,
