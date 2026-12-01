@@ -4,7 +4,7 @@
 
 `WorkspaceSnapshotBuilder` converts a trusted, already-checked-out project directory into a deterministic tar archive stored in the content-addressed `ArtifactStore`. It does not clone repositories, execute project code, extract archives, or connect to a sandbox.
 
-The snapshot exposes a bounded dispatch descriptor. Dispatch schema v1 accepts this descriptor and includes it in the canonical contract digest; dispatch approval scope also binds both the archive and manifest digests so an approved task cannot silently substitute another source snapshot.
+The snapshot exposes a bounded dispatch descriptor. `verify_workspace_artifact` retrieves the object from ArtifactStore, rechecks its SHA-256 and size, and checks the embedded manifest digest and metadata. Dispatch schema v1 accepts the descriptor and includes it in the canonical contract digest; dispatch approval scope also binds both the archive and manifest digests so an approved task cannot silently substitute another source snapshot.
 
 ## Included data
 
@@ -34,17 +34,19 @@ The exclusion list is intentionally conservative. A required dependency or file 
 
 ```python
 from software_factory.artifacts import ArtifactStore
-from software_factory.workspace import WorkspaceSnapshotBuilder
+from software_factory.workspace import WorkspaceSnapshotBuilder, verify_workspace_artifact
 
 store = ArtifactStore("/var/lib/software-factory/artifacts")
 snapshot = WorkspaceSnapshotBuilder(
     store, allowed_root="/srv/checkouts"
 ).build("/srv/checkouts/project-a")
-print(snapshot.artifact_digest, snapshot.manifest_digest)
+descriptor = snapshot.to_dispatch_descriptor()
+archive = verify_workspace_artifact(store, descriptor)
+print(descriptor, len(archive))
 ```
 
 ## Current boundary and next steps
 
-This is a snapshot producer only. It is not yet connected to GitHub App repository checkout, dispatch contracts, or an ACA Sandbox runtime. A digest- and manifest-verifying `safe_extract_workspace_archive` now rejects non-regular members, symlinks, hardlinks, traversal paths, duplicate JSON keys, and mismatched file hashes before extracting into a new directory using no-follow descriptor-relative writes. Run this extractor **inside the isolated sandbox only**, never on the Factory host. Workspace transfer and dispatch-contract wiring are still pending. The Worker must never receive host paths, Git credentials, or the ArtifactStore root.
+This is a snapshot producer only. It is not yet connected to GitHub App repository checkout, dispatch contracts, or an ACA Sandbox runtime. A digest- and manifest-verifying `safe_extract_workspace_archive` now rejects non-regular members, symlinks, hardlinks, traversal paths, duplicate JSON keys, and mismatched file hashes before extracting into a new directory using no-follow descriptor-relative writes. Run this extractor **inside the isolated sandbox only**, never on the Factory host. Workspace transfer and dispatch-contract wiring are still pending. The Worker must never receive host paths, Git credentials, or the ArtifactStore root. Only the verified archive bytes and descriptor are eligible for transfer to the isolated sandbox.
 
 Do not treat a valid snapshot as proof of sandbox isolation. G-A/G-B and trusted attestation remain mandatory before arbitrary project code is executed.
