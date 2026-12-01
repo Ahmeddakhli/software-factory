@@ -97,6 +97,13 @@ class AzureSessionConfig:
             raise ValueError("pilot configuration requires exactly one concurrent session")
 
 
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Reject redirects so bearer tokens cannot be forwarded to another origin."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
 class UrllibTransport:
     def request(
         self,
@@ -109,7 +116,8 @@ class UrllibTransport:
     ) -> HttpResponse:
         request = urllib.request.Request(url, data=body, headers=headers, method=method)
         try:
-            with urllib.request.urlopen(request, timeout=timeout) as response:
+            opener = urllib.request.build_opener(_NoRedirectHandler())
+            with opener.open(request, timeout=timeout) as response:
                 return HttpResponse(
                     status=response.status,
                     headers={key.lower(): value for key, value in response.headers.items()},
