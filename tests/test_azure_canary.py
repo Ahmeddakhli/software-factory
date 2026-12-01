@@ -151,3 +151,23 @@ def test_canary_cli_rejects_missing_cost_acknowledgement():
             "00000000-0000-0000-0000-000000000000/resourceGroups/sf-rg/"
             "sessionPools/sfpythonpool",
         ])
+
+
+
+def test_canary_accepts_current_azure_execution_result_envelope():
+    payload = good_payload()
+    encoded = json.dumps(payload, sort_keys=True).encode()
+    client = FakeClient({
+        "execution": {
+            "status": "Succeeded",
+            "result": {
+                "stdout": json.dumps(payload, sort_keys=True),
+                "stderr": "",
+                "executionTimeInMilliseconds": 12,
+            },
+        },
+        "downloaded_files": {"sf-canary-output.json": encoded},
+        "session_deletion_verified": True,
+    })
+    result = run_azure_code_interpreter_canary(client)
+    assert result["passed"] is True
