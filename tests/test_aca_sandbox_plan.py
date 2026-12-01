@@ -29,7 +29,8 @@ def plan(**overrides):
         "max_runtime_seconds": 120,
         "rates": rates(),
         "max_cost_usd": Decimal("0.01"),
-        "storage_retention_hours": 0,
+        "image_storage_gib": Decimal("0"),
+        "image_retention_hours": 0,
     }
     values.update(overrides)
     return build_aca_sandbox_plan(**values)
@@ -90,7 +91,7 @@ def test_plan_refuses_estimated_cost_above_explicit_ceiling():
 
 
 def test_plan_estimate_uses_decimal_arithmetic_and_storage_retention():
-    result = plan(storage_retention_hours=24)
+    result = plan(image_storage_gib=Decimal("5"), image_retention_hours=24)
     compute = Decimal(result["cost_estimate_usd"]["compute"])
     storage = Decimal(result["cost_estimate_usd"]["storage"])
     total = Decimal(result["cost_estimate_usd"]["total"])
