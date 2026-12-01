@@ -236,7 +236,7 @@ def test_api_error_does_not_echo_token_or_session_identifier_in_error():
 
 def test_azure_session_status_cli_keeps_runtime_disabled(capsys):
     status = azure_session_status()
-    assert status["session_pool"] == "not_provisioned"
+    assert status["session_pool"] == "not_configured"
     assert status["worker_execution_enabled"] is False
     assert status["cloud_resources_created"] is False
 
@@ -244,3 +244,12 @@ def test_azure_session_status_cli_keeps_runtime_disabled(capsys):
     result = json.loads(capsys.readouterr().out)
     assert result["runtime_supervisor_integration"] == "disabled"
     assert result["worker_execution_enabled"] is False
+
+
+
+def test_cleanup_treats_missing_session_as_already_deleted():
+    client, _, _, transport = make_client([
+        HttpResponse(404, {}, b'{"error":"not found"}')
+    ])
+    client.delete_session("a" * 32)
+    assert transport.calls[0]["method"] == "DELETE"
