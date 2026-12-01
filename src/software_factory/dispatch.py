@@ -18,8 +18,9 @@ _TOP_LEVEL = {
     "schema_version", "dispatch_id", "attempt_id", "project_id",
     "work_item_id", "work_item_version", "worker_id", "role",
     "task_digest", "policy_digest", "approval_ids", "created_at",
-    "expires_at", "capabilities", "limits",
+    "expires_at", "capabilities", "limits", "contract_digest",
 }
+_REQUIRED_TOP_LEVEL = _TOP_LEVEL - {"contract_digest"}
 
 
 class DispatchContractError(ValueError):
@@ -31,7 +32,7 @@ def validate_dispatch_contract(data: Any) -> dict[str, Any]:
     if not isinstance(data, dict):
         raise DispatchContractError("dispatch contract must be a JSON object")
     _reject_unknown(data, _TOP_LEVEL, "dispatch contract")
-    missing = _TOP_LEVEL - data.keys()
+    missing = _REQUIRED_TOP_LEVEL - data.keys()
     if missing:
         raise DispatchContractError(f"missing dispatch fields: {', '.join(sorted(missing))}")
 
@@ -140,7 +141,11 @@ def validate_dispatch_contract(data: Any) -> dict[str, Any]:
         "limits": normalized_limits,
     }
     canonical = json.dumps(normalized, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
-    normalized["contract_digest"] = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    computed_digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    supplied_digest = data.get("contract_digest")
+    if supplied_digest is not None and supplied_digest != computed_digest:
+        raise DispatchContractError("contract_digest does not match normalized contract content")
+    normalized["contract_digest"] = computed_digest
     return normalized
 
 

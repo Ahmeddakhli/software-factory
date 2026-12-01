@@ -11,6 +11,11 @@ from software_factory import service
 from software_factory.manifest import diagnose_manifest, load_manifest
 from software_factory.policy import load_policy, resolve_policy
 from software_factory.dispatch import load_dispatch_contract
+from software_factory.dispatch_store import (
+    cancel_dispatch_attempt,
+    create_dispatch_attempt,
+    list_dispatch_attempts,
+)
 
 
 def _parse_scope(values: list[str]) -> dict[str, str]:
@@ -109,6 +114,14 @@ def build_parser() -> argparse.ArgumentParser:
     dispatch_commands = dispatch.add_subparsers(dest="dispatch_command", required=True)
     validate_dispatch = dispatch_commands.add_parser("validate", help="Validate a declarative dispatch contract")
     validate_dispatch.add_argument("--file", type=Path, required=True)
+
+    create_dispatch = dispatch_commands.add_parser("create", help="Persist a validated dispatch attempt")
+    create_dispatch.add_argument("--file", type=Path, required=True)
+    list_dispatch = dispatch_commands.add_parser("list", help="List dispatch attempts for a WorkItem")
+    list_dispatch.add_argument("--work-item", required=True)
+    cancel_dispatch = dispatch_commands.add_parser("cancel", help="Cancel an unstarted or running attempt")
+    cancel_dispatch.add_argument("--attempt-id", required=True)
+    cancel_dispatch.add_argument("--reason")
     return parser
 
 
@@ -253,6 +266,28 @@ def main(argv: list[str] | None = None) -> int:
                 "contract_digest": contract["contract_digest"],
                 "execution_performed": False,
             }, ensure_ascii=False, indent=2))
+            return 0
+
+        if args.command == "dispatch" and args.dispatch_command == "create":
+            attempt = create_dispatch_attempt(args.db, load_dispatch_contract(args.file))
+            print(json.dumps({
+                "dispatch_id": attempt["dispatch_id"],
+                "attempt_id": attempt["attempt_id"],
+                "status": attempt["status"],
+                "contract_digest": attempt["contract_digest"],
+            }, ensure_ascii=False, indent=2))
+            return 0
+
+        if args.command == "dispatch" and args.dispatch_command == "list":
+            attempts = list_dispatch_attempts(args.db, work_item_id=args.work_item)
+            print(json.dumps(attempts, ensure_ascii=False, indent=2))
+            return 0
+
+        if args.command == "dispatch" and args.dispatch_command == "cancel":
+            result = cancel_dispatch_attempt(
+                args.db, attempt_id=args.attempt_id, reason=args.reason
+            )
+            print(json.dumps(result, ensure_ascii=False, indent=2))
             return 0
 
         parser.error("Unsupported command")
