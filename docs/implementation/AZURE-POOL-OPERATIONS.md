@@ -17,7 +17,7 @@ Defaults:
 - Region: UAE North (also restricts choices to the approved subscription region allowlist)
 - Pool type: PythonLTS
 - Maximum concurrent sessions: 1
-- Ready sessions: 0 (no pre-warmed session instances requested)
+- No pre-warmed session instances requested (built-in Code Interpreter pool)
 - Network egress: Disabled
 - Managed identity: none assigned
 - Lifecycle: Timed, 300-second cooldown
