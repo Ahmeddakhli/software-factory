@@ -229,7 +229,8 @@ def test_coordinator_status_documents_fixture_only_single_worker_mode():
     status = coordinator_status()
     assert status["coordinator"] == "available"
     assert status["active_attempts_per_worker"] == 1
-    assert status["parallel_workers_enabled"] is False
+    assert status["parallel_workers_spawned_automatically"] is False
+    assert status["global_worker_concurrency_limit"] == "not_enforced"
     assert status["real_worker_execution"] == "disabled"
 
 
