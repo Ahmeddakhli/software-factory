@@ -2,24 +2,25 @@
 
 ## Purpose
 
-Experimental Worker Mode is a narrowly scoped bridge to the first real process
+Experimental Worker Mode is a narrowly scoped bridge to a real process
 execution attempt while the full Local Sandbox Proof Suite (G-A) remains open.
 It is not a replacement for G-A and must not be used for arbitrary project code.
 
 ## Runtime boundary
 
-- Runs only on a GitHub-hosted Actions runner and requires the workspace to
-  exactly match `GITHUB_WORKSPACE`.
+- Runs only on a Linux GitHub-hosted Actions runner and requires the workspace
+  to exactly match `GITHUB_WORKSPACE`.
 - Executes exactly `python -m pytest`; no shell strings, arbitrary argv,
   package installation from task input, model invocation, Git operation, or deployment.
-- Uses `shell=False`, stdin from `DEVNULL`, a 180-second maximum timeout,
-  bounded captured output, and a subprocess environment allowlist.
+- Uses `shell=False`, `stdin=DEVNULL`, a bounded wall timeout, Linux CPU and
+  address-space limits, process-group termination, bounded streaming output,
+  and a subprocess environment allowlist.
 - The workflow grants only `contents: read`, disables checkout credential
   persistence, and passes no application secrets to the subprocess.
-- The runner is disposable, but this mode does **not** prove filesystem,
-  process, memory, CPU, or network isolation. GitHub-hosted runner egress is
-  not blocked by this implementation. Repository test code executes with the
-  runner's user privileges and can access the checked-out workspace.
+- The runner is disposable, but this mode does **not** prove filesystem or
+  network isolation. GitHub-hosted runner egress is not blocked by this
+  implementation. Repository test code executes with the runner's user
+  privileges and can access the checked-out workspace.
 - Never use this mode for untrusted pull requests, third-party repositories,
   production data, or secret-bearing jobs.
 
