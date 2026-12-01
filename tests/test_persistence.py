@@ -200,3 +200,42 @@ os._exit(23)
     assert result.returncode == 23
     projects = service.list_projects(database)
     assert [project["project_id"] for project in projects] == ["durable"]
+
+
+def test_intake_waits_for_a_short_lived_sqlite_writer_lock(tmp_path):
+    import subprocess
+    import sys
+    import time
+
+    database = tmp_path / "factory.sqlite3"
+    service.initialize(database)
+    lock_holder = connect(database)
+    lock_holder.execute("BEGIN IMMEDIATE")
+    script = """
+import sys
+from software_factory import service
+
+service.register_project(
+    sys.argv[1],
+    project_id="after-lock",
+    name="After lock",
+    repository="owner/after-lock",
+)
+"""
+    try:
+        writer = subprocess.Popen(
+            [sys.executable, "-c", script, str(database)],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        time.sleep(0.25)
+        lock_holder.commit()
+        stdout, stderr = writer.communicate(timeout=10)
+        assert writer.returncode == 0, f"stdout={stdout}\nstderr={stderr}"
+    finally:
+        lock_holder.close()
+
+    assert [project["project_id"] for project in service.list_projects(database)] == [
+        "after-lock"
+    ]
