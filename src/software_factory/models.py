@@ -37,7 +37,8 @@ class ModelProviderDescriptor:
         if type(self.supports_source_code) is not bool:
             raise ValueError("supports_source_code must be a boolean")
         if not isinstance(self.eligible_classifications, tuple) or any(
-            item not in _CLASSIFICATIONS for item in self.eligible_classifications
+            not isinstance(item, str) or item not in _CLASSIFICATIONS
+            for item in self.eligible_classifications
         ):
             raise ValueError("eligible_classifications contains an unknown classification")
         if self.is_local and (
@@ -193,7 +194,10 @@ def _validate_request(request: dict[str, Any]) -> dict[str, Any]:
         normalized[field] = value.strip()
     if not isinstance(normalized["context_digest"], str) or not _DIGEST.fullmatch(normalized["context_digest"]):
         raise ValueError("context_digest must be a lowercase SHA-256 digest")
-    if normalized["data_classification"] not in _CLASSIFICATIONS:
+    if (
+        not isinstance(normalized["data_classification"], str)
+        or normalized["data_classification"] not in _CLASSIFICATIONS
+    ):
         raise ValueError("data_classification is not recognized")
     if type(normalized["contains_source_code"]) is not bool:
         raise ValueError("contains_source_code must be a boolean")
