@@ -19,7 +19,8 @@ from software_factory.context import build_context, context_builder_status
 from software_factory.skills import skill_status, verify_inventory, write_inventory
 from software_factory.sandbox import inspect_sandbox_environment, sandbox_status, validate_report_file
 from software_factory.tool_gateway import tool_gateway_status
-from software_factory.azure_sessions import AzureSessionConfig, UrllibTransport, azure_session_status
+from software_factory.azure_sessions import AzureCodeInterpreterClient, AzureSessionConfig, UrllibTransport, azure_session_status
+from software_factory.azure_canary import run_azure_code_interpreter_canary
 from software_factory.azure_arm_pool_policy import AzureArmPoolPolicyVerifier, AzureCliTokenProvider
 from software_factory.artifacts import ArtifactStore
 from software_factory.delivery import (
@@ -264,6 +265,9 @@ def build_parser() -> argparse.ArgumentParser:
     azure_session_commands.add_parser("status", help="Show provider and pool readiness")
     verify_pool = azure_session_commands.add_parser("verify-pool", help="Read-only verify the configured Azure pool through ARM")
     verify_pool.add_argument("--endpoint", required=True, help="Azure Dynamic Sessions pool management endpoint")
+    canary = azure_session_commands.add_parser("canary", help="Run a fixed Azure sandbox canary; allocates one billable session")
+    canary.add_argument("--endpoint", required=True, help="Azure Dynamic Sessions pool management endpoint")
+    canary.add_argument("--acknowledge-one-session-hour", action="store_true", required=True, help="Acknowledge Azure bills allocated code-interpreter sessions in one-hour increments")
 
     coordinator = commands.add_parser("coordinator", help="Coordinate one queued Worker attempt")
     coordinator_commands = coordinator.add_subparsers(dest="coordinator_command", required=True)
@@ -652,6 +656,31 @@ def main(argv: list[str] | None = None) -> int:
                 transport=UrllibTransport(),
             )
             result = verifier.verify_pool(args.endpoint)
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+            return 0
+
+        if args.command == "azure-session" and args.azure_session_command == "canary":
+            AzureSessionConfig(pool_endpoint=args.endpoint)
+            from urllib.parse import urlsplit
+            parts = urlsplit(args.endpoint).path.rstrip("/").split("/")
+            token_provider = AzureCliTokenProvider(subscription_id=parts[2])
+            transport = UrllibTransport()
+            verifier = AzureArmPoolPolicyVerifier(
+                token_provider=token_provider,
+                transport=transport,
+            )
+            client = AzureCodeInterpreterClient(
+                AzureSessionConfig(pool_endpoint=args.endpoint),
+                token_provider=token_provider,
+                pool_policy_verifier=verifier,
+                transport=transport,
+            )
+            print(
+                "Cost notice: this canary allocates one Azure Code Interpreter session, "
+                "which is billed in one-hour increments.",
+                file=sys.stderr,
+            )
+            result = run_azure_code_interpreter_canary(client)
             print(json.dumps(result, ensure_ascii=False, indent=2))
             return 0
 
