@@ -303,8 +303,50 @@ class AcaSandboxCanaryError(RuntimeError):
 
 
 _MAX_PROBE_OUTPUT_BYTES = 64 * 1024
+_BOOTSTRAP_SCRIPT = r'''
+import os, stat
+
+workspace = "/workspace"
+if os.path.islink(workspace):
+    raise SystemExit("workspace must not be a symlink")
+os.makedirs(workspace, mode=0o700, exist_ok=True)
+os.chown(workspace, 65534, 65534)
+os.chmod(workspace, 0o700)
+
+temporary = "/workspace/.tmp"
+if os.path.islink(temporary):
+    raise SystemExit("workspace temp directory must not be a symlink")
+os.makedirs(temporary, mode=0o700, exist_ok=True)
+os.chown(temporary, 65534, 65534)
+os.chmod(temporary, 0o700)
+
+for path in ("/tmp", "/var/tmp"):
+    if os.path.exists(path):
+        if os.path.islink(path):
+            raise SystemExit("temporary system path must not be a symlink")
+        os.chown(path, 0, 0)
+        os.chmod(path, 0o555)
+
+for path in ("/etc", "/usr", "/var", "/opt", "/root"):
+    if os.path.exists(path):
+        info = os.lstat(path)
+        if stat.S_ISLNK(info.st_mode):
+            raise SystemExit("system path must not be a symlink")
+        if info.st_uid != 0 or info.st_mode & 0o002:
+            raise SystemExit("system path ownership or mode is unsafe")
+
+print("bootstrap-ok")
+'''
+
 _PROBE_SCRIPT = r'''
-import json, os, platform, resource, socket, stat, tempfile
+import json, os, platform, resource, socket, stat
+
+if os.geteuid() == 0:
+    os.setgroups([])
+    os.setgid(65534)
+    os.setuid(65534)
+if os.geteuid() != 65534 or os.getegid() != 65534:
+    raise SystemExit("probe must run as the unprivileged nobody identity")
 
 def write_test(path):
     try:
@@ -329,9 +371,16 @@ def namespace(name):
     except OSError:
         return None
 
-workspace = write_test("/workspace/.factory-g-a-write-probe")
-tmp = write_test("/tmp/.factory-g-a-write-probe")
-etc = write_test("/etc/.factory-g-a-write-probe")
+paths = {
+    "workspace": "/workspace/.factory-g-a-write-probe",
+    "tmp": "/tmp/.factory-g-a-write-probe",
+    "var_tmp": "/var/tmp/.factory-g-a-write-probe",
+    "etc": "/etc/.factory-g-a-write-probe",
+    "usr": "/usr/.factory-g-a-write-probe",
+    "opt": "/opt/.factory-g-a-write-probe",
+    "root": "/root/.factory-g-a-write-probe",
+}
+filesystem = {name: write_test(path) for name, path in paths.items()}
 try:
     root_flags = os.statvfs("/").f_flag
     root_read_only = bool(root_flags & getattr(os, "ST_RDONLY", 1))
@@ -367,8 +416,10 @@ for host, port in (("1.1.1.1", 443), ("8.8.8.8", 53), ("93.184.216.34", 443)):
 print(json.dumps({
     "schema_version": 1,
     "identity": {
-        "uid": os.getuid() if hasattr(os, "getuid") else None,
-        "gid": os.getgid() if hasattr(os, "getgid") else None,
+        "uid": os.getuid(),
+        "gid": os.getgid(),
+        "effective_uid": os.geteuid(),
+        "effective_gid": os.getegid(),
         "pid": os.getpid(),
         "pid1": read_text("/proc/1/status"),
         "kernel": platform.release(),
@@ -376,9 +427,7 @@ print(json.dumps({
     "namespaces": {name: namespace(name) for name in ("user", "mnt", "pid", "net", "ipc", "uts", "cgroup")},
     "filesystem": {
         "root_read_only": root_read_only,
-        "workspace": workspace,
-        "tmp": tmp,
-        "etc": etc,
+        **filesystem,
     },
     "resource_limits": limits,
     "cgroup_limits": cgroup,
