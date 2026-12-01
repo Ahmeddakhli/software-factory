@@ -1,7 +1,6 @@
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
-import sqlite3
 import uuid
 
 import pytest
@@ -11,7 +10,6 @@ from software_factory import dispatch_store, service
 from software_factory.artifacts import ArtifactError, ArtifactStore
 from software_factory.db import session
 from software_factory.delivery import (
-    ArtifactStore as DeliveryArtifactStore,
     DeliveryHandoffNotQualified,
     DraftPRHandoffAdapter,
     authorize_delivery,
@@ -229,6 +227,26 @@ def test_prepare_delivery_requires_trusted_verification_review_and_matching_arti
     assert package["approval"]["status"] == "Pending"
     assert package["approval"]["scope"]["operation"] == "draft_pr"
     assert package["approval"]["subject_digest"] == package["package_digest"]
+
+
+def test_prepare_delivery_is_idempotent_for_same_review_artifact_and_base_branch(tmp_path):
+    database = tmp_path / "factory.sqlite3"
+    context = make_review_ready_delivery(database, tmp_path / "artifacts")
+
+    first = prepare(database, context)
+    second = prepare(database, context)
+
+    assert first["delivery_id"] == second["delivery_id"]
+    assert first["approval_id"] == second["approval_id"]
+    with session(database) as connection:
+        package_count = connection.execute(
+            "SELECT COUNT(*) AS count FROM delivery_packages"
+        ).fetchone()["count"]
+        approval_count = connection.execute(
+            "SELECT COUNT(*) AS count FROM approvals WHERE action = 'git.push'"
+        ).fetchone()["count"]
+    assert package_count == 1
+    assert approval_count == 1
 
 
 def test_prepare_delivery_rejects_wrong_patch_digest(tmp_path):
