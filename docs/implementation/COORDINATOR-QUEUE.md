@@ -47,4 +47,4 @@ The CLI validates the fixture shape and passes the selected result to FixtureRun
 
 ## Concurrency
 
-This slice enforces one active dispatch attempt per Worker ID across concurrent Coordinator processes using SQLite write serialization. It does not yet enforce a global maximum number of distinct Worker IDs; the first real pilot remains one Worker, and the later two-Worker ceiling still requires resource and write-conflict qualification.
+This slice enforces one active dispatch attempt per Worker ID across concurrent Coordinator processes using SQLite write serialization. It does not automatically spawn Workers and does not enforce a global maximum across distinct Worker IDs; callers could still run different Worker IDs concurrently. Keep the first real pilot to one Worker operationally. A global one/two-Worker scheduler limit and the later two-Worker ceiling still require resource and write-conflict qualification.
