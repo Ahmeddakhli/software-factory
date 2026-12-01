@@ -169,3 +169,34 @@ def test_concurrent_project_and_work_item_writes_remain_consistent(tmp_path):
 
     assert event_types.count("ProjectRegistered") == 2
     assert event_types.count("WorkItemCreated") == 2
+
+
+def test_committed_intake_survives_process_termination(tmp_path):
+    import subprocess
+    import sys
+
+    database = tmp_path / "factory.sqlite3"
+    service.initialize(database)
+    script = """
+import os
+import sys
+from software_factory import service
+
+service.register_project(
+    sys.argv[1],
+    project_id="durable",
+    name="Durable project",
+    repository="owner/durable",
+)
+os._exit(23)
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", script, str(database)],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+
+    assert result.returncode == 23
+    projects = service.list_projects(database)
+    assert [project["project_id"] for project in projects] == ["durable"]
