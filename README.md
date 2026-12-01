@@ -74,3 +74,5 @@ See [Codespaces development guide](docs/implementation/CODESPACES.md) for cost c
 - Require human approval for sensitive decisions and production-impacting actions.
 - Verify changes with evidence before proposing a merge.
 - Workers are not permitted to execute against real project repositories until the local sandbox proof suite passes.
+
+See [Secure workspace snapshots](docs/implementation/WORKSPACE-SNAPSHOTS.md) for source packaging and secret-filtering boundaries.
