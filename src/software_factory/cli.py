@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 from software_factory import service
@@ -17,7 +18,15 @@ from software_factory.models import ModelProviderDescriptor, ModelEgressBroker, 
 from software_factory.inference import resource_aware_status
 from software_factory.context import build_context, context_builder_status
 from software_factory.skills import skill_status, verify_inventory, write_inventory
-from software_factory.aca_sandbox_plan import TIERS, SandboxCostRates, build_aca_sandbox_plan
+from software_factory.aca_sandbox_plan import TIERS, SandboxCostRates, build_aca_sandbox_plan, validate_aca_sandbox_plan
+from software_factory.aca_sandbox_canary import (
+    AcaSandboxGACanary,
+    AcaSandboxGroupSnapshotLoader,
+    AcaSandboxGroupSnapshotVerifier,
+    OwnerSignedImageAttestationVerifier,
+    create_aca_sandbox_clients,
+    sign_image_attestation,
+)
 from software_factory.sandbox import (
     attest_report_file,
     collect_host_fingerprint,
@@ -77,6 +86,38 @@ def _parse_scope(values: list[str]) -> dict[str, str]:
 
 def _default_database() -> Path:
     return Path.home() / ".software-factory" / "factory.sqlite3"
+
+
+def _load_json_object(path: Path, *, max_bytes: int = 64 * 1024) -> dict:
+    if path.is_symlink() or not path.is_file() or path.stat().st_size > max_bytes:
+        raise ValueError("JSON input must be a small regular non-symlink file")
+
+    def unique_pairs(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError("duplicate JSON object key")
+            result[key] = value
+        return result
+
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique_pairs)
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise ValueError("JSON input is unreadable or invalid") from error
+    if not isinstance(value, dict):
+        raise ValueError("JSON input must contain an object")
+    return value
+
+
+def _write_new_json_file(path: Path, value: dict) -> None:
+    if path.is_symlink() or path.exists():
+        raise ValueError("refusing to overwrite an existing or symlink output file")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.parent.is_symlink():
+        raise ValueError("output directory must not be a symlink")
+    with path.open("x", encoding="utf-8") as stream:
+        json.dump(value, stream, ensure_ascii=False, indent=2)
+        stream.write("\n")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -339,6 +380,36 @@ def build_parser() -> argparse.ArgumentParser:
     sandbox_plan.add_argument("--max-cost-usd", required=True, help="Explicit planning ceiling in USD; not a provider-enforced spend cap")
     sandbox_plan.add_argument("--pricing-source-url", required=True, help="HTTPS Microsoft Azure pricing/documentation source")
     sandbox_plan.add_argument("--pricing-checked-on", required=True, help="Pricing verification date in YYYY-MM-DD format")
+    sandbox_attest_image = sandbox_commands.add_parser(
+        "attest-image", help="Owner-sign one digest-pinned Worker image after manually reviewing its build"
+    )
+    sandbox_attest_image.add_argument("--image-reference", required=True)
+    sandbox_attest_image.add_argument("--image-digest", required=True)
+    sandbox_attest_image.add_argument("--repository", default="Ahmeddakhli/software-factory")
+    sandbox_attest_image.add_argument("--workflow", required=True, help="Exact reviewed build workflow path")
+    sandbox_attest_image.add_argument("--commit-sha", required=True)
+    sandbox_attest_image.add_argument("--run-id", required=True)
+    sandbox_attest_image.add_argument("--signer-id", default="image-owner")
+    sandbox_attest_image.add_argument("--private-key", type=Path, default=Path.home() / ".software-factory" / "attestation" / "image-ed25519.pem")
+    sandbox_attest_image.add_argument("--output", type=Path, required=True)
+    sandbox_attest_image.add_argument("--reviewed", action="store_true", required=True, help="Confirm the exact image digest and GitHub build run were independently reviewed")
+
+    sandbox_canary_aca = sandbox_commands.add_parser(
+        "canary-aca", help="Run one explicitly authorized, billable ACA Sandbox G-A evidence canary"
+    )
+    sandbox_canary_aca.add_argument("--plan-file", type=Path, required=True)
+    sandbox_canary_aca.add_argument("--image-attestation", type=Path, required=True)
+    sandbox_canary_aca.add_argument("--trust-store", type=Path, required=True)
+    sandbox_canary_aca.add_argument("--subscription-id", required=True)
+    sandbox_canary_aca.add_argument("--resource-group", required=True)
+    sandbox_canary_aca.add_argument("--sandbox-group", required=True)
+    sandbox_canary_aca.add_argument("--artifact-root", type=Path, default=Path.home() / ".software-factory" / "artifacts")
+    sandbox_canary_aca.add_argument("--max-approved-spend-usd", required=True)
+    sandbox_canary_aca.add_argument("--expected-repository", default="Ahmeddakhli/software-factory")
+    sandbox_canary_aca.add_argument("--expected-workflow", required=True, help="Exact build workflow allowed by the image attestation trust policy")
+    sandbox_canary_aca.add_argument("--report-output", type=Path, required=True)
+    sandbox_canary_aca.add_argument("--authorize-live-provisioning", action="store_true", required=True, help="Authorize creating one temporary disk image and one sandbox")
+    sandbox_canary_aca.add_argument("--acknowledge-no-provider-spend-cap", action="store_true", required=True, help="Acknowledge Azure does not enforce the local spend ceiling")
 
     tool = commands.add_parser("tool", help="Inspect Tool Gateway capability enforcement")
     tool_commands = tool.add_subparsers(dest="tool_command", required=True)
@@ -825,6 +896,131 @@ def main(argv: list[str] | None = None) -> int:
             )
             print(json.dumps(result, ensure_ascii=False, indent=2))
             return 0
+
+        if args.command == "sandbox" and args.sandbox_command == "attest-image":
+            from getpass import getpass
+            passphrase = getpass("Image attestor key passphrase: ")
+            attestation = sign_image_attestation(
+                image_reference=args.image_reference,
+                image_digest=args.image_digest,
+                repository=args.repository,
+                workflow=args.workflow,
+                commit_sha=args.commit_sha,
+                run_id=args.run_id,
+                signer_id=args.signer_id,
+                private_key_path=args.private_key,
+                passphrase=passphrase,
+            )
+            _write_new_json_file(args.output, attestation)
+            print(json.dumps({
+                "attestation_file": str(args.output),
+                "image_reference": args.image_reference,
+                "image_digest": args.image_digest,
+                "signer_id": args.signer_id,
+                "owner_review_confirmed": True,
+            }, ensure_ascii=False, indent=2))
+            return 0
+
+        if args.command == "sandbox" and args.sandbox_command == "canary-aca":
+            plan = validate_aca_sandbox_plan(_load_json_object(args.plan_file))
+            try:
+                approved_ceiling = Decimal(args.max_approved_spend_usd)
+            except (InvalidOperation, TypeError, ValueError) as error:
+                raise ValueError("--max-approved-spend-usd must be a valid decimal") from error
+            if not approved_ceiling.is_finite() or approved_ceiling <= 0:
+                raise ValueError("--max-approved-spend-usd must be greater than zero")
+            if Decimal(plan["cost_estimate_usd"]["total"]) > approved_ceiling:
+                raise ValueError("plan estimate exceeds --max-approved-spend-usd")
+            if args.report_output.exists() or args.report_output.is_symlink():
+                raise ValueError("--report-output must be a new, non-symlink file")
+            args.report_output.parent.mkdir(parents=True, exist_ok=True)
+            if args.report_output.parent.is_symlink():
+                raise ValueError("--report-output directory must not be a symlink")
+
+            trust_store = load_attestation_trust_store(args.trust_store)
+            image_verifier = OwnerSignedImageAttestationVerifier(
+                attestation_path=args.image_attestation,
+                trust_store=trust_store,
+                expected_repository=args.expected_repository,
+                expected_workflow=args.expected_workflow,
+            )
+            credential = None
+            group_client = None
+            management_client = None
+            try:
+                try:
+                    from azure.identity import DefaultAzureCredential
+                except ImportError as error:
+                    raise ValueError(
+                        "install the reviewed azure-identity dependency before using the live ACA canary"
+                    ) from error
+                credential = DefaultAzureCredential(exclude_interactive_browser_credential=True)
+                group_client, management_client = create_aca_sandbox_clients(
+                    region=plan["region"],
+                    credential=credential,
+                    subscription_id=args.subscription_id,
+                    resource_group=args.resource_group,
+                    sandbox_group=args.sandbox_group,
+                )
+                resource_id = (
+                    f"/subscriptions/{args.subscription_id}/resourceGroups/{args.resource_group}"
+                    f"/providers/Microsoft.App/sandboxGroups/{args.sandbox_group}"
+                )
+                snapshot_loader = AcaSandboxGroupSnapshotLoader(
+                    management_client,
+                    group_client,
+                    group_name=args.sandbox_group,
+                )
+                group_verifier = AcaSandboxGroupSnapshotVerifier(
+                    snapshot_loader,
+                    expected_resource_id=resource_id,
+                )
+                canary = AcaSandboxGACanary(
+                    group_client=group_client,
+                    expected_group_resource_id=(
+                        f"/subscriptions/{args.subscription_id}/resourceGroups/{args.resource_group}"
+                        f"/providers/Microsoft.App/sandboxGroups/{args.sandbox_group}"
+                    ),
+                    group_policy_verifier=group_verifier,
+                    image_attestation_verifier=image_verifier.verify,
+                    artifact_store=ArtifactStore(args.artifact_root),
+                )
+                result = canary.run(
+                    plan,
+                    authorize_live_provisioning=args.authorize_live_provisioning,
+                    acknowledge_no_provider_spend_cap=args.acknowledge_no_provider_spend_cap,
+                    max_approved_spend_usd=args.max_approved_spend_usd,
+                )
+                output = {
+                    "canary_operation_succeeded": (
+                        not result["errors"]
+                        and all(
+                            result["cleanup"].get(key) is True
+                            for key in ("sandbox_deleted", "sandbox_absent", "image_deleted", "image_absent")
+                        )
+                        and not any(
+                            item["status"] == "Failed"
+                            for item in result["report"]["checks"].values()
+                        )
+                    ),
+                    "g_a_qualified": result["qualification_status"] == "qualified",
+                    "qualification_status": result["qualification_status"],
+                    "report": result["report"],
+                    "evidence_bundle_digest": result["evidence_bundle_digest"],
+                    "evidence_bundle_size_bytes": result["evidence_bundle_size_bytes"],
+                    "cleanup": result["cleanup"],
+                    "errors": result["errors"],
+                    "azure_hard_spend_cap_enforced": False,
+                    "untrusted_project_code_executed": False,
+                }
+                _write_new_json_file(args.report_output, output)
+                print(json.dumps(output, ensure_ascii=False, indent=2))
+                return 0 if output["canary_operation_succeeded"] else 1
+            finally:
+                for client in (management_client, group_client, credential):
+                    close = getattr(client, "close", None) if client is not None else None
+                    if callable(close):
+                        close()
 
         if args.command == "sandbox" and args.sandbox_command == "validate-report":
             verifier = load_attestation_trust_store(args.trust_store) if args.trust_store else None

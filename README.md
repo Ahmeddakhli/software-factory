@@ -85,3 +85,5 @@ See [Project source resolver](docs/implementation/PROJECT-SOURCE-RESOLVER.md) fo
 See [GitHub Actions Verification](docs/implementation/GITHUB-ACTIONS-VERIFICATION.md) for read-only CI check observation on immutable commits.
 
 See [ACA Sandbox pilot plan](docs/implementation/ACA-SANDBOX-PILOT-PLAN.md) for the side-effect-free cost and safety preflight.
+
+See [ACA G-A evidence canary](docs/implementation/ACA-GA-CANARY.md) for the explicitly authorized, spend-gated, one-shot Azure isolation evidence run.
