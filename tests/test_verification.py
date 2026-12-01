@@ -8,6 +8,7 @@ from software_factory import dispatch_store, service
 from software_factory.db import session
 from software_factory.runtime import ExecutionResult, FixtureRuntime, RuntimeSupervisor
 from software_factory.cli import main
+from software_factory import verification as verification_module
 from software_factory.verification import (
     record_fixture_verification,
     list_verifications,
@@ -320,3 +321,57 @@ def test_verify_status_cli_exposes_disabled_trusted_verifier(capsys):
     status = json.loads(capsys.readouterr().out)
     assert status["trusted_verifier"] == "disabled"
     assert status["project_code_executed"] is False
+
+
+
+def test_verification_and_evidence_roll_back_when_event_append_fails(tmp_path, monkeypatch):
+    database = tmp_path / "factory.sqlite3"
+    item, attempt = make_succeeded_attempt(database)
+
+    def fail_event(*args, **kwargs):
+        raise RuntimeError("simulated verification event failure")
+
+    monkeypatch.setattr(verification_module, "_append_event", fail_event)
+    with pytest.raises(RuntimeError, match="simulated verification event failure"):
+        record_fixture_verification(
+            database,
+            attempt_id=attempt["attempt_id"],
+            results=passing_results(),
+        )
+
+    assert list_verifications(database, work_item_id=item["work_item_id"]) == []
+
+
+def test_trusted_verification_gate_requires_current_version_and_successful_attempt(tmp_path):
+    database = tmp_path / "factory.sqlite3"
+    item, attempt = make_succeeded_attempt(database)
+
+    with session(database) as connection:
+        connection.execute(
+            """
+            INSERT INTO verification_runs(
+                verification_id, work_item_id, attempt_id, work_item_version,
+                contract_digest, verifier_kind, trusted, result_status, created_at
+            ) VALUES (?, ?, ?, 6, ?, 'trusted', 1, 'Passed', '2026-12-01T00:00:00+00:00')
+            """,
+            (
+                str(uuid.uuid4()), item["work_item_id"], attempt["attempt_id"],
+                attempt["contract_digest"],
+            ),
+        )
+
+    gate = verification_gate(database, work_item_id=item["work_item_id"])
+    assert gate["trusted_passed_for_current_version"] is True
+    assert gate["ready_for_independent_review"] is True
+    assert gate["delivery_eligible"] is False
+
+    service.transition_work_item(
+        database,
+        work_item_id=item["work_item_id"],
+        target_status="InProgress",
+        expected_version=6,
+    )
+    stale_gate = verification_gate(database, work_item_id=item["work_item_id"])
+    assert stale_gate["trusted_passed_for_current_version"] is True
+    assert stale_gate["ready_for_independent_review"] is False
+    assert stale_gate["delivery_eligible"] is False
