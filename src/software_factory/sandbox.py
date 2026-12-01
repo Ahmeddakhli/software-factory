@@ -520,6 +520,8 @@ def create_owner_attestor(
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
     if not isinstance(private_key, Ed25519PrivateKey):
         raise SandboxProofError("private key must use Ed25519")
+    if not isinstance(private_key, Ed25519PrivateKey):
+        raise SandboxProofError("private key must use Ed25519")
     public_key = private_key.public_key().public_bytes(
         serialization.Encoding.Raw,
         serialization.PublicFormat.Raw,
@@ -665,6 +667,7 @@ def attest_report_file(
         raise SandboxProofError("signer_id is not present in the pinned trust store")
     try:
         from cryptography.hazmat.primitives import serialization
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
         from cryptography.hazmat.primitives.serialization import load_pem_private_key
 
         private_key = load_pem_private_key(
