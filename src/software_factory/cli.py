@@ -10,6 +10,7 @@ from pathlib import Path
 from software_factory import service
 from software_factory.manifest import diagnose_manifest, load_manifest
 from software_factory.policy import load_policy, resolve_policy
+from software_factory.dispatch import load_dispatch_contract
 
 
 def _parse_scope(values: list[str]) -> dict[str, str]:
@@ -103,6 +104,11 @@ def build_parser() -> argparse.ArgumentParser:
     resolve = policy_commands.add_parser("resolve", help="Resolve one exact action against a policy file")
     resolve.add_argument("--file", type=Path, required=True)
     resolve.add_argument("--action", required=True)
+
+    dispatch = commands.add_parser("dispatch", help="Validate Worker dispatch contracts")
+    dispatch_commands = dispatch.add_subparsers(dest="dispatch_command", required=True)
+    validate_dispatch = dispatch_commands.add_parser("validate", help="Validate a declarative dispatch contract")
+    validate_dispatch.add_argument("--file", type=Path, required=True)
     return parser
 
 
@@ -235,6 +241,18 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "policy" and args.policy_command == "resolve":
             report = resolve_policy(load_policy(args.file), args.action)
             print(json.dumps(report, ensure_ascii=False, indent=2))
+            return 0
+
+        if args.command == "dispatch" and args.dispatch_command == "validate":
+            contract = load_dispatch_contract(args.file)
+            print(json.dumps({
+                "valid": True,
+                "dispatch_id": contract["dispatch_id"],
+                "attempt_id": contract["attempt_id"],
+                "work_item_id": contract["work_item_id"],
+                "contract_digest": contract["contract_digest"],
+                "execution_performed": False,
+            }, ensure_ascii=False, indent=2))
             return 0
 
         parser.error("Unsupported command")
