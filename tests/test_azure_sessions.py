@@ -283,3 +283,61 @@ def test_azure_session_verify_pool_cli_uses_read_only_verifier(monkeypatch, caps
     assert calls["subscription_id"] == "00000000-0000-0000-0000-000000000000"
     assert calls["endpoint"] == POOL
     assert output["verified"] is True
+
+
+
+def test_execute_scoped_prevalidates_all_inputs_before_allocating_a_session():
+    client, _, _, transport = make_client()
+    with pytest.raises(AzureSessionError, match="file content must be bytes"):
+        client.execute_scoped("print(1)", files={"input.txt": "not-bytes"})
+    with pytest.raises(AzureSessionError, match="filename"):
+        client.execute_scoped("print(1)", files={"../bad.txt": b"x"})
+    with pytest.raises(AzureSessionError, match="non-empty"):
+        client.execute_scoped("   ")
+    with pytest.raises(AzureSessionError, match="512 KiB"):
+        client.execute_scoped("x" * (512 * 1024 + 1))
+    with pytest.raises(AzureSessionError, match="timeout"):
+        client.execute_scoped("print(1)", timeout_seconds=221)
+    assert transport.calls == []
+
+
+def test_download_file_enforces_configured_size_limit():
+    config = AzureSessionConfig(POOL, max_upload_bytes=4)
+    transport = FakeTransport([HttpResponse(200, {}, b"12345")])
+    client = AzureCodeInterpreterClient(
+        config,
+        token_provider=FakeTokenProvider(),
+        pool_policy_verifier=FakePoolVerifier(),
+        transport=transport,
+    )
+    with pytest.raises(AzureSessionError, match="downloaded file"):
+        client.download_file("a" * 32, "large.bin")
+
+
+def test_execute_scoped_enforces_combined_download_size_and_cleans_session():
+    config = AzureSessionConfig(POOL, max_upload_bytes=5)
+    transport = FakeTransport([
+        HttpResponse(200, {}, b'{"stdout":"ok"}'),
+        HttpResponse(200, {}, b"123"),
+        HttpResponse(200, {}, b"456"),
+        HttpResponse(204, {}, b""),
+    ])
+    client = AzureCodeInterpreterClient(
+        config,
+        token_provider=FakeTokenProvider(),
+        pool_policy_verifier=FakePoolVerifier(),
+        transport=transport,
+    )
+    with pytest.raises(AzureSessionError, match="combined download size"):
+        client.execute_scoped(
+            "print('ok')",
+            download_files=("one.bin", "two.bin"),
+        )
+    assert [call["method"] for call in transport.calls] == ["POST", "GET", "GET", "DELETE"]
+
+
+def test_json_response_is_bounded():
+    from software_factory.azure_sessions import _json_response
+
+    with pytest.raises(AzureSessionError, match="exceeds 1 MiB"):
+        _json_response(HttpResponse(200, {}, b"x" * (1024 * 1024 + 1)), "session metadata")
