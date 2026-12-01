@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -88,8 +89,37 @@ def _default_database() -> Path:
     return Path.home() / ".software-factory" / "factory.sqlite3"
 
 
+def _resolve_cli_file_path(path: Path) -> Path:
+    """Confine CLI file arguments to the current working directory and reject symlinks."""
+    raw_path = Path(path)
+    root = Path.cwd().resolve()
+    if raw_path.is_absolute():
+        try:
+            relative_path = raw_path.relative_to(root)
+        except ValueError as error:
+            raise ValueError("CLI file paths must remain within the current working directory") from error
+    else:
+        relative_path = raw_path
+    if not relative_path.parts or any(part in {"..", ""} for part in relative_path.parts):
+        raise ValueError("CLI file paths must not contain parent-directory traversal")
+
+    candidate = root.joinpath(relative_path)
+    current = root
+    for part in relative_path.parts:
+        current = current / part
+        if current.is_symlink():
+            raise ValueError("CLI file paths must not traverse symbolic links")
+    resolved = candidate.resolve(strict=False)
+    try:
+        resolved.relative_to(root)
+    except ValueError as error:
+        raise ValueError("CLI file paths must remain within the current working directory") from error
+    return resolved
+
+
 def _load_json_object(path: Path, *, max_bytes: int = 64 * 1024) -> dict:
-    if path.is_symlink() or not path.is_file() or path.stat().st_size > max_bytes:
+    safe_path = _resolve_cli_file_path(path)
+    if safe_path.is_symlink() or not safe_path.is_file() or safe_path.stat().st_size > max_bytes:
         raise ValueError("JSON input must be a small regular non-symlink file")
 
     def unique_pairs(pairs):
@@ -101,7 +131,14 @@ def _load_json_object(path: Path, *, max_bytes: int = 64 * 1024) -> dict:
         return result
 
     try:
-        value = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique_pairs)
+        flags = os.O_RDONLY
+        if hasattr(os, "O_NOFOLLOW"):
+            flags |= os.O_NOFOLLOW
+        file_descriptor = os.open(safe_path, flags)
+        with os.fdopen(file_descriptor, "r", encoding="utf-8") as stream:
+            if os.fstat(stream.fileno()).st_size > max_bytes:
+                raise ValueError("JSON input must be a small regular non-symlink file")
+            value = json.load(stream, object_pairs_hook=unique_pairs)
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
         raise ValueError("JSON input is unreadable or invalid") from error
     if not isinstance(value, dict):
@@ -110,14 +147,20 @@ def _load_json_object(path: Path, *, max_bytes: int = 64 * 1024) -> dict:
 
 
 def _write_new_json_file(path: Path, value: dict) -> None:
-    if path.is_symlink() or path.exists():
-        raise ValueError("refusing to overwrite an existing or symlink output file")
-    path.parent.mkdir(parents=True, exist_ok=True)
-    if path.parent.is_symlink():
-        raise ValueError("output directory must not be a symlink")
-    with path.open("x", encoding="utf-8") as stream:
+    safe_path = _resolve_cli_file_path(path)
+    safe_path.parent.mkdir(parents=True, exist_ok=True)
+    safe_path = _resolve_cli_file_path(safe_path)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+    if hasattr(os, "O_NOFOLLOW"):
+        flags |= os.O_NOFOLLOW
+    try:
+        # O_EXCL prevents overwrite; O_NOFOLLOW blocks a final-component symlink.
+        file_descriptor = os.open(safe_path, flags, 0o600)
+    except FileExistsError as error:
+        raise ValueError("refusing to overwrite an existing or symlink output file") from error
+    with os.fdopen(file_descriptor, "w", encoding="utf-8") as stream:
         json.dump(value, stream, ensure_ascii=False, indent=2)
-        stream.write("\n")
+        stream.write("\\n")
 
 
 def build_parser() -> argparse.ArgumentParser:

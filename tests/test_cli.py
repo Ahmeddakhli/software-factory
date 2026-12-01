@@ -476,8 +476,9 @@ def test_attest_image_cli_writes_owner_reviewed_attestation(tmp_path, monkeypatc
     import getpass
     import software_factory.cli as cli
 
+    monkeypatch.chdir(tmp_path)
     private_key = tmp_path / "image-key.pem"
-    output = tmp_path / "image-attestation.json"
+    output = Path("image-attestation.json")
     monkeypatch.setattr(getpass, "getpass", lambda prompt: "test-passphrase")
     monkeypatch.setattr(
         cli,
@@ -506,15 +507,16 @@ def test_attest_image_cli_writes_owner_reviewed_attestation(tmp_path, monkeypatc
     assert "owner_review_confirmed" in capsys.readouterr().out
 
 
-def test_aca_canary_cli_rejects_invalid_plan_before_azure_auth_or_side_effects(tmp_path, capsys):
-    plan_file = tmp_path / "plan.json"
+def test_aca_canary_cli_rejects_invalid_plan_before_azure_auth_or_side_effects(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    plan_file = Path("plan.json")
     plan_file.write_text("{}", encoding="utf-8")
-    report = tmp_path / "report.json"
+    report = Path("report.json")
     result = main([
         "sandbox", "canary-aca",
         "--plan-file", str(plan_file),
-        "--image-attestation", str(tmp_path / "image.json"),
-        "--trust-store", str(tmp_path / "trust.json"),
+        "--image-attestation", "image.json",
+        "--trust-store", "trust.json",
         "--subscription-id", "sub",
         "--resource-group", "rg",
         "--sandbox-group", "group",
@@ -527,3 +529,35 @@ def test_aca_canary_cli_rejects_invalid_plan_before_azure_auth_or_side_effects(t
     assert result == 2
     assert not report.exists()
     assert "missing or unknown fields" in capsys.readouterr().err
+
+
+
+def test_cli_json_file_helpers_reject_traversal_and_symlinks(tmp_path, monkeypatch):
+    import pytest
+    import software_factory.cli as cli
+
+    monkeypatch.chdir(tmp_path)
+    outside = tmp_path.parent / "outside.json"
+    outside.write_text("{}", encoding="utf-8")
+    with pytest.raises(ValueError, match="parent-directory traversal"):
+        cli._load_json_object(Path("../outside.json"))
+    with pytest.raises(ValueError, match="parent-directory traversal"):
+        cli._write_new_json_file(Path("../outside.json"), {"safe": True})
+
+    link = tmp_path / "linked.json"
+    link.symlink_to(outside)
+    with pytest.raises(ValueError, match="symbolic links"):
+        cli._load_json_object(link)
+    with pytest.raises(ValueError, match="symbolic links"):
+        cli._write_new_json_file(link, {"safe": True})
+
+
+def test_cli_json_file_helpers_allow_only_new_files_inside_working_directory(tmp_path, monkeypatch):
+    import json
+    import software_factory.cli as cli
+
+    monkeypatch.chdir(tmp_path)
+    cli._write_new_json_file(Path("nested/report.json"), {"ok": True})
+    assert json.loads(Path("nested/report.json").read_text(encoding="utf-8")) == {"ok": True}
+    with pytest.raises(ValueError, match="overwrite"):
+        cli._write_new_json_file(Path("nested/report.json"), {"ok": False})

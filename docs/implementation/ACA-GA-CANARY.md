@@ -160,3 +160,6 @@ zero exit status means the one-shot operation completed without a failed
 observed control and cleaned up its resources. It does **not** mean G-A is
 qualified; inspect `g_a_qualified` and the per-check statuses in the report.
 
+
+
+CLI JSON input and output paths are confined to the current working directory. Parent-directory traversal, symlink components, and overwriting existing output files are rejected; use relative paths from the repository root (or run the CLI from a dedicated working directory).
