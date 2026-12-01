@@ -232,6 +232,7 @@ def safe_extract_workspace_archive(
     *,
     expected_archive_digest: str,
     expected_manifest_digest: str,
+    expected_source_revision: str | None = None,
     max_archive_bytes: int = _MAX_ARCHIVE_BYTES,
     max_manifest_bytes: int = _MAX_MANIFEST_BYTES,
     max_files: int = _MAX_FILES,
@@ -249,6 +250,11 @@ def safe_extract_workspace_archive(
         raise WorkspaceExtractionError("expected_archive_digest must be a lowercase SHA-256 digest")
     if not isinstance(expected_manifest_digest, str) or not _DIGEST.fullmatch(expected_manifest_digest):
         raise WorkspaceExtractionError("expected_manifest_digest must be a lowercase SHA-256 digest")
+    if expected_source_revision is not None and (
+        not isinstance(expected_source_revision, str)
+        or not re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", expected_source_revision)
+    ):
+        raise WorkspaceExtractionError("expected_source_revision must be a lowercase Git commit SHA")
     if hashlib.sha256(archive_bytes).hexdigest() != expected_archive_digest:
         raise WorkspaceExtractionError("workspace archive digest mismatch")
 
@@ -292,6 +298,8 @@ def safe_extract_workspace_archive(
                 max_file_bytes=max_file_bytes,
                 max_total_bytes=max_total_bytes,
             )
+            if source_revision != expected_source_revision:
+                raise WorkspaceExtractionError("workspace source revision does not match the dispatch contract")
             if len(members) != len(entries) + 1:
                 raise WorkspaceExtractionError("archive member count does not match the manifest")
 
