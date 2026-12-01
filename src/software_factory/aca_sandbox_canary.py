@@ -330,6 +330,25 @@ class AcaSandboxGACanary:
             # Store only the exception type; SDK exceptions may contain endpoint or credential data.
             errors.append(type(error).__name__)
         finally:
+            if sandbox is None or sandbox_id is None:
+                try:
+                    for candidate in self.group_client.list_sandboxes():
+                        candidate_labels = _get(candidate, "labels", default={}) or {}
+                        if candidate_labels.get("factory-run") == run_id:
+                            sandbox = candidate
+                            sandbox_id = _get(candidate, "id")
+                            break
+                except Exception as error:
+                    errors.append("sandbox_recovery_list_" + type(error).__name__)
+            if image is None or image_id is None:
+                try:
+                    for candidate in self.group_client.list_disk_images():
+                        if _get(candidate, "name", default=None) == disk_name:
+                            image = candidate
+                            image_id = _get(candidate, "id")
+                            break
+                except Exception as error:
+                    errors.append("disk_image_recovery_list_" + type(error).__name__)
             if sandbox is not None:
                 try:
                     sandbox.delete()
