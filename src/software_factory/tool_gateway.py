@@ -66,6 +66,8 @@ def issue_capability(
         raise ToolGatewayError("ttl_seconds must be between 1 and 300")
     if route != "local":
         raise ToolGatewayError("dispatch schema v1 permits only the local tool route")
+    if not isinstance(operation, str) or operation not in _OPERATIONS:
+        raise ToolGatewayError(f"operation is not permitted by dispatch schema v1: {operation!r}")
 
     now = _now()
     token = secrets.token_urlsafe(32)
@@ -200,13 +202,20 @@ def authorize_tool_call(
         if attempt is None:
             return _denied("dispatch_attempt_missing")
         contract = json.loads(attempt["contract_json"])
+        now_dt = datetime.fromisoformat(now)
+        if datetime.fromisoformat(token_row["expires_at"]) <= now_dt:
+            _expire_token(connection, token_row, now)
+            return _denied("capability_expired")
         if (
             attempt["status"] != "Running"
             or attempt["worker_id"] != worker_id
+            or attempt["lease_owner"] != worker_id
             or attempt["fencing_token"] != token_row["fencing_token"]
+            or token_row["project_id"] != contract["project_id"]
+            or token_row["work_item_id"] != contract["work_item_id"]
             or attempt["lease_expires_at"] is None
-            or datetime.fromisoformat(attempt["lease_expires_at"]) <= datetime.fromisoformat(now)
-            or datetime.fromisoformat(contract["expires_at"]) <= datetime.fromisoformat(now)
+            or datetime.fromisoformat(attempt["lease_expires_at"]) <= now_dt
+            or datetime.fromisoformat(contract["expires_at"]) <= now_dt
         ):
             _expire_token(connection, token_row, now)
             return _denied("dispatch_lease_expired_or_fenced")
@@ -300,8 +309,8 @@ def _authorize_contract_capability(
     operation: str,
     resource: str,
 ) -> str:
-    if operation not in _OPERATIONS:
-        raise ToolGatewayError(f"operation is not permitted by dispatch schema v1: {operation}")
+    if not isinstance(operation, str) or operation not in _OPERATIONS:
+        raise ToolGatewayError(f"operation is not permitted by dispatch schema v1: {operation!r}")
     if not isinstance(resource, str) or not resource or len(resource) > 2048:
         raise ToolGatewayError("resource must be a non-empty string of at most 2048 characters")
     capabilities = contract["capabilities"]
