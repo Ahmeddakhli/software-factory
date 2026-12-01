@@ -294,7 +294,7 @@ def test_github_app_provider_rejects_write_permissions_and_redirect_responses():
             return self.response
 
     now = 1_800_000_000
-    expiry = "2027-01-01T00:00:00Z"
+    expiry = datetime.fromtimestamp(now + 3600, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     provider = GitHubAppInstallationTokenProvider(
         app_id="12345",
         installation_id=67890,
