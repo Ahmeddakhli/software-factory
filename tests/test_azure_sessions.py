@@ -253,3 +253,33 @@ def test_cleanup_treats_missing_session_as_already_deleted():
     ])
     client.delete_session("a" * 32)
     assert transport.calls[0]["method"] == "DELETE"
+
+
+
+def test_azure_session_verify_pool_cli_uses_read_only_verifier(monkeypatch, capsys):
+    import software_factory.cli as cli
+
+    calls = {}
+    class FakeTokenProvider:
+        def __init__(self, *, subscription_id):
+            calls["subscription_id"] = subscription_id
+
+    class FakeVerifier:
+        def __init__(self, *, token_provider, transport):
+            calls["token_provider"] = token_provider
+            calls["transport"] = transport
+
+        def verify_pool(self, endpoint):
+            calls["endpoint"] = endpoint
+            return {"verified": True, "network_status": "EgressDisabled"}
+
+    monkeypatch.setattr(cli, "AzureCliTokenProvider", FakeTokenProvider)
+    monkeypatch.setattr(cli, "AzureArmPoolPolicyVerifier", FakeVerifier)
+    result = main([
+        "azure-session", "verify-pool", "--endpoint", POOL
+    ])
+    output = json.loads(capsys.readouterr().out)
+    assert result == 0
+    assert calls["subscription_id"] == "00000000-0000-0000-0000-000000000000"
+    assert calls["endpoint"] == POOL
+    assert output["verified"] is True
