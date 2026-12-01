@@ -313,25 +313,26 @@ def _eligibility_reasons(
         if not verified:
             reasons.append("qualification_not_verified")
 
-    if candidate.provider.is_local and candidate.host_fingerprint != host.host_fingerprint:
-        reasons.append("host_fingerprint_mismatch")
+    if candidate.provider.is_local:
+        if candidate.host_fingerprint != host.host_fingerprint:
+            reasons.append("host_fingerprint_mismatch")
+        if candidate.min_cpu_cores > host.cpu_cores:
+            reasons.append("insufficient_cpu_cores")
+        if candidate.min_ram_mb > host.available_ram_mb:
+            reasons.append("insufficient_ram")
+        if candidate.min_vram_mb > host.available_vram_mb:
+            reasons.append("insufficient_vram")
+        if (
+            candidate.required_accelerator not in (None, "none")
+            and candidate.required_accelerator != host.accelerator
+        ):
+            reasons.append("accelerator_unavailable")
     if task.task_type not in candidate.supported_task_types:
         reasons.append("task_type_unsupported")
     if candidate.quality_score < task.minimum_quality:
         reasons.append("quality_below_minimum")
     if candidate.max_context_tokens < task.context_tokens:
         reasons.append("context_window_too_small")
-    if candidate.min_cpu_cores > host.cpu_cores:
-        reasons.append("insufficient_cpu_cores")
-    if candidate.min_ram_mb > host.available_ram_mb:
-        reasons.append("insufficient_ram")
-    if candidate.min_vram_mb > host.available_vram_mb:
-        reasons.append("insufficient_vram")
-    if (
-        candidate.required_accelerator not in (None, "none")
-        and candidate.required_accelerator != host.accelerator
-    ):
-        reasons.append("accelerator_unavailable")
     if task.data_classification not in candidate.eligible_classifications:
         reasons.append("data_classification_not_supported")
     if task.contains_source_code and not candidate.supports_source_code:
