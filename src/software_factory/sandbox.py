@@ -219,11 +219,17 @@ def validate_proof_report(
         and attestation_verifier is not None
         and attestation_verifier(report) is True
     )
+    qualified = attested and report.get("qualification_status") == "qualified"
+    reason = (
+        "verified_attestation" if qualified
+        else "report_qualification_status_mismatch" if attested
+        else "trusted_attestation_missing"
+    )
     return {
         "valid": True,
-        "qualified": attested,
-        "reason": "verified_attestation" if attested else "trusted_attestation_missing",
-        "qualification_status": "qualified" if attested else "not_qualified",
+        "qualified": qualified,
+        "reason": reason,
+        "qualification_status": "qualified" if qualified else "not_qualified",
     }
 
 
