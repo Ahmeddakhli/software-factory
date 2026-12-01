@@ -42,6 +42,7 @@ _EXCLUDED_FILE_NAMES = frozenset(
 _EXCLUDED_SUFFIXES = frozenset(
     {".pem", ".key", ".p12", ".pfx", ".keystore", ".jks", ".sqlite", ".sqlite3", ".db", ".log", ".tfstate", ".secret", ".env"}
 )
+_DEFAULT_EXCLUDED_PATHS = ("storage", "public/storage", "bootstrap/cache")
 _RESERVED_PREFIX = "__software_factory__/"
 _CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f]")
 
@@ -142,6 +143,8 @@ class WorkspaceSnapshotBuilder:
         lower_parts = tuple(part.lower() for part in parts)
         if any(part in _DEFAULT_EXCLUDED_DIRS for part in lower_parts):
             return "generated_or_credential_directory"
+        if any(relative == path or relative.startswith(path + "/") for path in _DEFAULT_EXCLUDED_PATHS):
+            return "runtime_data_directory"
         if any(part.startswith(".env") or part.endswith(".env") for part in lower_parts):
             return "environment_file"
         name = lower_parts[-1]
@@ -277,15 +280,19 @@ class WorkspaceSnapshotBuilder:
                     raise WorkspaceSnapshotError("workspace contains an unsafe path")
                 if relative.startswith(_RESERVED_PREFIX) or relative == "__software_factory__":
                     raise WorkspaceSnapshotError("workspace uses the reserved __software_factory__ path")
+                pre_excluded = self._exclude_reason(relative, is_directory=True)
                 try:
                     if child.is_symlink():
+                        if pre_excluded:
+                            excluded_reasons[pre_excluded] += 1
+                            continue
                         raise WorkspaceSnapshotError(f"workspace symlink is not accepted: {relative}")
                     metadata = child.stat(follow_symlinks=False)
                 except OSError as error:
                     raise WorkspaceSnapshotError("workspace entry changed during discovery") from error
 
                 if stat.S_ISDIR(metadata.st_mode):
-                    reason = self._exclude_reason(relative, is_directory=True)
+                    reason = pre_excluded or self._exclude_reason(relative, is_directory=True)
                     if reason:
                         excluded_reasons[reason] += 1
                         continue
