@@ -26,10 +26,10 @@ The owner must approve the exact approval ID using the existing approval command
 
 \`\`\`bash
 sf approval approve --id <approval-id> --expected-version 0
-sf delivery authorize --id <delivery-id> --approval-id <approval-id>
+sf delivery authorize --id <delivery-id> --approval-id <approval-id> --artifact-root ~/.software-factory/artifacts
 \`\`\`
 
-Authorization rechecks action, package digest, exact scope, status, and expiry, then consumes the approval and marks the package Authorized in one transaction. Repeated authorization of the same package and approval is idempotent.
+Authorization re-verifies the artifact bytes, WorkItem version/state, successful dispatch, trusted verification, trusted review, action, package digest, exact scope, status, and expiry. It then consumes the approval and marks the package Authorized in one transaction. If the WorkItem or evidence became stale, the package is cancelled and any pending/approved permission is revoked. Repeated authorization of the same package and approval is idempotent.
 
 ## Draft PR payload
 
