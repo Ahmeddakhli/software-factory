@@ -64,6 +64,8 @@ def _safe_member_path(value: Any) -> str:
         raise WorkspaceExtractionError(f"unsafe archive member path: {value!r}")
     if value == _MANIFEST_PATH:
         return value
+    if value == "__software_factory__":
+        raise WorkspaceExtractionError("archive uses a reserved metadata path")
     if value.startswith("__software_factory__/"):
         raise WorkspaceExtractionError("archive uses a reserved metadata path")
     return value
@@ -255,10 +257,13 @@ def safe_extract_workspace_archive(
             manifest_member = members[-1]
             if not manifest_member.isfile() or manifest_member.size > max_manifest_bytes or manifest_member.mode != 0o644:
                 raise WorkspaceExtractionError("workspace manifest member is invalid")
+            if manifest_member.pax_headers.keys() - {"path"}:
+                raise WorkspaceExtractionError("workspace manifest contains unsupported tar metadata")
             manifest_stream = archive.extractfile(manifest_member)
             if manifest_stream is None:
                 raise WorkspaceExtractionError("workspace manifest cannot be read")
-            manifest_bytes = manifest_stream.read(max_manifest_bytes + 1)
+            with manifest_stream:
+                manifest_bytes = manifest_stream.read(max_manifest_bytes + 1)
             if len(manifest_bytes) != manifest_member.size or len(manifest_bytes) > max_manifest_bytes:
                 raise WorkspaceExtractionError("workspace manifest exceeds its size limit")
             try:
@@ -293,7 +298,8 @@ def safe_extract_workspace_archive(
                 stream = archive.extractfile(member)
                 if stream is None:
                     raise WorkspaceExtractionError("workspace file member cannot be read")
-                content = stream.read(entry["size_bytes"] + 1)
+                with stream:
+                    content = stream.read(entry["size_bytes"] + 1)
                 if len(content) != entry["size_bytes"]:
                     raise WorkspaceExtractionError("workspace file size mismatch")
                 if hashlib.sha256(content).hexdigest() != entry["sha256"]:
@@ -305,12 +311,20 @@ def safe_extract_workspace_archive(
         raise WorkspaceExtractionError("workspace archive is malformed") from error
 
     target = Path(destination).expanduser()
-    if not target.name or target.name in {".", ".."}:
-        raise WorkspaceExtractionError("destination must be a named directory")
+    if not target.name or target.name in {".", ".."} or "\\" in target.name or _CONTROL_CHARS.search(target.name):
+        raise WorkspaceExtractionError("destination must be a safe named directory")
     parent = Path(os.path.abspath(target.parent))
-    if target.exists() or target.is_symlink():
+    try:
+        parent_fd = _open_absolute_directory(parent)
+    except OSError as error:
+        raise WorkspaceExtractionError("destination parent cannot be opened without following symlinks") from error
+    try:
+        os.stat(target.name, dir_fd=parent_fd, follow_symlinks=False)
+    except FileNotFoundError:
+        pass
+    else:
+        os.close(parent_fd)
         raise WorkspaceExtractionError("destination already exists")
-    parent_fd = _open_absolute_directory(parent)
     temporary_name = f".{target.name}.tmp-{uuid.uuid4().hex}"
     temporary_fd: int | None = None
     try:
