@@ -26,16 +26,22 @@ Before any Azure side effect, the caller must:
 2. Explicitly set \`authorize_live_provisioning=True\`.
 3. Explicitly acknowledge \`acknowledge_no_provider_spend_cap=True\`.
 4. Supply \`max_approved_spend_usd\` greater than or equal to the plan estimate.
-5. Supply a read-only group snapshot verifier. The snapshot must prove the
-   expected resource ID and region, succeeded provisioning state, exactly one
-   maximum sandbox, bounded default timeout, no managed identity, no VNet
-   connections, and no pre-existing sandboxes.
+5. Supply a read-only group snapshot verifier. The included SDK snapshot
+   loader reads the group, VNet connections, and current sandboxes; the
+   verifier checks resource ID and region, succeeded provisioning state,
+   exactly one maximum sandbox, bounded default timeout, no managed identity,
+   no VNet connections, and no pre-existing sandboxes.
 6. Supply an image-attestation verifier that binds a trusted signer to the
-   exact OCI digest in the plan. Digest pinning alone is not image provenance.
+   exact OCI digest in the plan. The included owner-signed verifier checks the
+   builder repository/workflow, commit, run ID, timestamp, signature digest,
+   and Ed25519 signature against the configured trust store. The owner must
+   independently inspect the corresponding build run before signing.
 
 The caller-provided spend ceiling is a local approval check only. Azure does
 not enforce it as a hard billing cap. A live run can incur charges even when
 the sandbox is deleted promptly. No live Azure resources are created by CI.
+The SDK client factory is lazy and accepts a caller-supplied TokenCredential;
+it does not create or persist Azure credentials.
 
 ## Egress and lifecycle order
 
@@ -103,8 +109,9 @@ a production worker image.
 
 ## Current status
 
-- Plan validation and canary orchestration are implemented with injected SDK,
-  group-policy, and image-attestation interfaces.
+- Plan validation, lazy SDK client construction, read-only group snapshot
+  loading, owner-signed image attestation, and canary orchestration are
+  implemented.
 - Unit tests use fake clients; they do not contact Azure and do not prove the
   service's live isolation behavior.
 - No Azure sandbox or disk image has been provisioned by this change.
