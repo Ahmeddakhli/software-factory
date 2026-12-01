@@ -8,9 +8,9 @@ from __future__ import annotations
 import os
 import selectors
 import signal
+import resource
 import subprocess
 import time
-import resource
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -135,6 +135,7 @@ class ExperimentalCiRuntime:
             preexec_fn=lambda: _apply_child_limits(cpu, memory_mb * 1024 * 1024),
         )
 
+        deadline = time.monotonic() + wall
         try:
             with selectors.DefaultSelector() as selector:
                 assert process.stdout is not None and process.stderr is not None
@@ -142,7 +143,6 @@ class ExperimentalCiRuntime:
                     os.set_blocking(stream.fileno(), False)
                     selector.register(stream, selectors.EVENT_READ, name)
 
-                deadline = time.monotonic() + wall
                 while process.poll() is None or selector.get_map():
                     remaining = deadline - time.monotonic()
                     if remaining <= 0:
