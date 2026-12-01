@@ -310,7 +310,7 @@ def safe_extract_workspace_archive(
     except (OSError, tarfile.TarError, EOFError) as error:
         raise WorkspaceExtractionError("workspace archive is malformed") from error
 
-    target = Path(destination).expanduser()
+    target = Path(os.path.abspath(Path(destination).expanduser()))
     if not target.name or target.name in {".", ".."} or "\\" in target.name or _CONTROL_CHARS.search(target.name):
         raise WorkspaceExtractionError("destination must be a safe named directory")
     parent = Path(os.path.abspath(target.parent))
@@ -319,12 +319,15 @@ def safe_extract_workspace_archive(
     except OSError as error:
         raise WorkspaceExtractionError("destination parent cannot be opened without following symlinks") from error
     try:
-        os.stat(target.name, dir_fd=parent_fd, follow_symlinks=False)
-    except FileNotFoundError:
-        pass
-    else:
+        try:
+            os.stat(target.name, dir_fd=parent_fd, follow_symlinks=False)
+        except FileNotFoundError:
+            pass
+        else:
+            raise WorkspaceExtractionError("destination already exists")
+    except Exception:
         os.close(parent_fd)
-        raise WorkspaceExtractionError("destination already exists")
+        raise
     temporary_name = f".{target.name}.tmp-{uuid.uuid4().hex}"
     temporary_fd: int | None = None
     try:
