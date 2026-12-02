@@ -158,14 +158,18 @@ def run(*, task: str, model: str, apply: bool) -> int:
             temporary.write(generated)
             temporary_path = Path(temporary.name)
         temporary_path.replace(TARGET)
-        result = _run_demo_tests()
-        if result.stdout:
-            print(result.stdout, end="")
-        if result.stderr:
-            print(result.stderr, end="", file=sys.stderr)
-        if result.returncode != 0:
+        try:
+            result = _run_demo_tests()
+            if result.stdout:
+                print(result.stdout, end="")
+            if result.stderr:
+                print(result.stderr, end="", file=sys.stderr)
+            if result.returncode != 0:
+                raise WorkerError("Demo tests failed; original source was restored.")
+        except BaseException:
+            # Restore on assertion failure, timeout, or interruption.
             TARGET.write_text(original, encoding="utf-8")
-            raise WorkerError("Demo tests failed; original source was restored.")
+            raise
     finally:
         if temporary_path is not None and temporary_path.exists():
             temporary_path.unlink()
