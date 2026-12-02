@@ -421,6 +421,7 @@ def build_parser() -> argparse.ArgumentParser:
     sdd_preview.add_argument("--analysis-report-file", type=Path, required=True)
     sdd_preview.add_argument("--decision-log-file", type=Path)
     sdd_preview.add_argument("--verification-evidence-file", type=Path)
+    sdd_preview.add_argument("--workforce-binding-file", type=Path)
 
     model = commands.add_parser("model", help="Inspect or select a model route without invoking a provider")
     model_commands = model.add_subparsers(dest="model_command", required=True)
@@ -1052,6 +1053,10 @@ def main(argv: list[str] | None = None) -> int:
                 verification_evidence=(
                     _load_json_object(args.verification_evidence_file)
                     if args.verification_evidence_file is not None else None
+                ),
+                workforce_binding=(
+                    _load_json_object(args.workforce_binding_file)
+                    if args.workforce_binding_file is not None else None
                 ),
             )
             print(json.dumps(result, ensure_ascii=False, indent=2))
