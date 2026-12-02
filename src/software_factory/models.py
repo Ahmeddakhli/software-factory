@@ -182,6 +182,11 @@ def route(
     }
 
 
+def validate_model_request(request: dict[str, Any]) -> dict[str, Any]:
+    """Validate and normalize a context-bound model request for local or remote use."""
+    return _validate_request(request)
+
+
 def _validate_request(request: dict[str, Any]) -> dict[str, Any]:
     required = {
         "project_id", "work_item_id", "attempt_id", "worker_id", "context_digest",

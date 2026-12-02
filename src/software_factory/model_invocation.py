@@ -1,0 +1,236 @@
+"""Approval-gated invocation gateway for qualified model-provider adapters.
+
+Resource-aware routing remains the authority for model selection and remote
+egress approval. This module invokes only an adapter whose exact descriptor
+and adapter digest passed an injected trusted qualification verifier.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import uuid
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Callable, Mapping
+
+from software_factory.inference import (
+    HostResources,
+    ModelCandidate,
+    TaskRequirements,
+    resource_aware_route,
+)
+from software_factory.models import ModelEgressBroker, ModelProviderAdapter, validate_model_request
+from software_factory.db import session
+from software_factory.service import _append_event, _now
+
+_HEX = re.compile(r"^[0-9a-f]{64}$")
+_FINISH_REASONS = {"stop", "length", "refusal", "content_filter"}
+DEFAULT_MAX_OUTPUT_BYTES = 256 * 1024
+
+
+class ModelInvocationError(RuntimeError):
+    """Raised when an authorized provider invocation cannot be completed safely."""
+
+
+@dataclass(frozen=True)
+class QualifiedProviderBinding:
+    adapter: ModelProviderAdapter
+    adapter_digest: str
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.adapter_digest, str) or not _HEX.fullmatch(self.adapter_digest):
+            raise ValueError("adapter_digest must be a lowercase SHA-256 digest")
+        if not callable(getattr(self.adapter, "invoke", None)):
+            raise ValueError("provider adapter must implement invoke(request)")
+
+
+ProviderAdapterVerifier = Callable[[dict[str, Any]], bool]
+
+
+def invoke_resource_aware_model(
+    database_path: str | Path,
+    *,
+    host: HostResources,
+    task: TaskRequirements,
+    candidates: list[ModelCandidate],
+    context_request: dict[str, Any],
+    provider_adapters: Mapping[str, QualifiedProviderBinding],
+    qualification_verifier: Callable[[dict[str, Any]], bool],
+    adapter_qualification_verifier: ProviderAdapterVerifier,
+    broker: ModelEgressBroker | None = None,
+    remote_approval_id: str | None = None,
+    timeout_seconds: int = 60,
+    max_output_bytes: int = DEFAULT_MAX_OUTPUT_BYTES,
+) -> dict[str, Any]:
+    """Select, authorize, and invoke one qualified adapter; never retries/falls back."""
+    if type(timeout_seconds) is not int or not 1 <= timeout_seconds <= 120:
+        raise ValueError("timeout_seconds must be between 1 and 120")
+    if type(max_output_bytes) is not int or not 1 <= max_output_bytes <= DEFAULT_MAX_OUTPUT_BYTES:
+        raise ValueError(f"max_output_bytes must be between 1 and {DEFAULT_MAX_OUTPUT_BYTES}")
+    if not isinstance(provider_adapters, Mapping) or not provider_adapters:
+        raise ModelInvocationError("no qualified provider adapters are registered")
+    if not callable(qualification_verifier) or not callable(adapter_qualification_verifier):
+        raise ModelInvocationError("trusted model and adapter qualification verifiers are required")
+    try:
+        normalized_request = validate_model_request(context_request)
+    except (TypeError, ValueError) as error:
+        raise ModelInvocationError(f"model context request is invalid: {error}") from error
+    if (
+        normalized_request["data_classification"] != task.data_classification
+        or normalized_request["contains_source_code"] is not task.contains_source_code
+        or normalized_request["cost_cap_microusd"] != task.cost_cap_microusd
+    ):
+        raise ModelInvocationError("model context request does not match task privacy/source/cost requirements")
+
+    # Verify adapter identity before resource routing can consume a remote approval.
+    for candidate in candidates:
+        binding = provider_adapters.get(candidate.provider.provider_id)
+        if not isinstance(binding, QualifiedProviderBinding):
+            raise ModelInvocationError(
+                f"no qualified adapter binding for provider {candidate.provider.provider_id}"
+            )
+        if binding.adapter.descriptor != candidate.provider:
+            raise ModelInvocationError(
+                f"provider adapter descriptor mismatch for {candidate.provider.provider_id}"
+            )
+        claim = {
+            "provider_id": candidate.provider.provider_id,
+            "adapter_digest": binding.adapter_digest,
+            "is_local": candidate.provider.is_local,
+            "terms_version": candidate.provider.terms_version,
+            "eligible_classifications": list(candidate.provider.eligible_classifications),
+            "supports_source_code": candidate.provider.supports_source_code,
+        }
+        try:
+            verified = adapter_qualification_verifier(claim) is True
+        except Exception:
+            verified = False
+        if not verified:
+            raise ModelInvocationError(
+                f"provider adapter qualification failed for {candidate.provider.provider_id}"
+            )
+
+    route = resource_aware_route(
+        host,
+        task,
+        candidates,
+        qualification_verifier=qualification_verifier,
+        egress_request=normalized_request,
+        broker=broker,
+        database_path=str(database_path),
+        remote_approval_id=remote_approval_id,
+    )
+    if route.get("decision") != "allow":
+        return {
+            **route,
+            "model_invoked": False,
+            "network_request_performed": False,
+            "response": None,
+        }
+
+    selected = next(
+        (candidate for candidate in candidates if candidate.model_id == route.get("model_id")),
+        None,
+    )
+    if selected is None or selected.provider.provider_id != route.get("provider_id"):
+        raise ModelInvocationError("resource-aware route returned a model outside the supplied candidate set")
+    binding = provider_adapters[selected.provider.provider_id]
+    invocation_id = str(uuid.uuid4())
+    payload = {
+        "schema_version": 1,
+        "model_id": selected.model_id,
+        "task_type": task.task_type,
+        "context_digest": normalized_request["context_digest"],
+        "context_bundle": normalized_request["context_bundle"],
+        "data_classification": task.data_classification,
+        "contains_source_code": task.contains_source_code,
+        "timeout_seconds": timeout_seconds,
+        "max_output_bytes": max_output_bytes,
+    }
+
+    try:
+        response = binding.adapter.invoke(payload)
+        normalized = _normalize_response(response, max_output_bytes=max_output_bytes)
+        response_digest = hashlib.sha256(
+            normalized["content"].encode("utf-8")
+        ).hexdigest()
+        audit = {
+            "invocation_id": invocation_id,
+            "provider_id": selected.provider.provider_id,
+            "model_id": selected.model_id,
+            "route": route["route"],
+            "context_digest": normalized_request["context_digest"],
+            "adapter_digest": binding.adapter_digest,
+            "response_digest": response_digest,
+            "finish_reason": normalized["finish_reason"],
+            "usage": normalized["usage"],
+            "approval_id": route.get("authorization", {}).get("approval_id"),
+            "automatic_retry": False,
+            "automatic_fallback": False,
+        }
+        _record_invocation_event(database_path, "ModelInvocationCompleted", audit)
+        return {
+            **route,
+            "model_invoked": True,
+            "network_request_performed": route["route"] == "remote",
+            "invocation_id": invocation_id,
+            "adapter_digest": binding.adapter_digest,
+            "response": normalized,
+            "response_digest": response_digest,
+            "automatic_retry": False,
+            "automatic_fallback": False,
+        }
+    except Exception as error:
+        _record_invocation_event(database_path, "ModelInvocationFailed", {
+            "invocation_id": invocation_id,
+            "provider_id": selected.provider.provider_id,
+            "model_id": selected.model_id,
+            "route": route["route"],
+            "context_digest": normalized_request["context_digest"],
+            "adapter_digest": binding.adapter_digest,
+            "approval_id": route.get("authorization", {}).get("approval_id"),
+            "failure_type": type(error).__name__,
+            "automatic_retry": False,
+            "automatic_fallback": False,
+        })
+        raise
+
+
+def _normalize_response(response: Any, *, max_output_bytes: int) -> dict[str, Any]:
+    if not isinstance(response, dict) or set(response) != {"content", "finish_reason", "usage"}:
+        raise ModelInvocationError("provider response must contain exactly content, finish_reason, and usage")
+    content = response["content"]
+    if not isinstance(content, str) or not content.strip():
+        raise ModelInvocationError("provider content must be a non-empty string")
+    encoded = content.encode("utf-8")
+    if len(encoded) > max_output_bytes:
+        raise ModelInvocationError("provider output exceeds the configured byte limit")
+    finish_reason = response["finish_reason"]
+    if not isinstance(finish_reason, str) or finish_reason not in _FINISH_REASONS:
+        raise ModelInvocationError("provider finish_reason is unsupported; tool calls are not accepted")
+    usage = response["usage"]
+    if (
+        not isinstance(usage, dict)
+        or set(usage) != {"input_tokens", "output_tokens"}
+        or any(type(usage[key]) is not int or usage[key] < 0 for key in usage)
+    ):
+        raise ModelInvocationError("provider usage must contain non-negative input_tokens and output_tokens")
+    return {
+        "content": content,
+        "finish_reason": finish_reason,
+        "usage": dict(usage),
+    }
+
+
+def _record_invocation_event(database_path: str | Path, event_type: str, payload: dict[str, Any]) -> None:
+    with session(database_path) as connection:
+        _append_event(
+            connection,
+            aggregate_type="ModelInvocation",
+            aggregate_id=payload["invocation_id"],
+            event_type=event_type,
+            payload=payload,
+            created_at=_now(),
+        )
