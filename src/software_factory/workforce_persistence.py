@@ -231,6 +231,11 @@ def get_workforce_plan(database_path: str | Path, *, plan_id: str) -> dict[str, 
         delegation = dict(item)
         delegation["task"] = json.loads(delegation.pop("task_json"))
         result["delegations"].append(delegation)
+    task_order = {
+        task["task_id"]: index
+        for index, task in enumerate(result["plan"].get("tasks", []))
+    }
+    result["delegations"].sort(key=lambda item: task_order.get(item["task_id"], len(task_order)))
     return result
 
 
