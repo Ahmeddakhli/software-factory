@@ -69,6 +69,7 @@ def prepare_approved_dispatch(tmp_path):
         database,
         work_item=item,
         patch_artifact_digest=digest,
+        artifact_store=store,
     )
     service.decide_approval(
         database,
