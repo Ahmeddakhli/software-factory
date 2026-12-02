@@ -126,6 +126,13 @@ def test_verification_evidence_is_bound_to_exact_specification_revision(tmp_path
     assert result["evidence_binding_kind"] == "explicit_revision_link"
     assert result["evidence_for_revision_id"] == inputs["spec_revision"]["revision_id"]
     assert result["specification_digest"] == inputs["spec_revision"]["artifact_digest"]
+    replay = _register_evidence(
+        database, inputs, tmp_path=tmp_path,
+        evidence_for_revision_id=inputs["spec_revision"]["revision_id"],
+        name="evidence-replay-author",
+    )
+    assert replay["idempotent_replay"] is True
+    assert replay["revision_id"] == result["revision_id"]
     stored = get_sdd_revision(database, revision_id=result["revision_id"])
     assert stored["evidence_binding_kind"] == "explicit_revision_link"
     assert stored["evidence_for_revision_id"] == inputs["spec_revision"]["revision_id"]
@@ -191,6 +198,7 @@ def test_trusted_evidence_review_requires_exact_specification_binding(tmp_path):
     unbound = _register_evidence(
         database, inputs, tmp_path=tmp_path, name="unbound-author",
     )
+    assert unbound["evidence_binding_kind"] == "unbound"
     approval = _request(database, item, unbound)
     reviewer_gate, reviewer_assertion = _identity(
         tmp_path, name="unbound-reviewer", subject="reviewer-1", role="reviewer",
