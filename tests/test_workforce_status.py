@@ -14,7 +14,8 @@ def test_workforce_status_keeps_all_live_execution_gates_closed():
     assert status["readiness"]["agent_invocation"]["status"] == "disabled"
     assert status["readiness"]["worker_execution"]["status"] == "disabled"
     assert status["readiness"]["tool_invocation"]["status"] == "disabled"
-    assert status["readiness"]["dependent_task_release"]["status"] == "blocked"
+    assert status["delegation_lifecycle"] == "append_only_evidence_gated"
+    assert status["readiness"]["dependent_task_release"]["status"] == "blocked_until_trusted_verifier"
     assert status["network_requests_performed"] is False
     assert status["processes_started"] is False
     assert status["dispatch_attempts_created"] is False
@@ -26,3 +27,4 @@ def test_workforce_status_cli_is_read_only(capsys):
 
     assert result["execution_enabled"] is False
     assert result["dispatch_contract_bridge"] == "contract_preparation_only"
+    assert result["delegation_lifecycle"] == "append_only_evidence_gated"
