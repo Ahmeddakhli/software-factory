@@ -12,7 +12,7 @@ import os
 import re
 from typing import Any, Callable
 from urllib.error import HTTPError, URLError
-from urllib.request import Request, urlopen
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from software_factory.models import ModelProviderDescriptor
 
@@ -22,6 +22,16 @@ _MAX_TASK_BYTES = 8 * 1024
 _MAX_SOURCE_BYTES = 32 * 1024
 _MAX_RESPONSE_BYTES = 256 * 1024
 _MAX_OUTPUT_BYTES = 64 * 1024
+
+
+class _RejectRedirects(HTTPRedirectHandler):
+    def redirect_request(self, request, response, code, message, headers, new_url):
+        return None
+
+
+def _open_without_redirects(request: Request, *, timeout: int):
+    """Never forward the Gemini API key through an HTTP redirect."""
+    return build_opener(_RejectRedirects()).open(request, timeout=timeout)
 
 
 class GeminiProviderError(RuntimeError):
@@ -38,7 +48,7 @@ class GeminiDeveloperApiAdapter:
         model: str = _DEFAULT_MODEL,
         api_key: str | None = None,
         timeout_seconds: int = 60,
-        opener: Callable[..., Any] = urlopen,
+        opener: Callable[..., Any] = _open_without_redirects,
     ) -> None:
         if not isinstance(descriptor, ModelProviderDescriptor) or descriptor.is_local:
             raise ValueError("Gemini adapter requires a remote ModelProviderDescriptor")
