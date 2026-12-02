@@ -406,9 +406,12 @@ def build_parser() -> argparse.ArgumentParser:
 
     sdd = commands.add_parser("sdd", help="Validate Factory-owned declarative SDD artifacts")
     sdd_commands = sdd.add_subparsers(dest="sdd_command", required=True)
-    sdd_validate = sdd_commands.add_parser("validate", help="Validate a specification or task DAG without dispatching it")
+    sdd_validate = sdd_commands.add_parser("validate", help="Validate linked Factory-owned SDD artifacts without dispatching them")
     sdd_validate.add_argument("--artifact-file", type=Path, required=True)
     sdd_validate.add_argument("--specification-file", type=Path)
+    sdd_validate.add_argument("--technical-plan-file", type=Path)
+    sdd_validate.add_argument("--task-dag-file", type=Path)
+    sdd_validate.add_argument("--decision-log-file", type=Path)
 
     model = commands.add_parser("model", help="Inspect or select a model route without invoking a provider")
     model_commands = model.add_subparsers(dest="model_command", required=True)
@@ -1031,7 +1034,23 @@ def main(argv: list[str] | None = None) -> int:
                 _load_json_object(args.specification_file)
                 if args.specification_file is not None else None
             )
-            result = validate_sdd_artifact(artifact, specification=specification)
+            technical_plan = (
+                _load_json_object(args.technical_plan_file)
+                if args.technical_plan_file is not None else None
+            )
+            task_dag = (
+                _load_json_object(args.task_dag_file)
+                if args.task_dag_file is not None else None
+            )
+            decision_log = (
+                _load_json_object(args.decision_log_file)
+                if args.decision_log_file is not None else None
+            )
+            result = validate_sdd_artifact(
+                artifact, specification=specification,
+                technical_plan=technical_plan, task_dag=task_dag,
+                decision_log=decision_log,
+            )
             print(json.dumps({
                 "valid": True,
                 "artifact_type": result["artifact_type"],
