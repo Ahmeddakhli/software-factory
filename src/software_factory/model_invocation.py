@@ -188,7 +188,7 @@ def invoke_resource_aware_model(
             "provider_id": selected.provider.provider_id,
             "model_id": selected.model_id,
             "route": route["route"],
-            "context_digest": context_request["context_digest"],
+            "context_digest": normalized_request["context_digest"],
             "adapter_digest": binding.adapter_digest,
             "approval_id": route.get("authorization", {}).get("approval_id"),
             "failure_type": type(error).__name__,
