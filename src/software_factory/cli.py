@@ -398,7 +398,7 @@ def build_parser() -> argparse.ArgumentParser:
     skill_verify.add_argument("--manifest", type=Path, required=True)
     skill_commands.add_parser("status", help="Show skill trust and execution defaults")
 
-    spec_kit = commands.add_parser("spec-kit", help="Inventory and preview pinned Spec Kit scaffolds without executing them")
+    spec_kit = commands.add_parser("spec-kit", help="Inventory, preview, and validate explicit mappings without importing them")
     spec_kit_commands = spec_kit.add_subparsers(dest="spec_kit_command", required=True)
     spec_kit_inventory = spec_kit_commands.add_parser("inventory", help="Create a read-only, digest-pinned scaffold inventory")
     spec_kit_inventory.add_argument("--root", type=Path, required=True)
