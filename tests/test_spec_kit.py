@@ -130,3 +130,16 @@ def test_inventory_rejects_symlinked_directories(tmp_path):
 
     with pytest.raises(SpecKitInventoryError, match="symlink directory"):
         inventory_scaffold(root)
+
+
+def test_inventory_verifier_detects_tampered_adoption_policy(tmp_path):
+    root = tmp_path / "fixture"
+    root.mkdir()
+    _scaffold(root)
+    manifest = inventory_scaffold(root)
+    manifest["adoption"] = "enabled"
+
+    report = verify_inventory(root, manifest)
+
+    assert report["valid"] is False
+    assert report["changed_fields"] == ["adoption"]
