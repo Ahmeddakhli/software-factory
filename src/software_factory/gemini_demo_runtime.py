@@ -20,6 +20,7 @@ from software_factory.artifacts import ArtifactStore, ArtifactError
 from software_factory.runtime import ExecutionResult, RuntimeNotQualified
 
 DEMO_PROJECT_ID = "gemini-demo"
+DEMO_WORKER_ID = "gemini-demo-worker"
 TARGET_RELATIVE = "examples/gemini_worker_demo/src/demo_app.py"
 TESTS_RELATIVE = "examples/gemini_worker_demo/tests"
 MAX_PATCH_BYTES = 64 * 1024
@@ -74,6 +75,13 @@ class ExperimentalGeminiDemoRuntime:
             raise ValueError("experimental Gemini runtime does not accept fixture IDs")
         if not isinstance(contract, dict) or contract.get("project_id") != DEMO_PROJECT_ID:
             raise ValueError("runtime accepts only the fixed gemini-demo project")
+        if (
+            contract.get("role") != "implementer"
+            or contract.get("worker_id") != DEMO_WORKER_ID
+            or not isinstance(contract.get("work_item_id"), str)
+            or "workspace" in contract
+        ):
+            raise ValueError("dispatch identity or workspace is outside the demo allowlist")
         capabilities = contract.get("capabilities")
         if not isinstance(capabilities, dict):
             raise ValueError("dispatch capabilities are required")
@@ -84,10 +92,12 @@ class ExperimentalGeminiDemoRuntime:
             or capabilities.get("deployment") != "none"
         ):
             raise ValueError("dispatch capabilities exceed the demo Worker policy")
-        filesystem = capabilities.get("filesystem", {})
-        if filesystem.get("write_paths") != [TARGET_RELATIVE]:
+        filesystem = capabilities.get("filesystem")
+        if not isinstance(filesystem, dict) or filesystem.get("write_paths") != [TARGET_RELATIVE]:
             raise ValueError("dispatch must allow writes to exactly the demo target")
-        process = capabilities.get("process", {})
+        process = capabilities.get("process")
+        if not isinstance(process, dict):
+            raise ValueError("dispatch process capabilities are required")
         expected_argv = [sys.executable, "-m", "pytest", "-q", TESTS_RELATIVE]
         if (
             process.get("allowed_argv") != [expected_argv]
