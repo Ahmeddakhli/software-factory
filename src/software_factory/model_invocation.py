@@ -21,7 +21,7 @@ from software_factory.inference import (
     TaskRequirements,
     resource_aware_route,
 )
-from software_factory.models import ModelEgressBroker, ModelProviderAdapter
+from software_factory.models import ModelEgressBroker, ModelProviderAdapter, validate_model_request
 from software_factory.db import session
 from software_factory.service import _append_event, _now
 
@@ -73,6 +73,16 @@ def invoke_resource_aware_model(
         raise ModelInvocationError("no qualified provider adapters are registered")
     if not callable(qualification_verifier) or not callable(adapter_qualification_verifier):
         raise ModelInvocationError("trusted model and adapter qualification verifiers are required")
+    try:
+        normalized_request = validate_model_request(context_request)
+    except (TypeError, ValueError) as error:
+        raise ModelInvocationError(f"model context request is invalid: {error}") from error
+    if (
+        normalized_request["data_classification"] != task.data_classification
+        or normalized_request["contains_source_code"] is not task.contains_source_code
+        or normalized_request["cost_cap_microusd"] != task.cost_cap_microusd
+    ):
+        raise ModelInvocationError("model context request does not match task privacy/source/cost requirements")
 
     # Verify adapter identity before resource routing can consume a remote approval.
     for candidate in candidates:
@@ -107,7 +117,7 @@ def invoke_resource_aware_model(
         task,
         candidates,
         qualification_verifier=qualification_verifier,
-        egress_request=context_request,
+        egress_request=normalized_request,
         broker=broker,
         database_path=str(database_path),
         remote_approval_id=remote_approval_id,
@@ -132,8 +142,8 @@ def invoke_resource_aware_model(
         "schema_version": 1,
         "model_id": selected.model_id,
         "task_type": task.task_type,
-        "context_digest": context_request["context_digest"],
-        "context_bundle": context_request["context_bundle"],
+        "context_digest": normalized_request["context_digest"],
+        "context_bundle": normalized_request["context_bundle"],
         "data_classification": task.data_classification,
         "contains_source_code": task.contains_source_code,
         "timeout_seconds": timeout_seconds,
@@ -151,7 +161,7 @@ def invoke_resource_aware_model(
             "provider_id": selected.provider.provider_id,
             "model_id": selected.model_id,
             "route": route["route"],
-            "context_digest": context_request["context_digest"],
+            "context_digest": normalized_request["context_digest"],
             "adapter_digest": binding.adapter_digest,
             "response_digest": response_digest,
             "finish_reason": normalized["finish_reason"],
