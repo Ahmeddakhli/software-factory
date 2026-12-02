@@ -81,4 +81,17 @@ The `parallelizable` field is descriptive planning metadata only. The existing C
 
 ## Deferred contracts
 
+The v1 role mapping is explicit and fail-closed:
+
+| SDD executor role | Workforce role |
+|---|---|
+| `analyst`, `planner` | `product_analyst` |
+| `architect` | `architect` |
+| `implementer` | `developer` |
+| `verifier` | `qa_engineer` |
+| `reviewer` | `code_reviewer` |
+| `security_reviewer` | `security_reviewer` |
+
+Roles without a declared mapping (including `human_owner`) cannot be bound to an executor delegation. The binding is declarative only; it cannot create or authorize a dispatch attempt.
+
 No additional artifact contracts are implemented beyond the seven listed above.
