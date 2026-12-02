@@ -93,3 +93,5 @@ See [AI Workforce Layer v1](docs/implementation/AI-WORKFORCE-V1.md) for the hybr
 See [ADR-0010](docs/architecture/adr/0010-immutable-workforce-delegations.md) and [ADR-0011](docs/architecture/adr/0011-workforce-dispatch-contract-bridge.md) for persistent delegation and dispatch contract boundaries.
 
 See [ADR-0012](docs/architecture/adr/0012-hybrid-executor-adapter-registry.md) for the explicit Agent/Worker/Tool adapter contract and registry boundary.
+
+See [ADR-0013](docs/architecture/adr/0013-workforce-context-role-mapping.md) for Workforce role-to-context mapping and digest binding.
