@@ -247,3 +247,41 @@ def test_agent_cannot_use_context_for_a_different_workforce_role(tmp_path):
         invoke(fixture, context=wrong_context)
 
     assert fixture["adapter"].calls == []
+
+
+
+def test_blocked_dependent_delegation_cannot_be_invoked(tmp_path):
+    fixture = build_ready_delegation(tmp_path)
+    blocked = next(
+        item for item in fixture["plan_record"]["delegations"]
+        if item["role_id"] == "developer"
+    )
+    with pytest.raises(WorkforceAgentInvocationError, match="prepared assignment"):
+        invoke_workforce_agent(
+            fixture["database"],
+            candidate=fixture["agent"],
+            plan_record=fixture["plan_record"],
+            delegation=blocked,
+            context_bundle=fixture["context"],
+            host=fixture["host"],
+            task=fixture["task"],
+            model_candidates=[fixture["model"]],
+            provider_adapters={fixture["provider"].provider_id: fixture["binding"]},
+            executor_qualification_verifier=lambda _claim: True,
+            model_qualification_verifier=lambda claim: claim["qualification_digest"] == MODEL_DIGEST,
+            adapter_qualification_verifier=lambda _claim: True,
+        )
+    assert fixture["adapter"].calls == []
+
+
+def test_agent_invocation_rejects_work_item_state_changed_after_plan_persistence(tmp_path):
+    fixture = build_ready_delegation(tmp_path)
+    service.transition_work_item(
+        fixture["database"],
+        work_item_id=fixture["plan_record"]["work_item_id"],
+        target_status="InProgress",
+        expected_version=fixture["plan_record"]["work_item_version"],
+    )
+    with pytest.raises(WorkforceAgentInvocationError, match="state or version changed"):
+        invoke(fixture)
+    assert fixture["adapter"].calls == []
