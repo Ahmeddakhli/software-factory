@@ -803,6 +803,14 @@ def validate_workforce_binding(
         task_id = item.get("task_id")
         if not isinstance(task_id, str) or not task_id.strip() or task_id in plan_task_by_id:
             raise SDDContractError("Workforce plan task IDs must be non-empty and unique")
+        role_id = item.get("role_id")
+        if not isinstance(role_id, str) or not role_id.strip():
+            raise SDDContractError("Workforce plan task role IDs must be non-empty strings")
+        dependencies = item.get("depends_on")
+        if not isinstance(dependencies, list) or any(
+            not isinstance(parent, str) or not parent.strip() for parent in dependencies
+        ) or len(dependencies) != len(set(dependencies)):
+            raise SDDContractError("Workforce plan task dependencies must be unique non-empty IDs")
         plan_task_by_id[task_id] = item
 
     delegations = _records(plan_record["delegations"], "workforce_plan.delegations", minimum=1)
@@ -815,6 +823,10 @@ def validate_workforce_binding(
             "task_digest", "task",
         }, where)
         _artifact_id(item["delegation_id"], f"{where}.delegation_id")
+        if not isinstance(item["task_id"], str) or not item["task_id"].strip():
+            raise SDDContractError(f"{where}.task_id must be a non-empty string")
+        if not isinstance(item["role_id"], str) or not item["role_id"].strip():
+            raise SDDContractError(f"{where}.role_id must be a non-empty string")
         if item["delegation_id"] in delegation_by_id:
             raise SDDContractError("duplicate Workforce delegation ID")
         if item["task_id"] in delegation_by_task:
@@ -862,6 +874,10 @@ def validate_workforce_binding(
             "sdd_task_id", "delegation_id", "delegation_task_id", "delegation_task_digest",
         }, where)
         _stable_id(item["sdd_task_id"], f"{where}.sdd_task_id", "TASK")
+        _artifact_id(item["delegation_id"], f"{where}.delegation_id")
+        _text(item["delegation_task_id"], f"{where}.delegation_task_id", 256)
+        if not isinstance(item["delegation_task_digest"], str) or not re.fullmatch(r"[0-9a-f]{64}", item["delegation_task_digest"]):
+            raise SDDContractError(f"{where}.delegation_task_digest must be a lowercase SHA-256 digest")
         if item["sdd_task_id"] in by_sdd_task:
             raise SDDContractError(f"duplicate SDD task binding: {item['sdd_task_id']}")
         delegation = delegation_by_id.get(item["delegation_id"])
