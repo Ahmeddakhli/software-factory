@@ -123,7 +123,6 @@ def test_gemini_adapter_rejects_unaccepted_terms_before_transport():
         {"model_id": "gemini-3.5-flash-lite"},
         request(model_id="other-model"),
         request(data_classification="confidential"),
-        request(contains_source_code=False),
         request(timeout_seconds=0),
         request(max_output_bytes=256 * 1024 + 1),
     ],
@@ -184,3 +183,18 @@ def test_redirect_handler_never_constructs_redirect_request():
         None, None, 302, "Found", {}, "https://attacker.example/collect"
     )
     assert redirected is None
+
+
+def test_gemini_adapter_rejects_source_code_when_provider_terms_disallow_it():
+    transport = FakeGeminiTransport(response())
+    adapter = GeminiTextModelAdapter(
+        descriptor=descriptor(supports_source_code=False),
+        model_id="gemini-3.5-flash-lite",
+        api_key="test-secret-key",
+        transport=transport,
+    )
+
+    with pytest.raises(GeminiTextAdapterError, match="source-code"):
+        adapter.invoke(request())
+
+    assert transport.calls == []
