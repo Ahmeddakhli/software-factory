@@ -723,7 +723,9 @@ def list_approvals(
             SELECT a.approval_id, a.work_item_id, a.action, a.subject_digest,
                    a.scope_json, a.status, a.expires_at, a.created_at, a.updated_at,
                    a.version, b.revision_id,
-                   rb.identity_kind AS reviewer_identity_kind,
+                   CASE WHEN b.revision_id IS NOT NULL
+                        THEN COALESCE(rb.identity_kind, 'caller_asserted')
+                        ELSE NULL END AS reviewer_identity_kind,
                    rb.subject_id AS reviewer_subject_id,
                    author.subject_id AS author_subject_id,
                    CASE WHEN rb.identity_kind = 'externally_attested'
@@ -749,6 +751,7 @@ def list_approvals(
     for row in rows:
         item = dict(row)
         item["scope"] = json.loads(item.pop("scope_json"))
+        item["trusted_review"] = bool(item["trusted_review"])
         result.append(item)
     return result
 
