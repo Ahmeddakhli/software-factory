@@ -257,7 +257,7 @@ def test_direct_supervisor_call_rejects_expired_lease_before_runtime(tmp_path, m
     runtime = RecordingRuntime()
     supervisor = RuntimeSupervisor(str(database), runtime)
 
-    with pytest.raises(ValueError, match="lease expired"):
+    with pytest.raises(ValueError, match="dispatch lease has expired"):
         supervisor.run_claimed_attempt(
             attempt_id=attempt["attempt_id"],
             worker_id="implementer-01",
