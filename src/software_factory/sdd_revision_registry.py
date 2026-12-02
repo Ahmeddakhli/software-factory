@@ -68,6 +68,14 @@ def _provenance(value: Mapping[str, Any] | None) -> dict[str, Any]:
     return result
 
 
+def _revision_identity_kind(database_path: str | Path, revision_id: str) -> str:
+    with session(database_path) as connection:
+        exists = connection.execute(
+            "SELECT 1 FROM sdd_revision_principal_bindings WHERE revision_id = ?", (revision_id,)
+        ).fetchone()
+    return "externally_attested" if exists else "caller_asserted"
+
+
 def register_sdd_revision(
     database_path: str | Path,
     artifact: Mapping[str, Any],
@@ -146,6 +154,7 @@ def register_sdd_revision(
                 "revision_id": existing_digest["revision_id"],
                 "revision_number": existing_digest["revision_number"],
                 "artifact_digest": artifact_digest,
+                "actor_identity_kind": _revision_identity_kind(database_path, existing_digest["revision_id"]),
                 "idempotent_replay": True,
                 "approval_performed": False,
                 "dispatch_performed": False,
@@ -233,12 +242,20 @@ def list_sdd_revisions(
             """SELECT revision_id, project_id, work_item_id, work_item_version,
                       artifact_type, artifact_id, schema_version, revision_number,
                       artifact_digest, previous_revision_digest, actor_id, actor_role,
-                      actor_identity_kind, created_at
+                      actor_identity_kind, created_at,
+                      EXISTS(SELECT 1 FROM sdd_revision_principal_bindings p
+                             WHERE p.revision_id = sdd_artifact_revisions.revision_id)
+                          AS has_attested_author
                FROM sdd_artifact_revisions WHERE """ + " AND ".join(clauses) +
             " ORDER BY artifact_type, artifact_id, revision_number",
             values,
         ).fetchall()
-    return [dict(row) for row in rows]
+    result = []
+    for row in rows:
+        item = dict(row)
+        item["actor_identity_kind"] = "externally_attested" if item.pop("has_attested_author") else "caller_asserted"
+        result.append(item)
+    return result
 
 
 def get_sdd_revision(database_path: str | Path, *, revision_id: str) -> dict[str, Any]:
@@ -246,11 +263,22 @@ def get_sdd_revision(database_path: str | Path, *, revision_id: str) -> dict[str
     revision_id = _bounded_text(revision_id, "revision_id", 64)
     with session(database_path) as connection:
         row = connection.execute(
-            "SELECT * FROM sdd_artifact_revisions WHERE revision_id = ?", (revision_id,)
+            """SELECT r.*, p.issuer AS identity_issuer, p.subject_id AS identity_subject_id,
+                      p.roles_json AS identity_roles_json, p.authn_context AS identity_authn_context,
+                      p.assurance_level AS identity_assurance_level, p.signer_id AS identity_signer_id,
+                      p.claims_digest AS identity_claims_digest
+               FROM sdd_artifact_revisions r
+               LEFT JOIN sdd_revision_principal_bindings p ON p.revision_id = r.revision_id
+               WHERE r.revision_id = ?""", (revision_id,)
         ).fetchone()
     if row is None:
         raise SDDRevisionError(f"Unknown SDD revision: {revision_id}")
     result = dict(row)
+    result["actor_identity_kind"] = "externally_attested" if result.get("identity_subject_id") else "caller_asserted"
+    if result.get("identity_roles_json") is not None:
+        result["identity_roles"] = json.loads(result.pop("identity_roles_json"))
+    else:
+        result.pop("identity_roles_json", None)
     try:
         result["artifact"] = json.loads(result.pop("content_json"))
         result["provenance"] = json.loads(result.pop("provenance_json"))
