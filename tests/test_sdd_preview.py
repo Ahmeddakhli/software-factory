@@ -150,7 +150,8 @@ def test_sdd_preview_refuses_wal_sidecar_without_opening_database(tmp_path):
     assert database.stat().st_mtime_ns == before
 
 
-def test_sdd_preview_cli_is_read_only_and_reports_artifact_links(tmp_path, capsys):
+def test_sdd_preview_cli_is_read_only_and_reports_artifact_links(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
     database = tmp_path / "factory.sqlite3"
     service.initialize(database)
     service.register_project(
