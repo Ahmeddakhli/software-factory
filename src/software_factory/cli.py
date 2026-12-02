@@ -21,6 +21,7 @@ from software_factory.workforce import list_roles, plan_workforce
 from software_factory.workforce_persistence import (
     get_workforce_plan, list_workforce_plans, persist_workforce_plan,
 )
+from software_factory.workforce_dispatch import prepare_dispatch_contract
 from software_factory.context import build_context, context_builder_status
 from software_factory.skills import skill_status, verify_inventory, write_inventory
 from software_factory.aca_sandbox_plan import TIERS, SandboxCostRates, build_aca_sandbox_plan, validate_aca_sandbox_plan
@@ -501,6 +502,8 @@ def build_parser() -> argparse.ArgumentParser:
     workforce_list.add_argument("--work-item", help="Filter by registered WorkItem ID")
     workforce_show = workforce_commands.add_parser("show", help="Show one persisted Workforce plan and its delegations")
     workforce_show.add_argument("--plan-id", required=True)
+    workforce_dispatch = workforce_commands.add_parser("dispatch-contract", help="Prepare a validated dispatch contract without creating an attempt")
+    workforce_dispatch.add_argument("--file", type=Path, required=True)
     return parser
 
 
@@ -537,6 +540,30 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.command == "workforce" and args.workforce_command == "show":
             print(json.dumps(get_workforce_plan(args.db, plan_id=args.plan_id), ensure_ascii=False, indent=2))
+            return 0
+
+        if args.command == "workforce" and args.workforce_command == "dispatch-contract":
+            request = _load_json_object(args.file)
+            required = {
+                "plan_id", "delegation_id", "worker_id", "dispatch_id", "attempt_id",
+                "policy_digest", "approval_ids", "created_at", "expires_at",
+                "capabilities", "limits",
+            }
+            allowed = required | {"workspace"}
+            if not required.issubset(request) or set(request) - allowed:
+                raise ValueError("dispatch-contract file has missing or unknown fields")
+            record = get_workforce_plan(args.db, plan_id=request["plan_id"])
+            delegation = next(
+                (item for item in record["delegations"] if item["delegation_id"] == request["delegation_id"]),
+                None,
+            )
+            if delegation is None:
+                raise ValueError("delegation_id does not belong to plan_id")
+            arguments = {key: request[key] for key in required if key != "plan_id" and key != "delegation_id"}
+            if "workspace" in request:
+                arguments["workspace"] = request["workspace"]
+            contract = prepare_dispatch_contract(record, delegation, **arguments)
+            print(json.dumps(contract, ensure_ascii=False, indent=2))
             return 0
 
         if args.command == "init":
