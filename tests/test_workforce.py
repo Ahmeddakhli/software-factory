@@ -102,7 +102,7 @@ def test_qualified_candidates_are_assigned_by_role_and_reviewer_is_independent()
         "code_reviewer": "reviewer-1",
     }
     assert plan["team_fully_staffed"] is True
-    assert plan["execution_ready"] is True
+    assert plan["execution_ready"] is False\n    assert plan["staffing_complete"] is True
     assert plan["execution_enabled"] is False
 
 
