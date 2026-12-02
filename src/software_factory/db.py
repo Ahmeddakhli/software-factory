@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator
 
-SCHEMA_VERSION = 12
+SCHEMA_VERSION = 13
 
 _MIGRATIONS = {
     1: """
@@ -543,6 +543,28 @@ _MIGRATIONS = {
     CREATE TRIGGER sdd_revision_approval_bindings_no_delete
     BEFORE DELETE ON sdd_revision_approval_bindings
     BEGIN SELECT RAISE(ABORT, 'SDD revision approval bindings are append-only'); END;
+    """,
+    13: """
+    CREATE TABLE sdd_revision_principal_bindings (
+        revision_id TEXT PRIMARY KEY REFERENCES sdd_artifact_revisions(revision_id),
+        issuer TEXT NOT NULL, subject_id TEXT NOT NULL,
+        roles_json TEXT NOT NULL CHECK (json_valid(roles_json)),
+        authn_context TEXT NOT NULL,
+        assurance_level TEXT NOT NULL CHECK (assurance_level IN ('low', 'substantial', 'high')),
+        signer_id TEXT NOT NULL, claims_digest TEXT NOT NULL CHECK (length(claims_digest) = 64),
+        created_at TEXT NOT NULL,
+        CHECK (length(issuer) BETWEEN 1 AND 256),
+        CHECK (length(subject_id) BETWEEN 1 AND 256)
+    );
+    CREATE INDEX idx_sdd_revision_principal_subject ON sdd_revision_principal_bindings(issuer, subject_id, created_at);
+    CREATE TRIGGER sdd_revision_principal_binding_validate
+    BEFORE INSERT ON sdd_revision_principal_bindings
+    WHEN NOT EXISTS (SELECT 1 FROM sdd_artifact_revisions r WHERE r.revision_id = NEW.revision_id AND r.actor_id = NEW.subject_id)
+    BEGIN SELECT RAISE(ABORT, 'attested revision author must match the recorded actor'); END;
+    CREATE TRIGGER sdd_revision_principal_bindings_no_update BEFORE UPDATE ON sdd_revision_principal_bindings
+    BEGIN SELECT RAISE(ABORT, 'SDD revision principal bindings are append-only'); END;
+    CREATE TRIGGER sdd_revision_principal_bindings_no_delete BEFORE DELETE ON sdd_revision_principal_bindings
+    BEGIN SELECT RAISE(ABORT, 'SDD revision principal bindings are append-only'); END;
     """,
 }
 
