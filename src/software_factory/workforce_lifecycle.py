@@ -16,6 +16,7 @@ from typing import Any
 from software_factory.db import session
 from software_factory.dispatch import validate_dispatch_contract
 from software_factory.service import _append_event, _now
+from software_factory.verification import TrustedVerificationAdapter, VerificationNotQualified
 
 _ROLE_TO_DISPATCH_ROLE = {
     "product_analyst": "planner",
@@ -177,7 +178,14 @@ def record_delegation_completion(
     delegation_id: str,
     verification_id: str,
 ) -> dict[str, Any]:
-    """Record completion only when the bound attempt has trusted passing evidence."""
+    """Record completion only after the Factory's trusted verifier is qualified."""
+    try:
+        TrustedVerificationAdapter().assert_qualified()
+    except VerificationNotQualified as error:
+        raise WorkforceLifecycleError(
+            "delegation completion is disabled until the trusted verification adapter is qualified"
+        ) from error
+
     with session(database_path) as connection:
         connection.execute("BEGIN IMMEDIATE")
         delegation = connection.execute(
