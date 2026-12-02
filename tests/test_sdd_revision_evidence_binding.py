@@ -7,7 +7,6 @@ import pytest
 
 from software_factory import service
 from software_factory.db import connect
-from software_factory.principal_attestation import TrustedPrincipalAttestationGate
 from software_factory.sdd_contracts import (
     analysis_report,
     evidence,
@@ -58,10 +57,6 @@ def _register_inputs(database, item, tmp_path):
     )
     dag = task_dag()
     dag["work_item_id"] = item["work_item_id"]
-    dag_revision = register_sdd_revision(
-        database, dag, actor_id="planner-1", actor_role="planner",
-        specification=spec,
-    )
     report = analysis_report()
     report["work_item_id"] = item["work_item_id"]
     report_revision = register_sdd_revision(
@@ -73,7 +68,7 @@ def _register_inputs(database, item, tmp_path):
     return {
         "spec": spec, "spec_revision": spec_revision,
         "plan": plan, "plan_revision": plan_revision,
-        "dag": dag, "dag_revision": dag_revision,
+        "dag": dag,
         "report": report, "report_revision": report_revision,
         "evidence": item_evidence,
         "author_gate": author_gate, "author_assertion": author_assertion,
@@ -154,7 +149,7 @@ def test_evidence_binding_rejects_wrong_target_and_cannot_be_rebound(tmp_path):
     with pytest.raises(SDDRevisionError, match="exact project, WorkItem, and artifact ID"):
         _register_evidence(
             database, inputs, tmp_path=tmp_path,
-            evidence_for_revision_id=inputs["dag_revision"]["revision_id"],
+            evidence_for_revision_id=inputs["plan_revision"]["revision_id"],
             name="wrong-target-author",
         )
 
