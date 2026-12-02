@@ -10,6 +10,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from software_factory import service
 from software_factory.context import build_context
+from software_factory.db import session
 from software_factory.gemini_text_adapter import GeminiTextModelAdapter
 from software_factory.inference import HostResources, ModelCandidate, TaskRequirements
 from software_factory.model_invocation import (
@@ -239,7 +240,7 @@ def test_gemini_adapter_runs_through_signed_model_gateway_and_exact_remote_appro
     assert "test-only-api-key" not in transport.calls[0]["url"]
     assert transport.calls[0]["timeout_seconds"] == 60
     assert transport.calls[0]["max_response_bytes"] == 1024 * 1024
-    with service.db.session(database) as connection:
+    with session(database) as connection:
         stored = connection.execute(
             "SELECT status FROM approvals WHERE approval_id = ?",
             (approval["approval_id"],),
