@@ -89,3 +89,5 @@ See [ACA Sandbox pilot plan](docs/implementation/ACA-SANDBOX-PILOT-PLAN.md) for 
 See [ACA G-A evidence canary](docs/implementation/ACA-GA-CANARY.md) for the explicitly authorized, spend-gated, one-shot Azure isolation evidence run.
 
 See [AI Workforce Layer v1](docs/implementation/AI-WORKFORCE-V1.md) for the hybrid team model, graduated autonomy, planning contract, and execution boundaries. See the [AI Workforce architecture specification](docs/architecture/AI-WORKFORCE-V1-SPEC.md) and [ADR-0009](docs/architecture/adr/0009-hybrid-ai-workforce-graduated-autonomy.md) for the evidence review and design decision.
+
+See [ADR-0010](docs/architecture/adr/0010-immutable-workforce-delegations.md) and [ADR-0011](docs/architecture/adr/0011-workforce-dispatch-contract-bridge.md) for persistent delegation and dispatch contract boundaries.
