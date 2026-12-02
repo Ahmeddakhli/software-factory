@@ -19,44 +19,7 @@ from software_factory.principal_attestation import (
     principal_attestation_signing_payload,
 )
 from software_factory.sdd_revision_registry import register_sdd_revision
-
-
-def _setup(database):
-    service.initialize(database)
-    service.register_project(
-        database, project_id="review-demo", name="Review demo",
-        repository="owner/review-demo",
-    )
-    item = service.create_work_item(
-        database, project_id="review-demo", title="Review target",
-        description="An SDD revision approval target.",
-        acceptance_criteria=["Approval binds one exact revision"],
-    )
-    return item
-
-
-def _spec(work_item_id, *, title="Attested review specification"):
-    return {
-        "schema_version": 1, "artifact_type": "specification",
-        "artifact_id": "review.spec", "project_id": "review-demo",
-        "work_item_id": work_item_id, "title": title,
-        "problem_statement": "A bounded review problem.",
-        "goals": ["Review a specific immutable revision."], "non_goals": [],
-        "requirements": [{
-            "id": "REQ-001", "statement": "A review targets one revision.",
-            "kind": "functional", "priority": "P1",
-        }],
-        "acceptance_criteria": [{
-            "id": "AC-001", "requirement_ids": ["REQ-001"],
-            "given": "An immutable revision exists.", "when": "It is reviewed.",
-            "then": "The decision is bound to its digest.", "verification_method": "Unit test",
-        }],
-        "success_criteria": [{
-            "id": "SC-001", "metric": "Revision binding",
-            "target": "Exact digest", "measurement": "Approval record",
-        }],
-        "assumptions": [], "dependencies": [], "unresolved_questions": [],
-    }
+from test_sdd_revision_approval import _setup, _spec, _request
 
 
 def _identity(tmp_path, *, name, subject, role):
@@ -108,26 +71,6 @@ def _attested_revision(database, item, tmp_path, *, author_id="author-1", title=
         principal_attestation=assertion, principal_gate=gate,
     )
     return revision
-
-
-def _request(database, item, revision):
-    scope = {
-        "project_id": "review-demo",
-        "work_item_id": item["work_item_id"],
-        "revision_id": revision["revision_id"],
-        "artifact_type": revision["artifact_type"],
-        "artifact_id": revision["artifact_id"],
-        "revision_number": str(revision["revision_number"]),
-    }
-    return service.request_approval(
-        database,
-        work_item_id=item["work_item_id"],
-        action="sdd.artifact.approve",
-        subject_digest=revision["artifact_digest"],
-        scope=scope,
-        ttl_seconds=600,
-        sdd_revision_id=revision["revision_id"],
-    )
 
 
 def test_independent_attested_reviewer_is_bound_to_exact_approval_decision(tmp_path):
