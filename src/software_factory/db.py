@@ -394,7 +394,7 @@ _MIGRATIONS = {
     CREATE TRIGGER workforce_delegations_no_delete
     BEFORE DELETE ON workforce_delegations
     BEGIN SELECT RAISE(ABORT, 'workforce delegations are immutable'); END;
-    """,,
+    """,
     10: """
     CREATE TABLE workforce_delegation_events (
         event_id TEXT PRIMARY KEY,
