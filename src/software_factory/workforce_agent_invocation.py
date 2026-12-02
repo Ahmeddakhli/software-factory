@@ -25,6 +25,7 @@ from software_factory.model_invocation import (
 )
 from software_factory.service import _append_event, _now
 from software_factory.workforce import ExecutorCandidate, ROLE_REGISTRY
+from software_factory.workforce_persistence import get_workforce_plan
 
 
 class WorkforceAgentInvocationError(ValueError):
@@ -63,10 +64,42 @@ def invoke_workforce_agent(
     max_output_bytes: int = 256 * 1024,
 ) -> dict[str, Any]:
     """Invoke one prepared Agent delegation through the existing model gateway."""
+    if not isinstance(plan_record, dict) or not isinstance(delegation, dict):
+        raise WorkforceAgentInvocationError("persisted plan and delegation identifiers are required")
+    plan_id_hint = plan_record.get("plan_id")
+    delegation_id_hint = delegation.get("delegation_id")
+    if not isinstance(plan_id_hint, str) or not isinstance(delegation_id_hint, str):
+        raise WorkforceAgentInvocationError("persisted plan and delegation identifiers are invalid")
+    try:
+        persisted_plan = get_workforce_plan(database_path, plan_id=plan_id_hint)
+    except ValueError as error:
+        raise WorkforceAgentInvocationError("persisted Workforce plan could not be loaded") from error
+    persisted_delegation = next(
+        (
+            item for item in persisted_plan["delegations"]
+            if item.get("delegation_id") == delegation_id_hint
+        ),
+        None,
+    )
+    if persisted_delegation is None:
+        raise WorkforceAgentInvocationError("delegation does not belong to the persisted plan")
+    with session(database_path) as connection:
+        work_item = connection.execute(
+            "SELECT project_id, status, version FROM work_items WHERE work_item_id = ?",
+            (persisted_plan["work_item_id"],),
+        ).fetchone()
+    if (
+        work_item is None
+        or work_item["project_id"] != persisted_plan["project_id"]
+        or work_item["status"] not in {"Planned", "Ready"}
+        or work_item["version"] != persisted_plan["work_item_version"]
+    ):
+        raise WorkforceAgentInvocationError("WorkItem state or version changed after Workforce plan persistence")
+
     prepared = _prepare_agent_invocation(
         candidate=candidate,
-        plan_record=plan_record,
-        delegation=delegation,
+        plan_record=persisted_plan,
+        delegation=persisted_delegation,
         context_bundle=context_bundle,
         task=task,
         estimated_cost_microusd=estimated_cost_microusd,
@@ -171,6 +204,17 @@ def _prepare_agent_invocation(
         or plan.get("work_item_id") != plan_record.get("work_item_id")
     ):
         raise WorkforceAgentInvocationError("persisted Workforce plan schema or execution boundary is invalid")
+    unsigned_plan = dict(plan)
+    stored_plan_digest = unsigned_plan.pop("plan_digest", None)
+    canonical_plan = json.dumps(
+        unsigned_plan, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+    ).encode("utf-8")
+    if (
+        not isinstance(stored_plan_digest, str)
+        or hashlib.sha256(canonical_plan).hexdigest() != stored_plan_digest
+        or stored_plan_digest != plan_record.get("plan_digest")
+    ):
+        raise WorkforceAgentInvocationError("persisted Workforce plan digest is invalid")
 
     delegation_id = delegation.get("delegation_id")
     if (
