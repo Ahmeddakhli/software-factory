@@ -405,6 +405,12 @@ def build_parser() -> argparse.ArgumentParser:
     spec_kit_verify.add_argument("--root", type=Path, required=True)
     spec_kit_verify.add_argument("--manifest", type=Path, required=True)
 
+    spec_kit_preview = spec_kit_commands.add_parser("preview", help="Preview Spec Kit feature artifacts for manual Factory mapping")
+    spec_kit_preview.add_argument("--root", type=Path, required=True)
+    spec_kit_preview.add_argument("--feature-dir", required=True)
+    spec_kit_preview.add_argument("--source-version", default="1.4.5")
+    spec_kit_preview.add_argument("--source-commit", default="6ba8beefff8d6408cadd62038e92d459093e33a8")
+
     sdd = commands.add_parser("sdd", help="Validate Factory-owned declarative SDD artifacts")
     sdd_commands = sdd.add_subparsers(dest="sdd_command", required=True)
     sdd_validate = sdd_commands.add_parser("validate", help="Validate linked Factory-owned SDD artifacts without dispatching them")
