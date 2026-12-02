@@ -177,9 +177,9 @@ def test_workforce_binding_rejects_role_or_digest_mismatch(tmp_path):
     bundle = sdd_bundle(item)
     _, _, binding = create_binding(database, item, bundle)
 
-    binding["bindings"][0]["delegation_id"], binding["bindings"][1]["delegation_id"] = (
-        binding["bindings"][1]["delegation_id"], binding["bindings"][0]["delegation_id"]
-    )
+    first, second = binding["bindings"][0], binding["bindings"][1]
+    for field in ("delegation_id", "delegation_task_id", "delegation_task_digest"):
+        first[field], second[field] = second[field], first[field]
     with pytest.raises(ValueError, match="executor role does not match"):
         preview_sdd_bundle(database, **bundle, workforce_binding=binding)
 
