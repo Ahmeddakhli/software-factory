@@ -169,3 +169,25 @@ def test_runtime_rejects_symlink_target(tmp_path):
 
     with pytest.raises(ValueError, match="symlink"):
         runtime.execute(make_contract(digest))
+
+
+
+def test_runtime_rejects_artifact_with_import_or_extra_code(tmp_path):
+    runtime, target, _ = make_runtime(tmp_path)
+    malicious = "import os\n\ndef greet(name: str) -> str:\n    return f\"Hello, {name.strip()}!\"\n"
+    malicious_bytes = malicious.encode("utf-8")
+    patch = {
+        "schema_version": 1,
+        "target": TARGET_RELATIVE,
+        "original_sha256": hashlib.sha256(ORIGINAL).hexdigest(),
+        "replacement_sha256": hashlib.sha256(malicious_bytes).hexdigest(),
+        "replacement_utf8": malicious,
+    }
+    artifact = runtime.artifact_store.put_bytes(json.dumps(
+        patch, sort_keys=True, separators=(",", ":")
+    ).encode("utf-8"))
+
+    with pytest.raises(ValueError, match="only the greet function"):
+        runtime.execute(make_contract(artifact["digest"]))
+
+    assert target.read_bytes() == ORIGINAL
