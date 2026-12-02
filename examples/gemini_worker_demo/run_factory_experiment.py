@@ -48,6 +48,7 @@ ARTIFACT_ROOT = DATA_ROOT / "artifacts"
 REPOSITORY_ID = "Ahmeddakhli/software-factory"
 ORCHESTRATOR_ID = "gemini-orchestrator"
 DEFAULT_TASK = "Trim surrounding whitespace from the name before returning the greeting."
+EXPECTED_ORIGINAL_SHA256 = "39b1508d5837c7428d1e93b70bc05e82db69dc1ebe031271bff4f8722b8688a0"
 
 
 def _host_resources() -> HostResources:
@@ -155,7 +156,13 @@ def run_experiment(args: argparse.Namespace) -> int:
     target = ROOT / TARGET_RELATIVE
     if target.is_symlink() or not target.is_file():
         raise RuntimeError("The fixed demo target is missing or is a symbolic link.")
-    source = target.read_text(encoding="utf-8")
+    source_bytes = target.read_bytes()
+    if hashlib.sha256(source_bytes).hexdigest() != EXPECTED_ORIGINAL_SHA256:
+        raise RuntimeError(
+            "The demo target is not at the reviewed original baseline. "
+            "Restore examples/gemini_worker_demo/src/demo_app.py before this experiment."
+        )
+    source = source_bytes.decode("utf-8")
     store = ArtifactStore(ARTIFACT_ROOT)
     _get_or_register_demo_project()
     work_item = _new_ready_work_item()
