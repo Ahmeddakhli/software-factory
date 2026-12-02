@@ -554,6 +554,22 @@ def test_cli_json_file_helpers_reject_traversal_and_symlinks(tmp_path, monkeypat
         cli._write_new_json_file(link, {"safe": True})
 
 
+def test_cli_output_path_rejects_symlinked_parent_before_creating_directories(tmp_path, monkeypatch):
+    import pytest
+    import software_factory.cli as cli
+
+    monkeypatch.chdir(tmp_path)
+    outside = tmp_path.parent / "outside-output"
+    outside.mkdir()
+    link = tmp_path / "linked-dir"
+    link.symlink_to(outside, target_is_directory=True)
+
+    with pytest.raises(ValueError, match="symbolic links"):
+        cli._prepare_new_cli_output_path(Path("linked-dir/nested/report.json"))
+
+    assert not (outside / "nested").exists()
+
+
 def test_cli_json_file_helpers_allow_only_new_files_inside_working_directory(tmp_path, monkeypatch):
     import json
     import software_factory.cli as cli
