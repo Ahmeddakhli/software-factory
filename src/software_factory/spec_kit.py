@@ -95,8 +95,10 @@ def inventory_scaffold(
                         raise SpecKitInventoryError(f"scaffold file exceeds max_file_bytes: {relative}")
                     while chunk := stream.read(64 * 1024):
                         size += len(chunk)
-                        if size > max_file_bytes or total_bytes + size > max_total_bytes:
-                            raise SpecKitInventoryError(f"scaffold exceeds configured byte limits: {relative}")
+                        if size > max_file_bytes:
+                            raise SpecKitInventoryError(f"scaffold file exceeds max_file_bytes: {relative}")
+                        if total_bytes + size > max_total_bytes:
+                            raise SpecKitInventoryError("scaffold exceeds max_total_bytes")
                         digest.update(chunk)
             except OSError as error:
                 raise SpecKitInventoryError(f"cannot safely read scaffold file: {relative}") from error
