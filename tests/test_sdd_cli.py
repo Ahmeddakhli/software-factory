@@ -35,7 +35,7 @@ def test_sdd_cli_validates_specification_without_execution(tmp_path, monkeypatch
     }
 
 
-def test_sdd_cli_requires_specification_for_task_dag(tmp_path, monkeypatch):
+def test_sdd_cli_requires_specification_for_task_dag(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
     artifact = tmp_path / "task-dag.json"
     artifact.write_text(json.dumps({
@@ -44,9 +44,5 @@ def test_sdd_cli_requires_specification_for_task_dag(tmp_path, monkeypatch):
         "specification_id": "demo.spec.v1", "tasks": [],
     }), encoding="utf-8")
 
-    try:
-        main(["sdd", "validate", "--artifact-file", "task-dag.json"])
-    except ValueError as error:
-        assert "requires its specification" in str(error)
-    else:
-        raise AssertionError("task DAG without specification must be rejected")
+    assert main(["sdd", "validate", "--artifact-file", "task-dag.json"]) == 2
+    assert "requires its specification" in capsys.readouterr().err
