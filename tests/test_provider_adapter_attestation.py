@@ -172,3 +172,17 @@ def test_missing_or_extra_claim_fields_fail_closed(tmp_path):
     assert verifier({}) is False
     extra = claim(extra_field="not-allowed")
     assert verifier(extra) is False
+
+
+def test_invalid_ed25519_signature_is_rejected_even_with_recomputed_manifest_digest(tmp_path):
+    manifest_path, trust_store, fingerprint, manifest = make_signed_manifest(tmp_path)
+    manifest["attestation"]["signature"] = base64.b64encode(b"x" * 64).decode()
+    manifest["attestation"]["signature_digest"] = hashlib.sha256(b"x" * 64).hexdigest()
+    unsigned = dict(manifest)
+    unsigned.pop("report_digest")
+    manifest["report_digest"] = hashlib.sha256(canonical(unsigned)).hexdigest()
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    manifest_path.chmod(0o600)
+    verifier = gate(manifest_path, trust_store, fingerprint)
+
+    assert verifier(claim()) is False
