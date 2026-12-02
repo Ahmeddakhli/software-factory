@@ -1,0 +1,258 @@
+"""Append-only, digest-chained revisions for Factory-owned SDD artifacts.
+
+Revision registration stores validated artifact content in the local Factory
+database. It records metadata only in the shared event stream and never approves,
+dispatches, or executes an artifact.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import uuid
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Any
+
+from software_factory.db import session
+from software_factory.sdd_contracts import validate_sdd_artifact
+from software_factory.service import _append_event, _now
+
+_MAX_CONTENT_BYTES = 256 * 1024
+_MAX_PROVENANCE_BYTES = 8 * 1024
+_DIGEST = re.compile(r"^[0-9a-f]{64}$")
+_ARTIFACT_TYPES = {
+    "specification", "technical_plan", "task_dag", "decision_log",
+    "analysis_report", "verification_evidence", "workforce_binding",
+}
+
+
+class SDDRevisionError(ValueError):
+    """Raised when an SDD revision cannot be safely registered or verified."""
+
+
+def _canonical(value: Any) -> str:
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
+
+
+def _digest(value: str) -> str:
+    return hashlib.sha256(value.encode("utf-8")).hexdigest()
+
+
+def _bounded_text(value: Any, field: str, maximum: int) -> str:
+    if not isinstance(value, str) or not value.strip() or len(value) > maximum:
+        raise SDDRevisionError(f"{field} must be a non-empty string of at most {maximum} characters")
+    return value.strip()
+
+
+def _provenance(value: Mapping[str, Any] | None) -> dict[str, Any]:
+    if value is None:
+        return {}
+    if not isinstance(value, Mapping) or not all(isinstance(key, str) for key in value):
+        raise SDDRevisionError("provenance must be an object")
+    allowed = {"source_kind", "source_ref", "source_digest"}
+    if set(value) - allowed:
+        raise SDDRevisionError("provenance contains unsupported fields")
+    result = dict(value)
+    if "source_kind" in result:
+        result["source_kind"] = _bounded_text(result["source_kind"], "provenance.source_kind", 64)
+    if "source_ref" in result:
+        result["source_ref"] = _bounded_text(result["source_ref"], "provenance.source_ref", 512)
+    if "source_digest" in result and (
+        not isinstance(result["source_digest"], str) or not _DIGEST.fullmatch(result["source_digest"])
+    ):
+        raise SDDRevisionError("provenance.source_digest must be a lowercase SHA-256 digest")
+    if len(_canonical(result).encode("utf-8")) > _MAX_PROVENANCE_BYTES:
+        raise SDDRevisionError("provenance exceeds the size limit")
+    return result
+
+
+def register_sdd_revision(
+    database_path: str | Path,
+    artifact: Mapping[str, Any],
+    *,
+    actor_id: str,
+    actor_role: str,
+    provenance: Mapping[str, Any] | None = None,
+    specification: Mapping[str, Any] | None = None,
+    technical_plan: Mapping[str, Any] | None = None,
+    task_dag: Mapping[str, Any] | None = None,
+    decision_log: Mapping[str, Any] | None = None,
+    analysis_report: Mapping[str, Any] | None = None,
+    workforce_plan: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Validate and append one immutable revision against the current WorkItem version."""
+    if not isinstance(artifact, Mapping):
+        raise SDDRevisionError("artifact must be an object")
+    try:
+        normalized = validate_sdd_artifact(
+            artifact, specification=specification, technical_plan=technical_plan,
+            task_dag=task_dag, decision_log=decision_log,
+            analysis_report=analysis_report, workforce_plan=workforce_plan,
+        )
+    except (TypeError, ValueError) as error:
+        raise SDDRevisionError(f"artifact validation failed: {error}") from error
+
+    artifact_type = normalized.get("artifact_type")
+    if artifact_type not in _ARTIFACT_TYPES:
+        raise SDDRevisionError("unsupported artifact type")
+    artifact_id = _bounded_text(normalized.get("artifact_id"), "artifact_id", 128)
+    project_id = _bounded_text(normalized.get("project_id"), "project_id", 128)
+    work_item_id = _bounded_text(normalized.get("work_item_id"), "work_item_id", 128)
+    actor_id = _bounded_text(actor_id, "actor_id", 128)
+    actor_role = _bounded_text(actor_role, "actor_role", 64)
+    provenance_value = _provenance(provenance)
+    content_json = _canonical(normalized)
+    if len(content_json.encode("utf-8")) > _MAX_CONTENT_BYTES:
+        raise SDDRevisionError("artifact exceeds the 256 KiB revision limit")
+    artifact_digest = _digest(content_json)
+
+    with session(database_path) as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        item = connection.execute(
+            "SELECT project_id, version FROM work_items WHERE work_item_id = ?",
+            (work_item_id,),
+        ).fetchone()
+        if item is None:
+            raise SDDRevisionError("WorkItem is not registered in this Factory")
+        if item["project_id"] != project_id:
+            raise SDDRevisionError("artifact project_id does not match the registered WorkItem")
+
+        latest = connection.execute(
+            """SELECT revision_number, artifact_digest FROM sdd_artifact_revisions
+               WHERE work_item_id = ? AND artifact_type = ? AND artifact_id = ?
+               ORDER BY revision_number DESC LIMIT 1""",
+            (work_item_id, artifact_type, artifact_id),
+        ).fetchone()
+        if latest is not None and latest["artifact_digest"] == artifact_digest:
+            return {
+                "revision_id": connection.execute(
+                    """SELECT revision_id FROM sdd_artifact_revisions
+                       WHERE work_item_id = ? AND artifact_type = ? AND artifact_id = ?
+                         AND artifact_digest = ?""",
+                    (work_item_id, artifact_type, artifact_id, artifact_digest),
+                ).fetchone()["revision_id"],
+                "revision_number": latest["revision_number"],
+                "artifact_digest": artifact_digest,
+                "idempotent_replay": True,
+                "approval_performed": False,
+                "dispatch_performed": False,
+                "execution_performed": False,
+            }
+
+        revision_number = 1 if latest is None else latest["revision_number"] + 1
+        previous_digest = None if latest is None else latest["artifact_digest"]
+        revision_id = str(uuid.uuid4())
+        created_at = _now()
+        connection.execute(
+            """INSERT INTO sdd_artifact_revisions(
+                revision_id, project_id, work_item_id, work_item_version,
+                artifact_type, artifact_id, schema_version, revision_number,
+                artifact_digest, previous_revision_digest, content_json,
+                provenance_json, actor_id, actor_role, actor_identity_kind, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'caller_asserted', ?)""",
+            (
+                revision_id, project_id, work_item_id, item["version"],
+                artifact_type, artifact_id, normalized["schema_version"],
+                revision_number, artifact_digest, previous_digest, content_json,
+                _canonical(provenance_value), actor_id, actor_role, created_at,
+            ),
+        )
+        _append_event(
+            connection, aggregate_type="SDDArtifact",
+            aggregate_id=f"{work_item_id}:{artifact_type}:{artifact_id}",
+            event_type="SDDArtifactRevisionRegistered",
+            payload={
+                "revision_id": revision_id, "project_id": project_id,
+                "work_item_id": work_item_id, "work_item_version": item["version"],
+                "artifact_type": artifact_type, "artifact_id": artifact_id,
+                "revision_number": revision_number, "artifact_digest": artifact_digest,
+                "previous_revision_digest": previous_digest,
+                "actor_id": actor_id, "actor_role": actor_role,
+            },
+            created_at=created_at,
+        )
+
+    return {
+        "revision_id": revision_id, "revision_number": revision_number,
+        "artifact_type": artifact_type, "artifact_id": artifact_id,
+        "artifact_digest": artifact_digest, "previous_revision_digest": previous_digest,
+        "work_item_version": item["version"], "idempotent_replay": False,
+        "approval_performed": False, "dispatch_performed": False,
+        "execution_performed": False,
+    }
+
+
+def list_sdd_revisions(
+    database_path: str | Path, *, work_item_id: str,
+    artifact_type: str | None = None, artifact_id: str | None = None,
+) -> list[dict[str, Any]]:
+    """List revision metadata without returning artifact content."""
+    work_item_id = _bounded_text(work_item_id, "work_item_id", 128)
+    clauses = ["work_item_id = ?"]
+    values: list[Any] = [work_item_id]
+    if artifact_type is not None:
+        if artifact_type not in _ARTIFACT_TYPES:
+            raise SDDRevisionError("unsupported artifact_type")
+        clauses.append("artifact_type = ?")
+        values.append(artifact_type)
+    if artifact_id is not None:
+        clauses.append("artifact_id = ?")
+        values.append(_bounded_text(artifact_id, "artifact_id", 128))
+    with session(database_path) as connection:
+        rows = connection.execute(
+            """SELECT revision_id, project_id, work_item_id, work_item_version,
+                      artifact_type, artifact_id, schema_version, revision_number,
+                      artifact_digest, previous_revision_digest, actor_id, actor_role,
+                      actor_identity_kind, created_at
+               FROM sdd_artifact_revisions WHERE """ + " AND ".join(clauses) +
+            " ORDER BY artifact_type, artifact_id, revision_number",
+            values,
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def get_sdd_revision(database_path: str | Path, *, revision_id: str) -> dict[str, Any]:
+    """Read one immutable revision, including its validated stored artifact."""
+    revision_id = _bounded_text(revision_id, "revision_id", 64)
+    with session(database_path) as connection:
+        row = connection.execute(
+            "SELECT * FROM sdd_artifact_revisions WHERE revision_id = ?", (revision_id,)
+        ).fetchone()
+    if row is None:
+        raise SDDRevisionError(f"Unknown SDD revision: {revision_id}")
+    result = dict(row)
+    try:
+        result["artifact"] = json.loads(result.pop("content_json"))
+        result["provenance"] = json.loads(result.pop("provenance_json"))
+    except (TypeError, json.JSONDecodeError) as error:
+        raise SDDRevisionError("stored SDD revision JSON is invalid") from error
+    return result
+
+
+def verify_sdd_revision_chain(
+    database_path: str | Path, *, work_item_id: str,
+    artifact_type: str, artifact_id: str,
+) -> dict[str, Any]:
+    """Verify stored content digests, sequential numbering, and previous-digest links."""
+    revisions = list_sdd_revisions(
+        database_path, work_item_id=work_item_id,
+        artifact_type=artifact_type, artifact_id=artifact_id,
+    )
+    expected_previous = None
+    errors: list[str] = []
+    for expected_number, metadata in enumerate(revisions, start=1):
+        revision = get_sdd_revision(database_path, revision_id=metadata["revision_id"])
+        actual_digest = _digest(_canonical(revision["artifact"]))
+        if metadata["revision_number"] != expected_number:
+            errors.append(f"revision number gap at {metadata['revision_id']}")
+        if actual_digest != metadata["artifact_digest"]:
+            errors.append(f"artifact digest mismatch at {metadata['revision_id']}")
+        if metadata["previous_revision_digest"] != expected_previous:
+            errors.append(f"revision chain mismatch at {metadata['revision_id']}")
+        expected_previous = metadata["artifact_digest"]
+    return {
+        "valid": not errors, "revision_count": len(revisions),
+        "errors": errors, "approval_performed": False,
+        "dispatch_performed": False, "execution_performed": False,
+    }
