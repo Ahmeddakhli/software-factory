@@ -32,6 +32,7 @@ from software_factory.context import build_context, context_builder_status
 from software_factory.skills import skill_status, verify_inventory, write_inventory
 from software_factory.spec_kit import inventory_scaffold, verify_inventory as verify_spec_kit_inventory
 from software_factory.spec_kit_preview import preview_spec_kit_feature
+from software_factory.spec_kit_mapping import validate_spec_kit_mapping
 from software_factory.sdd_contracts import validate_sdd_artifact
 from software_factory.sdd_preview import preview_sdd_bundle
 from software_factory.aca_sandbox_plan import TIERS, SandboxCostRates, build_aca_sandbox_plan, validate_aca_sandbox_plan
@@ -397,7 +398,7 @@ def build_parser() -> argparse.ArgumentParser:
     skill_verify.add_argument("--manifest", type=Path, required=True)
     skill_commands.add_parser("status", help="Show skill trust and execution defaults")
 
-    spec_kit = commands.add_parser("spec-kit", help="Inventory and preview pinned Spec Kit scaffolds without executing them")
+    spec_kit = commands.add_parser("spec-kit", help="Inventory, preview, and validate explicit mappings without importing them")
     spec_kit_commands = spec_kit.add_subparsers(dest="spec_kit_command", required=True)
     spec_kit_inventory = spec_kit_commands.add_parser("inventory", help="Create a read-only, digest-pinned scaffold inventory")
     spec_kit_inventory.add_argument("--root", type=Path, required=True)
@@ -411,6 +412,11 @@ def build_parser() -> argparse.ArgumentParser:
     spec_kit_preview.add_argument("--feature-dir", required=True)
     spec_kit_preview.add_argument("--source-version", default="1.4.5")
     spec_kit_preview.add_argument("--source-commit", default="6ba8beefff8d6408cadd62038e92d459093e33a8")
+
+    spec_kit_mapping = spec_kit_commands.add_parser("validate-mapping", help="Validate an explicit Spec Kit-to-Factory artifact mapping without importing it")
+    spec_kit_mapping.add_argument("--root", type=Path, required=True)
+    spec_kit_mapping.add_argument("--feature-dir", required=True)
+    spec_kit_mapping.add_argument("--mapping-file", type=Path, required=True)
 
     sdd = commands.add_parser("sdd", help="Validate Factory-owned declarative SDD artifacts")
     sdd_commands = sdd.add_subparsers(dest="sdd_command", required=True)
@@ -1024,6 +1030,17 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(skill_status(), ensure_ascii=False, indent=2))
             return 0
 
+
+
+        if args.command == "spec-kit" and args.spec_kit_command == "validate-mapping":
+            result = validate_spec_kit_mapping(
+                args.db,
+                str(args.root),
+                args.feature_dir,
+                _load_json_object(args.mapping_file),
+            )
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+            return 0
 
         if args.command == "spec-kit" and args.spec_kit_command == "preview":
             result = preview_spec_kit_feature(

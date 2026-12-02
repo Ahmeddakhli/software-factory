@@ -33,3 +33,18 @@ The preview never:
 - Verifies upstream provenance or treats a caller-supplied version as proof.
 
 Factory-owned artifact contracts, WorkItem identity, Coordinator scheduling, Workforce delegation, approvals, runtime qualification, and trusted verification remain authoritative. Any future conversion must be a separate reviewed feature with explicit field mapping and contract tests.
+
+## Explicit mapping validation
+
+After manual mapping, validate a mapping JSON without importing or writing it:
+
+```bash
+sf --db ~/.software-factory/factory.sqlite3 spec-kit validate-mapping \
+  --root ./spec-kit-project \
+  --feature-dir specs/001-booking-validation \
+  --mapping-file ./spec-kit-mapping.json
+```
+
+The mapping document pins the Spec Kit version, commit, feature directory, and SHA-256 digests for `spec.md`, `plan.md`, and `tasks.md`. It supplies Factory-owned Specification, Technical Plan, Task DAG, Analysis Report, and optional Decision Log, Verification Evidence, and Workforce Binding artifacts. A source crosswalk must map every upstream FR requirement, SC success criterion, and T task ID to an existing Factory artifact ID exactly once.
+
+Validation recomputes the source inventory, rejects stale source digests and incomplete crosswalks, validates the Factory artifact contracts, and confirms the registered WorkItem/optional Workforce binding through read-only preview. It returns `manual_review_required: true`; it does not approve, persist, adopt, or dispatch the mapping. User stories and Given/When/Then scenarios still require explicit representation in Factory acceptance criteria and independent owner review.
