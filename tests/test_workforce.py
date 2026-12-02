@@ -53,6 +53,7 @@ def test_low_risk_bugfix_builds_team_and_sequential_task_dag_without_executing()
     )
 
     assert plan["team_pattern"] == "hybrid"
+    assert plan["autonomy_model"] == "graduated"
     assert plan["effective_autonomy"] == "L2"
     assert plan["roles"] == ["product_analyst", "developer", "qa_engineer", "code_reviewer"]
     assert len(plan["tasks"]) == 4
