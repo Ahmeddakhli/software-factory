@@ -111,12 +111,18 @@ def _new_ready_work_item() -> dict:
         ],
     )
     for version, status in enumerate(("Clarifying", "Specified", "Planned", "Ready")):
-        item = service.transition_work_item(
+        transition = service.transition_work_item(
             DATABASE,
             work_item_id=item["work_item_id"],
             target_status=status,
             expected_version=version,
         )
+        # transition_work_item returns only transition metadata. Preserve the
+        # original WorkItem fields required by Context Builder and advance the
+        # version/status from the persisted transition result.
+        item["status"] = transition["status"]
+        item["version"] = transition["version"]
+        item["updated_at"] = transition["updated_at"]
     return item
 
 
