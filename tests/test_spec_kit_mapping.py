@@ -219,3 +219,29 @@ def test_spec_kit_mapping_cli_validates_without_persisting(tmp_path, monkeypatch
     output = json.loads(capsys.readouterr().out)
     assert output["valid"] is True
     assert output["persistence_performed"] is False
+
+
+@pytest.mark.parametrize(
+    "mutate, message",
+    [
+        (lambda value: value.update(schema_version=True), "unsupported Spec Kit mapping schema"),
+        (lambda value: value["source_mappings"][0].update(source_kind=[]), "source_kind is unsupported"),
+        (lambda value: value.update(unreviewed_execution=True), "unknown fields"),
+    ],
+)
+def test_spec_kit_mapping_rejects_malformed_or_authority_fields(tmp_path, mutate, message):
+    database, item = create_database(tmp_path)
+    root = tmp_path / "spec-kit"
+    scaffold(root)
+    mapping = mapping_artifact(root, item)
+    mutate(mapping)
+    if message == "unknown fields":
+        with pytest.raises(SpecKitMappingError, match="unknown fields"):
+            validate_spec_kit_mapping(
+                str(database), str(root), "specs/001-booking-validation", mapping,
+            )
+    else:
+        with pytest.raises(SpecKitMappingError, match=message):
+            validate_spec_kit_mapping(
+                str(database), str(root), "specs/001-booking-validation", mapping,
+            )
