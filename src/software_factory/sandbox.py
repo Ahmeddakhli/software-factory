@@ -19,7 +19,7 @@ import tempfile
 from pathlib import Path
 from typing import Any, Callable
 
-from scripts.diagnostics.sandbox_preflight import build_preflight
+from software_factory.sandbox_preflight import build_preflight
 
 SCHEMA_VERSION = 2
 PROOF_SUITE_VERSION = "0.2.0"
