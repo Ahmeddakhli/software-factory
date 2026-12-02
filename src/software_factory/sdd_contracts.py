@@ -290,6 +290,7 @@ def validate_decision_log(
     source_questions = {item["id"]: item for item in spec["unresolved_questions"]}
     decisions = _records(data["decisions"], "decisions")
     resolved_questions: set[str] = set()
+    decision_questions: set[str] = set()
     decision_ids: set[str] = set()
     questions_that_must_remain_open: set[str] = set()
     for index, item in enumerate(decisions):
@@ -307,9 +308,9 @@ def validate_decision_log(
         _stable_id(question_id, f"{where}.question_id", "Q")
         if question_id not in source_questions:
             raise SDDContractError(f"{where}.question_id does not exist in the specification")
-        if question_id in resolved_questions:
+        if question_id in decision_questions:
             raise SDDContractError(f"question {question_id} has multiple decision records")
-        resolved_questions.add(question_id)
+        decision_questions.add(question_id)
         alternatives = _string_list(item["alternatives"], f"{where}.alternatives", minimum=2)
         if item["selected_option"] not in alternatives:
             raise SDDContractError(f"{where}.selected_option must match one of its alternatives")
@@ -325,6 +326,8 @@ def validate_decision_log(
             raise SDDContractError(f"{where}.owner_decision_ref must be null for agent recommendations")
         if item["decision_source"] == "agent_recommendation" or item["approval_required"]:
             questions_that_must_remain_open.add(question_id)
+        else:
+            resolved_questions.add(question_id)
 
     open_questions = _records(data["open_questions"], "open_questions")
     open_ids: set[str] = set()
