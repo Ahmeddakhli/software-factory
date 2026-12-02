@@ -184,3 +184,14 @@ def test_sdd_preview_cli_is_read_only_and_reports_artifact_links(tmp_path, capsy
     assert output["work_item"]["work_item_id"] == item["work_item_id"]
     assert output["artifacts"]["analysis_report"] == "demo.analysis.v1"
     assert database.stat().st_mtime_ns == before
+
+
+def test_sdd_preview_rejects_symlinked_database_parent(tmp_path):
+    real_dir = tmp_path / "real"
+    real_dir.mkdir()
+    database = real_dir / "factory.sqlite3"
+    service.initialize(database)
+    linked_dir = tmp_path / "linked"
+    linked_dir.symlink_to(real_dir, target_is_directory=True)
+    with pytest.raises(ValueError, match="traverse symbolic links"):
+        preview_sdd_bundle(linked_dir / "factory.sqlite3", **make_bundle("wi-1"))
