@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator
 
-SCHEMA_VERSION = 11
+SCHEMA_VERSION = 12
 
 _MIGRATIONS = {
     1: """
@@ -94,7 +94,8 @@ _MIGRATIONS = {
         work_item_id TEXT NOT NULL REFERENCES work_items(work_item_id),
         action TEXT NOT NULL CHECK (action IN (
             'worker.execute', 'model.remote', 'git.push', 'git.merge',
-            'deploy.preview', 'deploy.staging', 'deploy.production'
+            'deploy.preview', 'deploy.staging', 'deploy.production',
+            'sdd.artifact.approve'
         )),
         subject_digest TEXT NOT NULL CHECK (length(subject_digest) = 64),
         scope_json TEXT NOT NULL,
@@ -466,6 +467,82 @@ _MIGRATIONS = {
     CREATE TRIGGER sdd_artifact_revisions_no_delete
     BEFORE DELETE ON sdd_artifact_revisions
     BEGIN SELECT RAISE(ABORT, 'SDD artifact revisions are append-only'); END;
+    """,
+
+    12: """
+    CREATE TABLE approvals_v12 (
+        approval_id TEXT PRIMARY KEY,
+        work_item_id TEXT NOT NULL REFERENCES work_items(work_item_id),
+        action TEXT NOT NULL CHECK (action IN (
+            'worker.execute', 'model.remote', 'git.push', 'git.merge',
+            'deploy.preview', 'deploy.staging', 'deploy.production',
+            'sdd.artifact.approve'
+        )),
+        subject_digest TEXT NOT NULL CHECK (length(subject_digest) = 64),
+        scope_json TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'Pending' CHECK (status IN (
+            'Pending', 'Approved', 'Denied', 'Revoked', 'Consumed', 'Expired'
+        )),
+        expires_at TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        version INTEGER NOT NULL DEFAULT 0 CHECK (version >= 0),
+        approved_at TEXT,
+        denied_at TEXT,
+        consumed_at TEXT,
+        revoked_at TEXT
+    );
+    INSERT INTO approvals_v12(
+        approval_id, work_item_id, action, subject_digest, scope_json, status,
+        expires_at, created_at, updated_at, version, approved_at, denied_at,
+        consumed_at, revoked_at
+    )
+    SELECT approval_id, work_item_id, action, subject_digest, scope_json, status,
+           expires_at, created_at, updated_at, version, approved_at, denied_at,
+           consumed_at, revoked_at
+    FROM approvals;
+    DROP TABLE approvals;
+    ALTER TABLE approvals_v12 RENAME TO approvals;
+    CREATE INDEX idx_approvals_work_item_status
+        ON approvals(work_item_id, status, created_at);
+
+    CREATE TABLE sdd_revision_approval_bindings (
+        approval_id TEXT PRIMARY KEY REFERENCES approvals(approval_id),
+        revision_id TEXT NOT NULL REFERENCES sdd_artifact_revisions(revision_id),
+        artifact_digest TEXT NOT NULL CHECK (length(artifact_digest) = 64),
+        created_at TEXT NOT NULL
+    );
+    CREATE INDEX idx_sdd_revision_approval_revision
+        ON sdd_revision_approval_bindings(revision_id, created_at);
+    CREATE TRIGGER sdd_revision_approval_binding_validate
+    BEFORE INSERT ON sdd_revision_approval_bindings
+    WHEN NOT EXISTS (
+        SELECT 1
+        FROM approvals a
+        JOIN sdd_artifact_revisions r ON r.revision_id = NEW.revision_id
+        WHERE a.approval_id = NEW.approval_id
+          AND a.work_item_id = r.work_item_id
+          AND a.action = 'sdd.artifact.approve'
+          AND a.subject_digest = r.artifact_digest
+          AND NEW.artifact_digest = r.artifact_digest
+          AND json_valid(a.scope_json)
+          AND json_extract(a.scope_json, '$.project_id') = r.project_id
+          AND json_extract(a.scope_json, '$.work_item_id') = r.work_item_id
+          AND json_extract(a.scope_json, '$.revision_id') = r.revision_id
+          AND json_extract(a.scope_json, '$.artifact_type') = r.artifact_type
+          AND json_extract(a.scope_json, '$.artifact_id') = r.artifact_id
+          AND json_extract(a.scope_json, '$.revision_number') = CAST(r.revision_number AS TEXT)
+          AND (SELECT COUNT(*) FROM json_each(a.scope_json)) = 6
+    )
+    BEGIN
+        SELECT RAISE(ABORT, 'SDD approval must bind the exact revision digest and scope');
+    END;
+    CREATE TRIGGER sdd_revision_approval_bindings_no_update
+    BEFORE UPDATE ON sdd_revision_approval_bindings
+    BEGIN SELECT RAISE(ABORT, 'SDD revision approval bindings are append-only'); END;
+    CREATE TRIGGER sdd_revision_approval_bindings_no_delete
+    BEFORE DELETE ON sdd_revision_approval_bindings
+    BEGIN SELECT RAISE(ABORT, 'SDD revision approval bindings are append-only'); END;
     """,
 }
 
