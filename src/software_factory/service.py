@@ -620,13 +620,15 @@ def decide_approval(
             created_at=now,
         )
 
-    return {
+    result = {
         "approval_id": approval_id,
         "status": status,
         "version": next_version,
-        "reviewer_identity_kind": reviewer_identity_kind if row["revision_id"] else None,
-        "trusted_review": trusted_review,
     }
+    if row["revision_id"]:
+        result["reviewer_identity_kind"] = reviewer_identity_kind
+        result["trusted_review"] = trusted_review
+    return result
 
 def consume_approval(
     database_path: str | Path,
