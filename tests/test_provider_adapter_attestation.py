@@ -108,8 +108,11 @@ def test_owner_key_cannot_qualify_provider_adapter(tmp_path):
     manifest_path, trust_store, fingerprint, _manifest = make_signed_manifest(
         tmp_path, signer_id="owner-approval-key",
     )
-    verifier = gate(
-        manifest_path, trust_store, fingerprint, signer_id="owner-approval-key",
+    verifier = ProviderAdapterAttestationGate(
+        manifest_path=manifest_path,
+        trust_store_path=trust_store,
+        independent_signers={"independent-reviewer": "a" * 64},
+        owner_signer_ids={"owner-approval-key"},
     )
 
     assert verifier(claim()) is False
