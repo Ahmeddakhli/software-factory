@@ -123,7 +123,7 @@ def request_gemini_model_approval(
 
     scope = {
         "project_id": DEMO_PROJECT_ID,
-        "work_item_id": context["work_item_id"],
+        "work_item_id": context["work_item"]["work_item_id"],
         "attempt_id": attempt_id,
         "worker_id": worker_id,
         "provider_id": provider.provider_id,
@@ -135,7 +135,7 @@ def request_gemini_model_approval(
     }
     return service.request_approval(
         database_path,
-        work_item_id=context["work_item_id"],
+        work_item_id=context["work_item"]["work_item_id"],
         action="model.remote",
         subject_digest=context_result["context_digest"],
         scope=scope,
@@ -203,7 +203,7 @@ def invoke_approved_gemini_and_stage_patch(
     )
     egress_request = {
         "project_id": DEMO_PROJECT_ID,
-        "work_item_id": context["work_item_id"],
+        "work_item_id": context["work_item"]["work_item_id"],
         "attempt_id": attempt_id,
         "worker_id": worker_id,
         "context_digest": context_result["context_digest"],
