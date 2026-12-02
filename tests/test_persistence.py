@@ -535,7 +535,12 @@ def test_interrupted_migration_rolls_back_ddl_and_schema_version(tmp_path, monke
 def test_schema_v12_preserves_existing_operation_approvals(tmp_path, monkeypatch):
     database = tmp_path / "factory.sqlite3"
     original_migration = db._MIGRATIONS.pop(12)
+    original_approval_migration = db._MIGRATIONS[3]
     original_version = db.SCHEMA_VERSION
+    monkeypatch.setitem(
+        db._MIGRATIONS, 3,
+        original_approval_migration.replace("            'sdd.artifact.approve'\\n", ""),
+    )
     monkeypatch.setattr(db, "SCHEMA_VERSION", 11)
     try:
         service.initialize(database)
@@ -556,6 +561,7 @@ def test_schema_v12_preserves_existing_operation_approvals(tmp_path, monkeypatch
         )
     finally:
         db._MIGRATIONS[12] = original_migration
+        db._MIGRATIONS[3] = original_approval_migration
         monkeypatch.setattr(db, "SCHEMA_VERSION", original_version)
 
     with connect(database) as migrated:
