@@ -587,7 +587,12 @@ _MIGRATIONS = {
             (identity_kind = 'externally_attested' AND issuer IS NOT NULL AND subject_id IS NOT NULL
              AND roles_json IS NOT NULL AND authn_context IS NOT NULL
              AND assurance_level IN ('low', 'substantial', 'high')
-             AND signer_id IS NOT NULL AND length(claims_digest) = 64)
+             AND signer_id IS NOT NULL AND claims_digest IS NOT NULL
+             AND length(claims_digest) = 64 AND json_valid(roles_json)
+             AND length(issuer) BETWEEN 1 AND 256
+             AND length(subject_id) BETWEEN 1 AND 256
+             AND length(authn_context) BETWEEN 1 AND 128
+             AND length(signer_id) BETWEEN 1 AND 128)
         )
     );
     CREATE INDEX idx_sdd_revision_reviewer_history
