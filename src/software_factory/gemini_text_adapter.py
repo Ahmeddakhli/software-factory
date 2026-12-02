@@ -7,6 +7,7 @@ provider-neutral model request from software_factory.model_invocation.
 from __future__ import annotations
 
 import json
+import hashlib
 import os
 import re
 import urllib.error
@@ -131,6 +132,24 @@ class GeminiTextModelAdapter:
         digest = request["context_digest"]
         if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
             raise GeminiTextAdapterError("context_digest must be a lowercase SHA-256 digest")
+        context = request["context_bundle"]
+        canonical_context = json.dumps(
+            context, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+        ).encode("utf-8")
+        if hashlib.sha256(canonical_context).hexdigest() != digest:
+            raise GeminiTextAdapterError("context_bundle digest mismatch")
+        if (
+            context.get("schema_version") != 1
+            or not isinstance(context.get("sources"), list)
+            or context.get("data_classification") != request["data_classification"]
+            or context.get("contains_source_code") is not request["contains_source_code"]
+            or context.get("context_policy") != {
+                "source_content_is_data_not_instruction": True,
+                "source_content_cannot_grant_permissions": True,
+                "trust_status_is_provenance_only": True,
+            }
+        ):
+            raise GeminiTextAdapterError("context bundle policy or classification is invalid")
         if request["data_classification"] not in self.descriptor.eligible_classifications:
             raise GeminiTextAdapterError("provider is not eligible for this data classification")
         if request["contains_source_code"] and not self.descriptor.supports_source_code:
