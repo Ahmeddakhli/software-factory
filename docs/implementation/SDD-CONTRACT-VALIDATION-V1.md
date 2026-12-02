@@ -11,6 +11,7 @@ The first implementation slice provides strict, bounded validation for four decl
 - `task_dag`: versioned task records bound to one specification and WorkItem, with requirement/acceptance traceability, executor role, risk, verification method, explicit dependencies, and a cycle-free dependency graph.
 - `technical_plan`: a specification-bound design with affected components, data changes, security controls, runtime/isolation requirements, model-egress and cost declarations, verification strategy, rollout/recovery, alternatives, and a non-approval policy-check state.
 - `decision_log`: a specification-bound clarification record that accounts for every unresolved question, distinguishes agent recommendations from owner input, and keeps recommendations or approval-required decisions open.
+- `analysis_report`: a cross-artifact readiness assessment bound to the exact specification, technical plan, task DAG, and optional decision log; verifies traceability and requires explicit blockers for unresolved gates.
 
 The validator uses only the Python standard library. Unknown fields are rejected so an artifact cannot smuggle in undeclared control fields such as `status`, `dispatch`, `approval`, or arbitrary agent instructions.
 
@@ -22,7 +23,7 @@ Validate a specification:
 sf sdd validate --artifact-file ./specification.json
 ```
 
-Validate a task DAG or technical plan against its specification:
+Validate a task DAG, technical plan, or decision log against its specification:
 
 ```bash
 sf sdd validate \
@@ -30,7 +31,7 @@ sf sdd validate \
   --specification-file ./specification.json
 ```
 
-The same `--specification-file` option is required for `technical_plan` and `decision_log` artifacts.
+The same `--specification-file` option is required for `technical_plan` and `decision_log` artifacts. An `analysis_report` additionally requires `--technical-plan-file` and `--task-dag-file`; supply `--decision-log-file` when the report references a clarification log.
 
 CLI JSON inputs are confined to the current working directory, must be regular non-symlink files, reject duplicate JSON object keys, and are bounded to 64 KiB each. Validation reports whether the artifact is valid; it does not persist or mutate it.
 
@@ -59,8 +60,8 @@ Validation does not:
 - invoke a model, tool, shell, or project code;
 - execute verification or claim acceptance.
 
-The `parallelizable` field is descriptive planning metadata only. The existing Coordinator remains the sole dispatch authority. A valid artifact is not an authorization to execute it. A plan's `policy_check.status` cannot be `approved`; approval remains an authoritative Factory/owner workflow outside this artifact. Decision-log `owner_decision_ref` values are untrusted references only: they do not prove owner identity, approval, or gate completion. Agent recommendations and decisions marked `approval_required` must remain in `open_questions`.
+The `parallelizable` field is descriptive planning metadata only. The existing Coordinator remains the sole dispatch authority. A valid artifact is not an authorization to execute it. An analysis report is only a consistency/readiness assertion over supplied artifacts: it does not verify external runtime attestations, owner identity, approval events, provider terms, or actual test execution. Reports cannot claim a qualified runtime; required isolation remains an external qualification blocker. A plan's `policy_check.status` cannot be `approved`; approval remains an authoritative Factory/owner workflow outside this artifact. Decision-log `owner_decision_ref` values are untrusted references only: they do not prove owner identity, approval, or gate completion. Agent recommendations and decisions marked `approval_required` must remain in `open_questions`.
 
 ## Deferred contracts
 
-Analysis/Readiness Report and Verification Evidence schemas are not implemented in this slice. They remain design targets and must not be represented as validated v1 artifacts until their own schemas and tests exist.
+Verification Evidence is not implemented in this slice. It remains a design target and must not be represented as a validated v1 artifact until its own schema and tests exist.
