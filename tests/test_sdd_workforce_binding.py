@@ -127,7 +127,7 @@ def create_binding(database, item, bundle):
         "acceptance_criteria": item["acceptance_criteria"],
     }
     plan = plan_workforce(
-        work_item_input, task_type="bugfix", risk="low",
+        work_item_input, task_type="feature", risk="low",
         requested_autonomy="L1",
     )
     persisted = persist_workforce_plan(
