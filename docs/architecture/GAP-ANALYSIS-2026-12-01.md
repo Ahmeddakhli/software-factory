@@ -1,25 +1,26 @@
 # Software Factory V6 — Architecture Gap Analysis
 
-**Date:** 2026-12-01  
+**Date:** 2026-12-02  
 **Repository:** `Ahmeddakhli/software-factory`  
 **Audited ref:** `main`  
-**Audited commit:** `42f3bf4d447c7563672d5916f76cc62530e251a6`  
+**Audited commit:** `1c31b807e9cab74c03c36ecb397443ff79443349`  
 **Scope:** Read-only review of the Factory repository, its architecture/implementation documents, source tree, TransitX onboarding manifest, and latest GitHub Actions run. No TransitX repository was accessed. No project code was executed.
 
 ## Executive assessment
 
 The current repository is a meaningful executable foundation, not a documentation-only prototype. It already implements durable project/WorkItem state, SQLite persistence, approvals, policy resolution, dispatch contracts and attempts, context/artifact handling, skill inventory, model-egress authorization, verification/review evidence, and a metadata-only Tool Gateway.
 
-It is **not yet an executable autonomous software factory**. The decisive missing vertical slice is the trusted execution path: a qualified OS-level sandbox, a real Worker adapter, an orchestrator that dispatches and supervises work, actual Tool Gateway enforcement/execution, and a separate trusted verifier. The code deliberately keeps real Worker execution disabled. This is the correct safety posture until the proof gates pass.
+It is **not yet a qualified autonomous software factory**. Since the original audit, the repository has gained an experimental single-attempt Coordinator path, a fixed-command GitHub Actions Worker smoke, an ACA Sandbox G-A evidence canary, and Ed25519 image/report attestation primitives. These are meaningful foundations, but they do not prove a host/guest isolation boundary, do not provide a qualified coding Worker, and do not yet enforce Tool Gateway operations inside a qualified sandbox. Real project-code execution remains disabled. This is the correct safety posture until G-A/G-B and independent verification gates pass.
 
 The immediate goal should be to complete one low-risk TransitX task end-to-end—not to add a broad agent swarm, dashboard, cloud runner, or production deployment system.
 
 ## Repository and CI snapshot
 
 - Private repository; default branch `main`.
-- Audited commit: `42f3bf4d447c7563672d5916f76cc62530e251a6` — “Add lease-bound Tool Gateway capabilities”.
-- The GitHub Actions run for this commit completed successfully: package installation and `python -m pytest` passed.
-- This confirms the repository's automated test suite on GitHub Actions. It does not qualify the sandbox, prove runtime isolation, or demonstrate a real Worker execution.
+- Audited commit: `1c31b807e9cab74c03c36ecb397443ff79443349` — merged ACA Sandbox G-A evidence canary.
+- PR #62 was merged after its branch passed 522 tests and SonarCloud quality gate (0 new issues, 0 security hotspots).
+- Post-merge `Factory CI` passed; the post-merge `Experimental Worker Smoke` also succeeded and ran the fixed `python -m pytest` command (522 tests) on an ephemeral GitHub Actions runner.
+- The smoke passes through the experimental Coordinator/runtime path, but explicitly claims no filesystem/network isolation and passes no secrets to the subprocess. It is not a qualified sandbox or coding Worker.
 - The source tree contains a Python CLI, SQLite persistence, implementation docs, a project manifest for TransitX, and focused tests for the implemented modules.
 
 ## Capability matrix
@@ -37,11 +38,15 @@ The immediate goal should be to complete one low-risk TransitX task end-to-end�
 | Tool Gateway | Hash-only, lease-bound, single-use capabilities | Authorization metadata only; tools are not executed |
 | Verification evidence | Per-criterion evidence records and trusted/untrusted status distinctions | Evidence foundation; no independent execution pipeline |
 | Independent review | Structured review records and reviewer identity separation | Evidence foundation; not yet integrated into real Worker delivery |
-| Runtime supervisor | Fixture-only execution | Implemented for fixtures only |
-| Local OS sandbox | Preflight and proof-report schema | Not qualified; runtime intentionally disabled |
-| Trusted sandbox attestation | Required by proof contract | Not implemented |
-| Real coding Worker | No qualified OpenCode/Aider/local adapter in the source tree | Missing |
-| Coordinator/scheduler | Durable dispatch primitives exist; no complete orchestration loop found | Missing/incomplete |
+| Runtime supervisor | Fixture runtime plus experimental GitHub Actions execution path | Experimental only; not a qualified sandbox |
+| Experimental Worker path | One fixed `python -m pytest` attempt through Coordinator on ephemeral Actions runner | Demonstrated for trusted Factory tests only; no untrusted project execution |
+| ACA Sandbox G-A canary | One-shot ACA sandbox/disk-image lifecycle, deny-all egress readback, fixed diagnostic probe, cleanup evidence | Implemented; no live Azure run; cannot qualify G-A alone |
+| Trusted sandbox attestation | Ed25519 report verifier, owner-signed image attestation, pinned trust-store primitives | Implemented primitives; independent G-A reviewer evidence/signature still absent |
+
+| Local OS sandbox | ACA canary evidence plus existing local preflight/proof schema | Not qualified; required filesystem/process/policy/verifier checks remain NotRun |
+| Trusted sandbox attestation | Ed25519 report verifier and pinned public-key trust store; owner image attestation | Building blocks exist; no complete independent G-A proof/signature |
+| Real coding Worker | No qualified OpenCode/Aider/local coding adapter in the source tree | Missing |
+| Coordinator/scheduler | Coordinator can consume a dispatch attempt and run the experimental CI runtime | Basic orchestration path demonstrated; production/local worker scheduling and recovery remain incomplete |
 | Resource-Aware Inference Layer | Captured in research/design decisions | Not implemented as an executable routing layer |
 | Git worktree/workspace manager | Not found in current implementation tree | Missing |
 | End-to-end TransitX task | Manifest exists; project state recorded as empty | Blocked on project discovery and execution qualification |
@@ -52,19 +57,20 @@ The immediate goal should be to complete one low-risk TransitX task end-to-end�
 ### G0 — Safe real execution is not available
 
 Evidence:
-- `LocalSandboxRuntime.assert_qualified()` always raises `RuntimeNotQualified`.
-- `RuntimeSupervisor` is fixture-only.
-- The proof contract requires filesystem, process, resource, network, policy/verifier integrity, and cleanup checks.
-- A report digest alone is not a trusted signature; the trusted attestation verifier is not implemented.
-- The Tool Gateway authorizes exact operation/resource metadata but explicitly does not perform filesystem, process, network, or model operations.
+- `LocalSandboxRuntime.assert_qualified()` remains fail-closed and raises `RuntimeNotQualified`.
+- PR #62 adds a one-shot ACA Sandbox canary with preflight gates, digest-pinned image attestation, deny-all egress policy readback, bounded create waits, and fail-closed cleanup.
+- The canary deliberately leaves filesystem isolation, workspace write boundary, process namespace, policy integrity, and verifier integrity as `NotRun`; it cannot qualify G-A by itself.
+- Ed25519 report verification and owner-signed image-attestation primitives now exist, but a separately pinned independent reviewer must still attest the complete G-A evidence.
+- No live Azure sandbox has been provisioned by CI; CI uses fake clients only.
+- The Tool Gateway authorizes exact operation/resource metadata but does not yet enforce/execute operations inside a qualified sandbox.
 
-Impact: No Worker may execute project code safely yet. Do not bypass this gate.
+Impact: No Worker may execute untrusted project code safely yet. Do not bypass this gate.
 
 ### G1 — Orchestration and Worker integration are incomplete
 
-The repository has persistent dispatch attempts, leases, fencing, and cancellation primitives, but no complete Coordinator loop, scheduler, qualified coding-agent adapter, or worktree manager was found in the current source tree.
+The repository has persistent dispatch attempts, leases, fencing, cancellation, and a Coordinator path demonstrated by one experimental CI Worker attempt. It still lacks a qualified coding-agent adapter, a local production scheduler, robust end-to-end retry/reconciliation evidence, and a worktree manager.
 
-Impact: The Factory cannot yet select, launch, monitor, cancel, retry, and reconcile a real Worker task end-to-end.
+Impact: The Factory can execute a fixed trusted verification command in an ephemeral CI runner, but cannot yet select, launch, monitor, cancel, retry, and reconcile a real coding Worker task end-to-end.
 
 ### G1 — Resource-Aware Inference is design-only
 
@@ -90,7 +96,7 @@ The architecture decision register still lists evidence work for Linux isolation
 
 ## Recommended implementation order
 
-1. **Close G-A sandbox qualification:** choose a candidate isolation mechanism only after host capability discovery; implement adversarial tests for filesystem/path/symlink boundaries, process isolation, resource limits, network egress, secret isolation, policy/verifier integrity, and teardown. Require trusted signed attestation. Keep runtime disabled on any failure.
+1. **Complete G-A evidence and independent qualification:** use the merged ACA canary only as a bounded evidence collector; do not treat its `not_qualified` report as a pass. Obtain independent host/guest evidence for filesystem/workspace boundaries, process namespaces, policy/verifier integrity, resource limits, network denial, and teardown; pin the independent reviewer key separately and keep runtime disabled until every required check and signature verifies.
 2. **Close G-B Tool Gateway enforcement:** connect capabilities to actual operations inside the qualified sandbox; use safe path resolution, exact argv allowlists, no shell, bounded output, environment allowlists, and revocation on lease/cancellation/expiry.
 3. **Build the single-Worker vertical slice:** add a minimal Coordinator/queue loop and one qualified local coding-agent adapter. Keep concurrency at one Worker for the first real pilot; retain the accepted hard ceiling of two concurrent Workers until resource measurements justify more.
 4. **Connect independent verification and review:** verify exact base/patch digests in a separate clean environment; map acceptance criteria to observed evidence; preserve independent reviewer context.
