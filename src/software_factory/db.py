@@ -435,6 +435,7 @@ _MIGRATIONS = {
         revision_id TEXT PRIMARY KEY,
         project_id TEXT NOT NULL REFERENCES projects(project_id),
         work_item_id TEXT NOT NULL REFERENCES work_items(work_item_id),
+        work_item_version INTEGER NOT NULL CHECK (work_item_version >= 0),
         artifact_type TEXT NOT NULL CHECK (artifact_type IN (
             'specification', 'technical_plan', 'task_dag', 'decision_log',
             'analysis_report', 'verification_evidence', 'workforce_binding'
