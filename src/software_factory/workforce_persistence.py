@@ -218,7 +218,7 @@ def get_workforce_plan(database_path: str | Path, *, plan_id: str) -> dict[str, 
         delegations = connection.execute(
             """
             SELECT delegation_id, task_id, role_id, executor_id, executor_kind,
-                   status, task_digest, created_at
+                   status, task_digest, task_json, created_at
             FROM workforce_delegations
             WHERE plan_id = ? ORDER BY created_at, task_id
             """,
@@ -226,7 +226,11 @@ def get_workforce_plan(database_path: str | Path, *, plan_id: str) -> dict[str, 
         ).fetchall()
     result = dict(row)
     result["plan"] = json.loads(result.pop("plan_json"))
-    result["delegations"] = [dict(item) for item in delegations]
+    result["delegations"] = []
+    for item in delegations:
+        delegation = dict(item)
+        delegation["task"] = json.loads(delegation.pop("task_json"))
+        result["delegations"].append(delegation)
     return result
 
 
