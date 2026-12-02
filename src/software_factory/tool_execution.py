@@ -8,6 +8,7 @@ on the Factory host. No concrete runtime is enabled by this module.
 from __future__ import annotations
 
 import hashlib
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
@@ -121,6 +122,10 @@ def execute_tool_call(
     elif payload is not None:
         raise ValueError("payload is accepted only for filesystem.write")
 
+    runtime_id = getattr(runtime, "runtime_id", None)
+    if not isinstance(runtime_id, str) or not re.fullmatch(r"[A-Za-z0-9._:-]{1,128}", runtime_id):
+        raise ValueError("runtime_id must be a safe non-secret identifier")
+
     # Fail before consuming a single-use capability if G-A/G-B is unavailable.
     runtime.assert_qualified()
 
@@ -165,7 +170,7 @@ def execute_tool_call(
             "token_id": authorization["token_id"],
             "operation": operation,
             "resource": authorization["resource"],
-            "runtime_id": runtime.runtime_id,
+            "runtime_id": runtime_id,
             "fencing_token": fencing_token,
             "exit_code": result.exit_code,
             "read_digest": hashlib.sha256(result.read_bytes).hexdigest() if result.read_bytes else None,
@@ -197,7 +202,7 @@ def execute_tool_call(
             "token_id": authorization["token_id"],
             "operation": operation,
             "resource": authorization["resource"],
-            "runtime_id": getattr(runtime, "runtime_id", "unknown"),
+            "runtime_id": runtime_id,
             "fencing_token": fencing_token,
             "failure_type": type(error).__name__,
             "failure_message": str(error)[:512],
