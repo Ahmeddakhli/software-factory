@@ -5,7 +5,7 @@
 
 ## Scope
 
-The first implementation slice provides strict, bounded validation for two declarative artifacts:
+The first implementation slice provides strict, bounded validation for three declarative artifacts:
 
 - `specification`: versioned project/WorkItem scope, goals and non-goals, typed requirements, acceptance criteria, measurable success criteria, assumptions, dependencies, and unresolved questions.
 - `task_dag`: versioned task records bound to one specification and WorkItem, with requirement/acceptance traceability, executor role, risk, verification method, explicit dependencies, and a cycle-free dependency graph.
@@ -21,7 +21,7 @@ Validate a specification:
 sf sdd validate --artifact-file ./specification.json
 ```
 
-Validate a task DAG against its specification:
+Validate a task DAG or technical plan against its specification:
 
 ```bash
 sf sdd validate \
@@ -29,12 +29,14 @@ sf sdd validate \
   --specification-file ./specification.json
 ```
 
+The same `--specification-file` option is required for a `technical_plan` artifact.
+
 CLI JSON inputs are confined to the current working directory, must be regular non-symlink files, reject duplicate JSON object keys, and are bounded to 64 KiB each. Validation reports whether the artifact is valid; it does not persist or mutate it.
 
 ## Validation invariants in v1
 
 1. Exact field sets and schema version are required.
-2. Stable IDs use typed prefixes: `REQ`, `AC`, `SC`, `ASM`, `DEP`, `Q`, and `TASK`.
+2. Stable IDs use typed prefixes: `REQ`, `AC`, `SC`, `ASM`, `DEP`, `Q`, and `TASK`, `COMP`, `DATA`, and `ALT`.
 3. Requirement IDs and criterion IDs are unique.
 4. Every specification requirement has at least one acceptance criterion.
 5. Every task requirement reference and acceptance criterion reference resolves to the supplied specification.
