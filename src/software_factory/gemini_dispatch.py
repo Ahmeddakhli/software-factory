@@ -131,13 +131,21 @@ def enqueue_approved_demo_dispatch(
         raise GeminiDispatchError("dispatch accepts only the fixed gemini-demo project")
     try:
         attempt = dispatch_store.create_dispatch_attempt(database_path, dispatch_contract)
-        service.transition_work_item(
-            database_path,
-            work_item_id=dispatch_contract["work_item_id"],
-            target_status="InProgress",
-            expected_version=dispatch_contract["work_item_version"],
-            reason="Approved Gemini demo patch dispatched to experimental runtime",
-        )
+        try:
+            service.transition_work_item(
+                database_path,
+                work_item_id=dispatch_contract["work_item_id"],
+                target_status="InProgress",
+                expected_version=dispatch_contract["work_item_version"],
+                reason="Approved Gemini demo patch dispatched to experimental runtime",
+            )
+        except Exception:
+            dispatch_store.cancel_dispatch_attempt(
+                database_path,
+                attempt_id=attempt["attempt_id"],
+                reason="WorkItem lifecycle transition failed after dispatch registration",
+            )
+            raise
         return attempt
     except (ValueError, KeyError) as error:
         raise GeminiDispatchError(f"demo dispatch was not enqueued or WorkItem transition failed: {error}") from error
