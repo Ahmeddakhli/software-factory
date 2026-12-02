@@ -116,3 +116,17 @@ def test_inventory_rejects_invalid_limits(tmp_path):
     root.mkdir()
     with pytest.raises(SpecKitInventoryError, match="max_files"):
         inventory_scaffold(root, max_files=True)
+
+
+def test_inventory_rejects_symlinked_directories(tmp_path):
+    root = tmp_path / "fixture"
+    root.mkdir()
+    external = tmp_path / "external"
+    external.mkdir()
+    try:
+        (root / "linked-dir").symlink_to(external, target_is_directory=True)
+    except OSError:
+        pytest.skip("symlinks are not available on this runner")
+
+    with pytest.raises(SpecKitInventoryError, match="symlink directory"):
+        inventory_scaffold(root)
