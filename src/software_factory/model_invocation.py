@@ -192,7 +192,6 @@ def invoke_resource_aware_model(
             "adapter_digest": binding.adapter_digest,
             "approval_id": route.get("authorization", {}).get("approval_id"),
             "failure_type": type(error).__name__,
-            "failure_message": str(error)[:512],
             "automatic_retry": False,
             "automatic_fallback": False,
         })
