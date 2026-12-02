@@ -70,3 +70,19 @@ routing, before any remote approval can be consumed. Non-source adapters and
 source modules larger than 4 MiB fail closed and require a separately reviewed
 artifact loader. This digest binds the defining source module; it does not by
 itself attest third-party dependencies or the Python interpreter/runtime.
+
+
+## Preparing a manifest for independent review
+
+The Factory exposes pure helpers; they do not generate keys or sign on the
+owner's behalf. Compute the adapter digest from the loaded source-backed
+adapter with `compute_adapter_source_digest(adapter)`, then call
+`build_provider_adapter_manifest(...)` with the exact provider/model/terms
+and privacy capabilities. The reviewer signs the bytes returned by
+`provider_adapter_manifest_signing_payload(manifest)` using their own
+Ed25519 private key. Pass the resulting 64-byte signature to
+`finalize_provider_adapter_manifest(manifest, signature=...)` and store the
+final JSON manifest outside project workspaces with restrictive permissions.
+
+The private key remains with the independent reviewer. A local owner key,
+test key, or generated-in-repository key is not an independent attestation.

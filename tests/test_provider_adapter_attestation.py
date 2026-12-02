@@ -9,7 +9,12 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from software_factory.sandbox import attestation_signing_payload
-from software_factory.provider_adapter_attestation import ProviderAdapterAttestationGate
+from software_factory.provider_adapter_attestation import (
+    ProviderAdapterAttestationGate,
+    build_provider_adapter_manifest,
+    finalize_provider_adapter_manifest,
+    provider_adapter_manifest_signing_payload,
+)
 
 
 def canonical(value):
@@ -186,3 +191,78 @@ def test_invalid_ed25519_signature_is_rejected_even_with_recomputed_manifest_dig
     verifier = gate(manifest_path, trust_store, fingerprint)
 
     assert verifier(claim()) is False
+
+
+
+def test_manifest_builder_and_external_signature_finalize_into_accepted_manifest(tmp_path):
+    private_key = Ed25519PrivateKey.generate()
+    public_key = private_key.public_key().public_bytes(
+        serialization.Encoding.Raw,
+        serialization.PublicFormat.Raw,
+    )
+    now = datetime.now(timezone.utc)
+    manifest = build_provider_adapter_manifest(
+        provider_id="google-gemini",
+        adapter_digest=hashlib.sha256(b"adapter-source").hexdigest(),
+        model_ids=["gemini-3.5-flash-lite"],
+        is_local=False,
+        terms_version="terms-v1",
+        eligible_classifications=["internal"],
+        supports_source_code=True,
+        signer_id="independent-reviewer",
+        issued_at=now.isoformat(),
+        expires_at=(now + timedelta(days=30)).isoformat(),
+    )
+    signature = private_key.sign(provider_adapter_manifest_signing_payload(manifest))
+    finalized = finalize_provider_adapter_manifest(manifest, signature=signature)
+
+    manifest_path = tmp_path / "provider-adapter.json"
+    manifest_path.write_text(json.dumps(finalized), encoding="utf-8")
+    manifest_path.chmod(0o600)
+    trust_store = tmp_path / "trust-store.json"
+    trust_store.write_text(json.dumps({
+        "schema_version": 1,
+        "trusted_signers": {
+            "independent-reviewer": {
+                "algorithm": "Ed25519",
+                "public_key": base64.b64encode(public_key).decode(),
+            }
+        },
+    }), encoding="utf-8")
+    trust_store.chmod(0o600)
+
+    verifier = gate(
+        manifest_path,
+        trust_store,
+        hashlib.sha256(public_key).hexdigest(),
+    )
+    assert verifier(claim(adapter_digest=finalized["adapter_digest"])) is True
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"adapter_digest": "not-a-digest"},
+        {"model_ids": []},
+        {"is_local": "false"},
+        {"terms_version": None},
+        {"eligible_classifications": ["internal", "internal"]},
+        {"signer_id": "../owner"},
+    ],
+)
+def test_manifest_builder_rejects_invalid_qualification_metadata(overrides):
+    values = {
+        "provider_id": "google-gemini",
+        "adapter_digest": hashlib.sha256(b"adapter-source").hexdigest(),
+        "model_ids": ["gemini-3.5-flash-lite"],
+        "is_local": False,
+        "terms_version": "terms-v1",
+        "eligible_classifications": ["internal"],
+        "supports_source_code": True,
+        "signer_id": "independent-reviewer",
+        "issued_at": datetime.now(timezone.utc).isoformat(),
+        "expires_at": (datetime.now(timezone.utc) + timedelta(days=30)).isoformat(),
+    }
+    values.update(overrides)
+    with pytest.raises(ValueError):
+        build_provider_adapter_manifest(**values)

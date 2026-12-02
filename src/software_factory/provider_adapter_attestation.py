@@ -8,6 +8,7 @@ capability set.
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import os
@@ -54,6 +55,113 @@ _CLAIM_KEYS = {
 
 class ProviderAdapterQualificationError(ValueError):
     """Raised when a provider adapter lacks an independent valid attestation."""
+
+
+def build_provider_adapter_manifest(
+    *,
+    provider_id: str,
+    adapter_digest: str,
+    model_ids: list[str],
+    is_local: bool,
+    terms_version: str | None,
+    eligible_classifications: list[str],
+    supports_source_code: bool,
+    signer_id: str,
+    issued_at: str,
+    expires_at: str,
+) -> dict[str, Any]:
+    """Build an unsigned manifest payload for an independent reviewer to sign."""
+    if not isinstance(provider_id, str) or not _SIGNER.fullmatch(provider_id):
+        raise ValueError("provider_id must be a safe identifier")
+    if not isinstance(adapter_digest, str) or not _HEX.fullmatch(adapter_digest):
+        raise ValueError("adapter_digest must be a lowercase SHA-256 digest")
+    if (
+        not isinstance(model_ids, list)
+        or not model_ids
+        or any(not isinstance(item, str) or not re.fullmatch(r"[A-Za-z0-9._-]{1,128}", item) for item in model_ids)
+        or len(model_ids) != len(set(model_ids))
+    ):
+        raise ValueError("model_ids must be a non-empty unique list of safe model identifiers")
+    if type(is_local) is not bool or type(supports_source_code) is not bool:
+        raise ValueError("provider capability flags must be booleans")
+    if is_local:
+        if terms_version is not None:
+            raise ValueError("local providers must not declare remote terms")
+    elif not isinstance(terms_version, str) or not terms_version.strip() or len(terms_version) > 256:
+        raise ValueError("remote providers require an exact non-empty terms_version")
+    if (
+        not isinstance(eligible_classifications, list)
+        or not eligible_classifications
+        or any(not isinstance(item, str) or item not in _CLASSIFICATIONS for item in eligible_classifications)
+        or len(eligible_classifications) != len(set(eligible_classifications))
+    ):
+        raise ValueError("eligible_classifications must be a non-empty unique classification list")
+    if not isinstance(signer_id, str) or not _SIGNER.fullmatch(signer_id):
+        raise ValueError("signer_id must be a safe identifier")
+    issued = _parse_timestamp(issued_at)
+    expires = _parse_timestamp(expires_at)
+    if expires <= issued or expires - issued > timedelta(days=365):
+        raise ValueError("manifest validity must be positive and no longer than 365 days")
+
+    return {
+        "schema_version": 1,
+        "provider_id": provider_id,
+        "adapter_digest": adapter_digest,
+        "model_ids": list(model_ids),
+        "is_local": is_local,
+        "terms_version": terms_version,
+        "eligible_classifications": list(eligible_classifications),
+        "supports_source_code": supports_source_code,
+        "issued_at": issued_at,
+        "expires_at": expires_at,
+        "attestation": {
+            "status": "approved",
+            "signer_id": signer_id,
+            "algorithm": "Ed25519",
+            "signature": "",
+            "signature_digest": hashlib.sha256(b"").hexdigest(),
+        },
+        "report_digest": "0" * 64,
+    }
+
+
+def provider_adapter_manifest_signing_payload(manifest: dict[str, Any]) -> bytes:
+    """Return canonical bytes for an independent Ed25519 signer."""
+    if not isinstance(manifest, dict) or set(manifest) != _MANIFEST_KEYS:
+        raise ValueError("provider adapter manifest schema is invalid")
+    attestation = manifest.get("attestation")
+    if (
+        not isinstance(attestation, dict)
+        or set(attestation) != _ATTESTATION_KEYS
+        or attestation.get("status") != "approved"
+        or attestation.get("algorithm") != "Ed25519"
+        or not isinstance(attestation.get("signer_id"), str)
+        or not _SIGNER.fullmatch(attestation["signer_id"])
+    ):
+        raise ValueError("provider adapter manifest signer metadata is invalid")
+    return attestation_signing_payload(manifest)
+
+
+def finalize_provider_adapter_manifest(
+    manifest: dict[str, Any],
+    *,
+    signature: bytes,
+) -> dict[str, Any]:
+    """Attach an externally produced Ed25519 signature and final report digest."""
+    if not isinstance(signature, bytes) or len(signature) != 64:
+        raise ValueError("Ed25519 signature must contain exactly 64 bytes")
+    provider_adapter_manifest_signing_payload(manifest)
+    finalized = dict(manifest)
+    finalized["attestation"] = dict(manifest["attestation"])
+    finalized["attestation"]["signature"] = base64.b64encode(signature).decode("ascii")
+    finalized["attestation"]["signature_digest"] = hashlib.sha256(signature).hexdigest()
+    unsigned = dict(finalized)
+    unsigned.pop("report_digest", None)
+    canonical = json.dumps(
+        unsigned, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+    ).encode("utf-8")
+    finalized["report_digest"] = hashlib.sha256(canonical).hexdigest()
+    return finalized
 
 
 class ProviderAdapterAttestationGate:
