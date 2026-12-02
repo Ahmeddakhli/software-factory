@@ -170,3 +170,14 @@ The module `software_factory.workforce_adapters` defines explicit AgentAdapter, 
 - Registration and lookup never call adapter methods.
 
 The registry is an integration seam, not a live provider/CLI/tool plugin loader. Concrete Agent invocation must pass Resource-Aware Inference and Model Egress Broker; Worker execution must pass the dispatch/approval/Coordinator/runtime gates; Tool execution must pass the lease-bound Tool Gateway. No adapter can grant itself capabilities.
+
+## Workforce role context integration
+
+The module `software_factory.workforce_context` maps Workforce roles into the existing Context Builder's approved role filters:
+
+- Product Analyst / Architect → planner
+- Developer / Docs Writer → implementer
+- QA Engineer → verifier
+- Security Reviewer / Code Reviewer → reviewer
+
+The wrapper delegates all project isolation, source trust, role filtering, classification, and byte-budget enforcement to the existing Context Builder. It adds the Workforce role to the context before recomputing the digest, so the context digest binds both the Factory context role and the exact Workforce role. No project files are read and no network request is performed by the wrapper.
