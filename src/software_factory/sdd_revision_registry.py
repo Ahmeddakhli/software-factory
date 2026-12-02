@@ -17,6 +17,7 @@ from typing import Any
 from software_factory.db import session
 from software_factory.sdd_contracts import validate_sdd_artifact
 from software_factory.service import _append_event, _now
+from software_factory.principal_attestation import TrustedPrincipalAttestationGate
 
 _MAX_CONTENT_BYTES = 256 * 1024
 _MAX_PROVENANCE_BYTES = 8 * 1024
@@ -80,6 +81,8 @@ def register_sdd_revision(
     decision_log: Mapping[str, Any] | None = None,
     analysis_report: Mapping[str, Any] | None = None,
     workforce_plan: Mapping[str, Any] | None = None,
+    principal_attestation: Mapping[str, Any] | None = None,
+    principal_gate: TrustedPrincipalAttestationGate | None = None,
 ) -> dict[str, Any]:
     """Validate and append one immutable revision against the current WorkItem version."""
     if not isinstance(artifact, Mapping):
@@ -102,6 +105,14 @@ def register_sdd_revision(
     actor_id = _bounded_text(actor_id, "actor_id", 128)
     actor_role = _bounded_text(actor_role, "actor_role", 64)
     provenance_value = _provenance(provenance)
+    if (principal_attestation is None) != (principal_gate is None):
+        raise SDDRevisionError('principal_attestation and principal_gate must be supplied together')
+    verified_principal = None
+    if principal_attestation is not None:
+        try:
+            verified_principal = principal_gate.verify(dict(principal_attestation), expected_subject_id=actor_id, required_role=actor_role)
+        except (TypeError, ValueError) as error:
+            raise SDDRevisionError(f'revision author identity verification failed: {error}') from error
     content_json = _canonical(normalized)
     if len(content_json.encode("utf-8")) > _MAX_CONTENT_BYTES:
         raise SDDRevisionError("artifact exceeds the 256 KiB revision limit")
@@ -125,9 +136,12 @@ def register_sdd_revision(
             (work_item_id, artifact_type, artifact_id),
         ).fetchone()
         existing_digest = connection.execute(
-            """SELECT revision_id, revision_number FROM sdd_artifact_revisions
-               WHERE work_item_id = ? AND artifact_type = ? AND artifact_id = ?
-                 AND artifact_digest = ?""",
+            """SELECT r.revision_id, r.revision_number,
+                      EXISTS(SELECT 1 FROM sdd_revision_principal_bindings p
+                             WHERE p.revision_id = r.revision_id) AS has_attested_author
+               FROM sdd_artifact_revisions r
+               WHERE r.work_item_id = ? AND r.artifact_type = ? AND r.artifact_id = ?
+                 AND r.artifact_digest = ?""",
             (work_item_id, artifact_type, artifact_id, artifact_digest),
         ).fetchone()
         if existing_digest is not None:
@@ -135,6 +149,7 @@ def register_sdd_revision(
                 "revision_id": existing_digest["revision_id"],
                 "revision_number": existing_digest["revision_number"],
                 "artifact_digest": artifact_digest,
+                "actor_identity_kind": "externally_attested" if existing_digest["has_attested_author"] else "caller_asserted",
                 "idempotent_replay": True,
                 "approval_performed": False,
                 "dispatch_performed": False,
@@ -159,6 +174,19 @@ def register_sdd_revision(
                 _canonical(provenance_value), actor_id, actor_role, created_at,
             ),
         )
+        if verified_principal is not None:
+            connection.execute(
+                """INSERT INTO sdd_revision_principal_bindings(
+                    revision_id, issuer, subject_id, roles_json, authn_context,
+                    assurance_level, signer_id, claims_digest, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    revision_id, verified_principal["issuer"], verified_principal["subject_id"],
+                    _canonical(verified_principal["roles"]), verified_principal["authn_context"],
+                    verified_principal["assurance_level"], verified_principal["signer_id"],
+                    verified_principal["claims_digest"], created_at,
+                ),
+            )
         _append_event(
             connection, aggregate_type="SDDArtifact",
             aggregate_id=f"{work_item_id}:{artifact_type}:{artifact_id}",
@@ -170,6 +198,8 @@ def register_sdd_revision(
                 "revision_number": revision_number, "artifact_digest": artifact_digest,
                 "previous_revision_digest": previous_digest,
                 "actor_id": actor_id, "actor_role": actor_role,
+                "actor_identity_kind": "externally_attested" if verified_principal else "caller_asserted",
+                "actor_identity_claims_digest": verified_principal["claims_digest"] if verified_principal else None,
             },
             created_at=created_at,
         )
@@ -178,6 +208,8 @@ def register_sdd_revision(
         "revision_id": revision_id, "revision_number": revision_number,
         "artifact_type": artifact_type, "artifact_id": artifact_id,
         "artifact_digest": artifact_digest, "previous_revision_digest": previous_digest,
+        "actor_identity_kind": "externally_attested" if verified_principal else "caller_asserted",
+        "actor_identity_claims_digest": verified_principal["claims_digest"] if verified_principal else None,
         "work_item_version": item["version"], "idempotent_replay": False,
         "approval_performed": False, "dispatch_performed": False,
         "execution_performed": False,
@@ -205,12 +237,20 @@ def list_sdd_revisions(
             """SELECT revision_id, project_id, work_item_id, work_item_version,
                       artifact_type, artifact_id, schema_version, revision_number,
                       artifact_digest, previous_revision_digest, actor_id, actor_role,
-                      actor_identity_kind, created_at
+                      actor_identity_kind, created_at,
+                      EXISTS(SELECT 1 FROM sdd_revision_principal_bindings p
+                             WHERE p.revision_id = sdd_artifact_revisions.revision_id)
+                          AS has_attested_author
                FROM sdd_artifact_revisions WHERE """ + " AND ".join(clauses) +
             " ORDER BY artifact_type, artifact_id, revision_number",
             values,
         ).fetchall()
-    return [dict(row) for row in rows]
+    result = []
+    for row in rows:
+        item = dict(row)
+        item["actor_identity_kind"] = "externally_attested" if item.pop("has_attested_author") else "caller_asserted"
+        result.append(item)
+    return result
 
 
 def get_sdd_revision(database_path: str | Path, *, revision_id: str) -> dict[str, Any]:
@@ -218,11 +258,22 @@ def get_sdd_revision(database_path: str | Path, *, revision_id: str) -> dict[str
     revision_id = _bounded_text(revision_id, "revision_id", 64)
     with session(database_path) as connection:
         row = connection.execute(
-            "SELECT * FROM sdd_artifact_revisions WHERE revision_id = ?", (revision_id,)
+            """SELECT r.*, p.issuer AS identity_issuer, p.subject_id AS identity_subject_id,
+                      p.roles_json AS identity_roles_json, p.authn_context AS identity_authn_context,
+                      p.assurance_level AS identity_assurance_level, p.signer_id AS identity_signer_id,
+                      p.claims_digest AS identity_claims_digest
+               FROM sdd_artifact_revisions r
+               LEFT JOIN sdd_revision_principal_bindings p ON p.revision_id = r.revision_id
+               WHERE r.revision_id = ?""", (revision_id,)
         ).fetchone()
     if row is None:
         raise SDDRevisionError(f"Unknown SDD revision: {revision_id}")
     result = dict(row)
+    result["actor_identity_kind"] = "externally_attested" if result.get("identity_subject_id") else "caller_asserted"
+    if result.get("identity_roles_json") is not None:
+        result["identity_roles"] = json.loads(result.pop("identity_roles_json"))
+    else:
+        result.pop("identity_roles_json", None)
     try:
         result["artifact"] = json.loads(result.pop("content_json"))
         result["provenance"] = json.loads(result.pop("provenance_json"))
