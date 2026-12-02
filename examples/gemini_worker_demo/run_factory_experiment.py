@@ -26,7 +26,6 @@ from software_factory.artifacts import ArtifactStore
 from software_factory.gemini_demo_runtime import (
     DEMO_PROJECT_ID,
     TARGET_RELATIVE,
-    ExperimentalGeminiDemoRuntime,
 )
 from software_factory.gemini_dispatch import (
     request_demo_worker_approval,
@@ -54,7 +53,7 @@ DEFAULT_TASK = "Trim surrounding whitespace from the name before returning the g
 def _host_resources() -> HostResources:
     try:
         ram_mb = int(
-            os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") / (1024 * 1024)
+            os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_AVPHYS_PAGES") / (1024 * 1024)
         )
     except (AttributeError, ValueError, OSError):
         ram_mb = 2048
