@@ -13,6 +13,7 @@ def test_workforce_status_keeps_all_live_execution_gates_closed():
     assert status["execution_enabled"] is False
     assert status["provider_adapter_qualification"] == "independent_ed25519_manifest_gate_available_unconfigured"
     assert status["readiness"]["agent_invocation"]["status"] == "disabled"
+    assert "Resource-aware Workforce Agent invocation is implemented" in status["readiness"]["agent_invocation"]["reason"]
     assert status["readiness"]["worker_execution"]["status"] == "disabled"
     assert status["readiness"]["tool_invocation"]["status"] == "disabled"
     assert status["delegation_lifecycle"] == "append_only_evidence_gated"
