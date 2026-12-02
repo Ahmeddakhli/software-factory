@@ -106,8 +106,10 @@ def _read_work_item(
 
     wal_path = Path(str(path) + "-wal")
     shm_path = Path(str(path) + "-shm")
-    if wal_path.exists() and not shm_path.exists():
-        raise ValueError("read-only preview refuses a WAL database without its shared-memory file")
+    if wal_path.is_symlink() or shm_path.is_symlink():
+        raise ValueError("Factory database WAL sidecars must not be symbolic links")
+    if wal_path.exists():
+        raise ValueError("read-only preview refuses databases with a WAL sidecar; checkpoint it separately and retry")
 
     uri = f"file:{quote(str(path), safe='/')}?mode=ro"
     connection: sqlite3.Connection | None = None
