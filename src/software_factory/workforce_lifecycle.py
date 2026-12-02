@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from software_factory.db import session
+from software_factory.dispatch import validate_dispatch_contract
 from software_factory.service import _append_event, _now
 
 _ROLE_TO_DISPATCH_ROLE = {
@@ -81,8 +82,13 @@ def bind_dispatch_attempt(
         if attempt is None:
             raise WorkforceLifecycleError(f"Unknown dispatch attempt: {attempt_id}")
         contract = json.loads(attempt["contract_json"])
+        try:
+            contract = validate_dispatch_contract(contract)
+        except (TypeError, ValueError) as error:
+            raise WorkforceLifecycleError("stored dispatch contract is invalid") from error
         if (
-            contract.get("attempt_id") != attempt_id
+            attempt["worker_id"] != delegation["executor_id"]
+            or contract.get("attempt_id") != attempt_id
             or contract.get("dispatch_id") != attempt["dispatch_id"]
             or contract.get("contract_digest") != attempt["contract_digest"]
             or contract.get("project_id") != plan["project_id"]
@@ -246,7 +252,7 @@ def record_delegation_completion(
 
         checks = connection.execute(
             """
-            SELECT status, evidence_type, evidence_digest
+            SELECT criterion_index, criterion_text, status, evidence_type, evidence_digest
             FROM verification_checks WHERE verification_id = ?
             ORDER BY criterion_index
             """,
@@ -259,8 +265,14 @@ def record_delegation_completion(
         criteria = json.loads(work_item["acceptance_criteria_json"])
         if (
             len(checks) != len(criteria)
-            or any(row["status"] != "Passed" or row["evidence_type"] == "fixture" for row in checks)
-            or any(len(row["evidence_digest"]) != 64 for row in checks)
+            or any(
+                row["criterion_index"] != index
+                or row["criterion_text"] != criteria[index]
+                or row["status"] != "Passed"
+                or row["evidence_type"] == "fixture"
+                or len(row["evidence_digest"]) != 64
+                for index, row in enumerate(checks)
+            )
         ):
             raise WorkforceLifecycleError("trusted verification does not contain passing evidence for every criterion")
 
