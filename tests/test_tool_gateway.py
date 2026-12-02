@@ -681,3 +681,33 @@ def test_process_exec_handoff_is_exactly_scoped_and_bounded(tmp_path):
     assert result["stdout"] == b"2 passed"
     assert runtime.calls[0]["resource"] == resource
     assert runtime.calls[0]["payload"] is None
+
+
+def test_execution_handoff_requires_the_current_lease_bearer(tmp_path):
+    database = tmp_path / "factory.sqlite3"
+    _item, attempt, lease = make_running_attempt(database)
+    issued = _issue_for_execution(database, attempt, lease, "filesystem.read", "src/routes.py")
+    runtime = FakeQualifiedToolRuntime(
+        result=ToolExecutionResult(
+            operation="filesystem.read", resource="src/routes.py",
+            exit_code=0, read_bytes=b"must not be read",
+        )
+    )
+
+    result = execute_tool_call(
+        database,
+        runtime=runtime,
+        capability_token=issued["capability_token"],
+        attempt_id=attempt["attempt_id"],
+        worker_id="implementer-01",
+        lease_token="x" * 40,
+        fencing_token=lease["fencing_token"],
+        operation="filesystem.read",
+        resource="src/routes.py",
+    )
+
+    assert result["authorized"] is False
+    assert result["executed"] is False
+    assert result["reason"] == "dispatch_lease_token_mismatch"
+    assert runtime.calls == []
+    assert list_capabilities(database, attempt_id=attempt["attempt_id"])[0]["status"] == "Issued"
