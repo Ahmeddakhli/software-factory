@@ -53,7 +53,12 @@ def inventory_scaffold(
 
     entries: list[dict[str, Any]] = []
     total_bytes = 0
-    for current_root, directory_names, file_names in os.walk(root, topdown=True, followlinks=False):
+    def _walk_error(error: OSError) -> None:
+        raise SpecKitInventoryError("cannot traverse scaffold directory") from error
+
+    for current_root, directory_names, file_names in os.walk(
+        root, topdown=True, onerror=_walk_error, followlinks=False
+    ):
         current = Path(current_root)
         kept_directories: list[str] = []
         for name in sorted(directory_names):
@@ -74,33 +79,32 @@ def inventory_scaffold(
             relative = candidate.relative_to(root).as_posix()
             if candidate.is_symlink():
                 raise SpecKitInventoryError(f"scaffold contains a symlink file: {relative}")
-            try:
-                metadata = candidate.lstat()
-            except OSError as error:
-                raise SpecKitInventoryError(f"cannot inspect scaffold file: {relative}") from error
-            if not stat.S_ISREG(metadata.st_mode):
-                raise SpecKitInventoryError(f"scaffold contains a non-regular file: {relative}")
-            if metadata.st_size > max_file_bytes:
-                raise SpecKitInventoryError(f"scaffold file exceeds max_file_bytes: {relative}")
             if len(entries) + 1 > max_files:
                 raise SpecKitInventoryError("scaffold exceeds max_files")
-            total_bytes += metadata.st_size
-            if total_bytes > max_total_bytes:
-                raise SpecKitInventoryError("scaffold exceeds max_total_bytes")
 
             digest = hashlib.sha256()
             size = 0
+            flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
             try:
-                with candidate.open("rb") as stream:
+                descriptor = os.open(candidate, flags)
+                with os.fdopen(descriptor, "rb") as stream:
+                    metadata = os.fstat(stream.fileno())
+                    if not stat.S_ISREG(metadata.st_mode):
+                        raise SpecKitInventoryError(f"scaffold contains a non-regular file: {relative}")
+                    if metadata.st_size > max_file_bytes:
+                        raise SpecKitInventoryError(f"scaffold file exceeds max_file_bytes: {relative}")
                     while chunk := stream.read(64 * 1024):
                         size += len(chunk)
-                        if size > max_file_bytes or total_bytes - metadata.st_size + size > max_total_bytes:
-                            raise SpecKitInventoryError(f"scaffold file grew beyond configured limits: {relative}")
+                        if size > max_file_bytes or total_bytes + size > max_total_bytes:
+                            raise SpecKitInventoryError(f"scaffold exceeds configured byte limits: {relative}")
                         digest.update(chunk)
             except OSError as error:
-                raise SpecKitInventoryError(f"cannot read scaffold file: {relative}") from error
+                raise SpecKitInventoryError(f"cannot safely read scaffold file: {relative}") from error
             if size != metadata.st_size:
                 raise SpecKitInventoryError(f"scaffold file changed while being inventoried: {relative}")
+            total_bytes += size
+            if total_bytes > max_total_bytes:
+                raise SpecKitInventoryError("scaffold exceeds max_total_bytes")
 
             entries.append({
                 "path": relative,
