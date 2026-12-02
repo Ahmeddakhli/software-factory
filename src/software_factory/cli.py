@@ -246,6 +246,7 @@ def build_parser() -> argparse.ArgumentParser:
     request_approval.add_argument("--digest", required=True)
     request_approval.add_argument("--scope", action="append", required=True, help="Exact scope KEY=VALUE; repeat as needed")
     request_approval.add_argument("--ttl-seconds", type=int, default=3600)
+    request_approval.add_argument("--sdd-revision", help="Bind sdd.artifact.approve to this exact immutable revision ID")
 
     for decision in ("approve", "deny", "revoke"):
         decide = approval_commands.add_parser(decision, help=f"{decision.title()} a pending approval")
@@ -773,6 +774,7 @@ def main(argv: list[str] | None = None) -> int:
                 subject_digest=args.digest,
                 scope=_parse_scope(args.scope),
                 ttl_seconds=args.ttl_seconds,
+                sdd_revision_id=args.sdd_revision,
             )
             print(
                 f"Approval requested: {approval_record['approval_id']} "
