@@ -1017,6 +1017,17 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(skill_status(), ensure_ascii=False, indent=2))
             return 0
 
+
+        if args.command == "spec-kit" and args.spec_kit_command == "preview":
+            result = preview_spec_kit_feature(
+                args.root,
+                args.feature_dir,
+                source_version=args.source_version,
+                source_commit=args.source_commit,
+            )
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+            return 0
+
         if args.command == "spec-kit" and args.spec_kit_command == "inventory":
             root = _resolve_cli_file_path(args.root)
             output = _prepare_new_cli_output_path(args.output)
