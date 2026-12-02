@@ -16,7 +16,7 @@ A plan digest proves content consistency, not executor identity or qualification
 3. Require the WorkItem to be in Planned or Ready state; do not transition it as a side effect.
 4. Persist immutable plan/task JSON, SHA-256 digests, deterministic UUIDv5 identities, and append-only Factory events in one transaction.
 5. Re-run a trusted qualification verifier at persistence time for every assigned executor. Only literal True accepts; missing or failed verification aborts the entire persistence operation.
-6. Store unassigned roles as BlockedUnassigned. Store assigned tasks as Prepared only when every dependency is also Prepared; otherwise BlockedDependency.
+6. Store unassigned roles as BlockedUnassigned. Store only dependency-free assigned tasks as Prepared. Any task with prerequisites remains BlockedDependency until a later lifecycle integration records verified prerequisite completion.
 7. Expose read-only CLI commands for listing and showing plans.
 8. Keep all delegation envelopes non-executable. Persistence must not create approvals, dispatch attempts, leases, capability tokens, model calls, process executions, Git actions, or deployments.
 
@@ -48,3 +48,8 @@ Negative:
 - Map Workforce role contracts to existing dispatch roles without widening capabilities.
 - Add a Coordinator-owned delegation scheduler only after sandbox and approval gates pass.
 - Add real Agent/Worker adapters behind explicit provider and runtime contracts.
+
+
+## Dispatch bridge follow-up
+
+A separate Workforce-to-Dispatch bridge may prepare and validate an existing-schema dispatch contract for a Prepared delegation assigned to a Worker adapter. It verifies plan/delegation digests and membership, maps the Workforce role to the existing dispatch role, and binds the exact Worker identity. It only returns a validated contract; the Dispatch Store still consumes exact approvals and the Coordinator remains the sole dispatch authority. Agent and Tool executors are not process Workers and require their own adapters/gateways.
