@@ -496,9 +496,10 @@ def decide_approval(
             """
             SELECT a.approval_id, a.work_item_id, a.action, a.subject_digest,
                    a.scope_json, a.status, a.expires_at, a.version,
-                   b.revision_id
+                   b.revision_id, r.artifact_type
             FROM approvals a
             LEFT JOIN sdd_revision_approval_bindings b ON b.approval_id = a.approval_id
+            LEFT JOIN sdd_artifact_revisions r ON r.revision_id = b.revision_id
             WHERE a.approval_id = ?
             """,
             (approval_id,),
@@ -541,6 +542,16 @@ def decide_approval(
                         "trusted SDD review requires an externally attested revision author"
                     )
                 author_subject_id = author["subject_id"]
+                if row["artifact_type"] == "verification_evidence":
+                    evidence_binding = connection.execute(
+                        """SELECT evidence_digest FROM sdd_revision_evidence_bindings
+                           WHERE evidence_revision_id = ?""",
+                        (row["revision_id"],),
+                    ).fetchone()
+                    if evidence_binding is None or evidence_binding["evidence_digest"] != row["subject_digest"]:
+                        raise ValueError(
+                            "trusted review of verification evidence requires an exact specification revision binding"
+                        )
                 try:
                     verified_reviewer = reviewer_gate.verify(
                         dict(reviewer_attestation),

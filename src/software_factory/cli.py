@@ -452,6 +452,10 @@ def build_parser() -> argparse.ArgumentParser:
     sdd_register.add_argument("--decision-log-file", type=Path)
     sdd_register.add_argument("--analysis-report-file", type=Path)
     sdd_register.add_argument("--workforce-plan-file", type=Path)
+    sdd_register.add_argument(
+        "--evidence-for-revision",
+        help="Bind verification_evidence to this exact registered specification revision",
+    )
 
     sdd_list = sdd_commands.add_parser("list-revisions", help="List SDD revision metadata without artifact contents")
     sdd_list.add_argument("--work-item-id", required=True)
@@ -1157,6 +1161,7 @@ def main(argv: list[str] | None = None) -> int:
                     _load_json_object(args.workforce_plan_file)
                     if args.workforce_plan_file is not None else None
                 ),
+                evidence_for_revision_id=args.evidence_for_revision,
             )
             print(json.dumps(result, ensure_ascii=False, indent=2))
             return 0

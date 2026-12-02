@@ -83,6 +83,7 @@ def register_sdd_revision(
     workforce_plan: Mapping[str, Any] | None = None,
     principal_attestation: Mapping[str, Any] | None = None,
     principal_gate: TrustedPrincipalAttestationGate | None = None,
+    evidence_for_revision_id: str | None = None,
 ) -> dict[str, Any]:
     """Validate and append one immutable revision against the current WorkItem version."""
     if not isinstance(artifact, Mapping):
@@ -104,6 +105,10 @@ def register_sdd_revision(
     work_item_id = _bounded_text(normalized.get("work_item_id"), "work_item_id", 128)
     actor_id = _bounded_text(actor_id, "actor_id", 128)
     actor_role = _bounded_text(actor_role, "actor_role", 64)
+    if evidence_for_revision_id is not None:
+        if artifact_type != "verification_evidence":
+            raise SDDRevisionError("evidence_for_revision_id is only valid for verification_evidence")
+        evidence_for_revision_id = _bounded_text(evidence_for_revision_id, "evidence_for_revision_id", 64)
     provenance_value = _provenance(provenance)
     if (principal_attestation is None) != (principal_gate is None):
         raise SDDRevisionError('principal_attestation and principal_gate must be supplied together')
@@ -129,6 +134,26 @@ def register_sdd_revision(
         if item["project_id"] != project_id:
             raise SDDRevisionError("artifact project_id does not match the registered WorkItem")
 
+        evidence_target = None
+        if evidence_for_revision_id is not None:
+            evidence_target = connection.execute(
+                """SELECT revision_id, project_id, work_item_id, artifact_type,
+                          artifact_id, artifact_digest
+                   FROM sdd_artifact_revisions WHERE revision_id = ?""",
+                (evidence_for_revision_id,),
+            ).fetchone()
+            if evidence_target is None:
+                raise SDDRevisionError("evidence specification revision is not registered")
+            if (
+                evidence_target["artifact_type"] != "specification"
+                or evidence_target["project_id"] != project_id
+                or evidence_target["work_item_id"] != work_item_id
+                or evidence_target["artifact_id"] != normalized["specification_id"]
+            ):
+                raise SDDRevisionError(
+                    "verification evidence must bind a specification revision with the exact project, WorkItem, and artifact ID"
+                )
+
         latest = connection.execute(
             """SELECT revision_number, artifact_digest FROM sdd_artifact_revisions
                WHERE work_item_id = ? AND artifact_type = ? AND artifact_id = ?
@@ -138,18 +163,31 @@ def register_sdd_revision(
         existing_digest = connection.execute(
             """SELECT r.revision_id, r.revision_number,
                       EXISTS(SELECT 1 FROM sdd_revision_principal_bindings p
-                             WHERE p.revision_id = r.revision_id) AS has_attested_author
+                             WHERE p.revision_id = r.revision_id) AS has_attested_author,
+                      eb.specification_revision_id AS evidence_for_revision_id,
+                      eb.specification_digest, eb.source_revision
                FROM sdd_artifact_revisions r
+               LEFT JOIN sdd_revision_evidence_bindings eb
+                 ON eb.evidence_revision_id = r.revision_id
                WHERE r.work_item_id = ? AND r.artifact_type = ? AND r.artifact_id = ?
                  AND r.artifact_digest = ?""",
             (work_item_id, artifact_type, artifact_id, artifact_digest),
         ).fetchone()
         if existing_digest is not None:
+            if evidence_for_revision_id is not None and existing_digest["evidence_for_revision_id"] != evidence_for_revision_id:
+                raise SDDRevisionError("idempotent evidence revision cannot be rebound to a different specification revision")
             return {
                 "revision_id": existing_digest["revision_id"],
                 "revision_number": existing_digest["revision_number"],
                 "artifact_digest": artifact_digest,
                 "actor_identity_kind": "externally_attested" if existing_digest["has_attested_author"] else "caller_asserted",
+                "evidence_binding_kind": (
+                    "explicit_revision_link" if existing_digest["evidence_for_revision_id"] else
+                    "unbound" if artifact_type == "verification_evidence" else None
+                ),
+                "evidence_for_revision_id": existing_digest["evidence_for_revision_id"],
+                "specification_digest": existing_digest["specification_digest"],
+                "source_revision": existing_digest["source_revision"],
                 "idempotent_replay": True,
                 "approval_performed": False,
                 "dispatch_performed": False,
@@ -187,6 +225,18 @@ def register_sdd_revision(
                     verified_principal["claims_digest"], created_at,
                 ),
             )
+        if evidence_target is not None:
+            connection.execute(
+                """INSERT INTO sdd_revision_evidence_bindings(
+                    evidence_revision_id, specification_revision_id, evidence_digest,
+                    specification_digest, source_revision, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?)""",
+                (
+                    revision_id, evidence_target["revision_id"], artifact_digest,
+                    evidence_target["artifact_digest"], normalized["source_revision"], created_at,
+                ),
+            )
+
         _append_event(
             connection, aggregate_type="SDDArtifact",
             aggregate_id=f"{work_item_id}:{artifact_type}:{artifact_id}",
@@ -200,6 +250,12 @@ def register_sdd_revision(
                 "actor_id": actor_id, "actor_role": actor_role,
                 "actor_identity_kind": "externally_attested" if verified_principal else "caller_asserted",
                 "actor_identity_claims_digest": verified_principal["claims_digest"] if verified_principal else None,
+                "evidence_binding_kind": "explicit_revision_link" if evidence_target else (
+                    "unbound" if artifact_type == "verification_evidence" else None
+                ),
+                "evidence_for_revision_id": evidence_target["revision_id"] if evidence_target else None,
+                "specification_digest": evidence_target["artifact_digest"] if evidence_target else None,
+                "source_revision": normalized.get("source_revision") if artifact_type == "verification_evidence" else None,
             },
             created_at=created_at,
         )
@@ -210,6 +266,13 @@ def register_sdd_revision(
         "artifact_digest": artifact_digest, "previous_revision_digest": previous_digest,
         "actor_identity_kind": "externally_attested" if verified_principal else "caller_asserted",
         "actor_identity_claims_digest": verified_principal["claims_digest"] if verified_principal else None,
+        "evidence_binding_kind": (
+            "explicit_revision_link" if evidence_target else
+            "unbound" if artifact_type == "verification_evidence" else None
+        ),
+        "evidence_for_revision_id": evidence_target["revision_id"] if evidence_target else None,
+        "specification_digest": evidence_target["artifact_digest"] if evidence_target else None,
+        "source_revision": normalized.get("source_revision") if artifact_type == "verification_evidence" else None,
         "work_item_version": item["version"], "idempotent_replay": False,
         "approval_performed": False, "dispatch_performed": False,
         "execution_performed": False,
@@ -234,21 +297,29 @@ def list_sdd_revisions(
         values.append(_bounded_text(artifact_id, "artifact_id", 128))
     with session(database_path) as connection:
         rows = connection.execute(
-            """SELECT revision_id, project_id, work_item_id, work_item_version,
-                      artifact_type, artifact_id, schema_version, revision_number,
-                      artifact_digest, previous_revision_digest, actor_id, actor_role,
-                      actor_identity_kind, created_at,
+            """SELECT r.revision_id, r.project_id, r.work_item_id, r.work_item_version,
+                      r.artifact_type, r.artifact_id, r.schema_version, r.revision_number,
+                      r.artifact_digest, r.previous_revision_digest, r.actor_id, r.actor_role,
+                      r.actor_identity_kind, r.created_at,
                       EXISTS(SELECT 1 FROM sdd_revision_principal_bindings p
-                             WHERE p.revision_id = sdd_artifact_revisions.revision_id)
-                          AS has_attested_author
-               FROM sdd_artifact_revisions WHERE """ + " AND ".join(clauses) +
-            " ORDER BY artifact_type, artifact_id, revision_number",
+                             WHERE p.revision_id = r.revision_id) AS has_attested_author,
+                      eb.specification_revision_id AS evidence_for_revision_id,
+                      eb.specification_digest, eb.source_revision
+               FROM sdd_artifact_revisions r
+               LEFT JOIN sdd_revision_evidence_bindings eb
+                 ON eb.evidence_revision_id = r.revision_id
+               WHERE """ + " AND ".join(clauses) +
+            " ORDER BY r.artifact_type, r.artifact_id, r.revision_number",
             values,
         ).fetchall()
     result = []
     for row in rows:
         item = dict(row)
         item["actor_identity_kind"] = "externally_attested" if item.pop("has_attested_author") else "caller_asserted"
+        item["evidence_binding_kind"] = (
+            "explicit_revision_link" if item.get("evidence_for_revision_id") else
+            "unbound" if item["artifact_type"] == "verification_evidence" else None
+        )
         result.append(item)
     return result
 
@@ -261,15 +332,22 @@ def get_sdd_revision(database_path: str | Path, *, revision_id: str) -> dict[str
             """SELECT r.*, p.issuer AS identity_issuer, p.subject_id AS identity_subject_id,
                       p.roles_json AS identity_roles_json, p.authn_context AS identity_authn_context,
                       p.assurance_level AS identity_assurance_level, p.signer_id AS identity_signer_id,
-                      p.claims_digest AS identity_claims_digest
+                      p.claims_digest AS identity_claims_digest,
+                      eb.specification_revision_id AS evidence_for_revision_id,
+                      eb.specification_digest, eb.source_revision
                FROM sdd_artifact_revisions r
                LEFT JOIN sdd_revision_principal_bindings p ON p.revision_id = r.revision_id
+               LEFT JOIN sdd_revision_evidence_bindings eb ON eb.evidence_revision_id = r.revision_id
                WHERE r.revision_id = ?""", (revision_id,)
         ).fetchone()
     if row is None:
         raise SDDRevisionError(f"Unknown SDD revision: {revision_id}")
     result = dict(row)
     result["actor_identity_kind"] = "externally_attested" if result.get("identity_subject_id") else "caller_asserted"
+    result["evidence_binding_kind"] = (
+        "explicit_revision_link" if result.get("evidence_for_revision_id") else
+        "unbound" if result["artifact_type"] == "verification_evidence" else None
+    )
     if result.get("identity_roles_json") is not None:
         result["identity_roles"] = json.loads(result.pop("identity_roles_json"))
     else:
@@ -302,6 +380,20 @@ def verify_sdd_revision_chain(
             errors.append(f"artifact digest mismatch at {metadata['revision_id']}")
         if metadata["previous_revision_digest"] != expected_previous:
             errors.append(f"revision chain mismatch at {metadata['revision_id']}")
+        if artifact_type == "verification_evidence" and revision.get("evidence_for_revision_id"):
+            target = get_sdd_revision(
+                database_path, revision_id=revision["evidence_for_revision_id"]
+            )
+            evidence = revision["artifact"]
+            if (
+                target["artifact_type"] != "specification"
+                or target["project_id"] != revision["project_id"]
+                or target["work_item_id"] != revision["work_item_id"]
+                or target["artifact_id"] != evidence.get("specification_id")
+                or target["artifact_digest"] != revision.get("specification_digest")
+                or evidence.get("source_revision") != revision.get("source_revision")
+            ):
+                errors.append(f"verification evidence binding mismatch at {metadata['revision_id']}")
         expected_previous = metadata["artifact_digest"]
     return {
         "valid": not errors, "revision_count": len(revisions),
