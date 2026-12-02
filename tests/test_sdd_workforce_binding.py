@@ -174,6 +174,7 @@ def test_preview_validates_exact_mapping_to_immutable_workforce_delegations(tmp_
     database, item = registered_work_item(tmp_path)
     bundle = sdd_bundle(item)
     persisted, stored, binding = create_binding(database, item, bundle)
+    before = database.stat().st_mtime_ns
 
     result = preview_sdd_bundle(database, **bundle, workforce_binding=binding)
 
@@ -183,6 +184,10 @@ def test_preview_validates_exact_mapping_to_immutable_workforce_delegations(tmp_
     assert result["workforce"]["execution_enabled"] is False
     assert result["workforce"]["dispatch_performed"] is False
     assert all(row["status"] == "BlockedUnassigned" for row in stored["delegations"])
+    assert database.stat().st_mtime_ns == before
+    with sqlite3.connect(database) as connection:
+        assert connection.execute("SELECT COUNT(*) FROM dispatch_attempts").fetchone()[0] == 0
+        assert connection.execute("SELECT COUNT(*) FROM workforce_delegation_events").fetchone()[0] == 0
 
 
 def test_workforce_binding_rejects_role_or_digest_mismatch(tmp_path):
@@ -219,4 +224,23 @@ def test_workforce_binding_must_preserve_sdd_dependency_order(tmp_path):
     bundle["task_dag"]["tasks"][0]["depends_on"] = ["TASK-002"]
     bundle["task_dag"]["tasks"][1]["depends_on"] = []
     with pytest.raises(ValueError, match="dependencies do not preserve SDD dependency"):
+        preview_sdd_bundle(database, **bundle, workforce_binding=binding)
+
+
+@pytest.mark.parametrize(
+    "field, value, message",
+    [
+        ("workforce_plan_digest", "f" * 64, "does not match the persisted Workforce plan"),
+        ("delegation_task_digest", "e" * 64, "does not match the immutable delegation task"),
+    ],
+)
+def test_workforce_binding_rejects_forged_immutable_digests(tmp_path, field, value, message):
+    database, item = registered_work_item(tmp_path)
+    bundle = sdd_bundle(item)
+    _, _, binding = create_binding(database, item, bundle)
+    if field == "workforce_plan_digest":
+        binding[field] = value
+    else:
+        binding["bindings"][0][field] = value
+    with pytest.raises(ValueError, match=message):
         preview_sdd_bundle(database, **bundle, workforce_binding=binding)
