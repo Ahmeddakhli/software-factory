@@ -158,8 +158,8 @@ def verify_inventory(
         max_file_bytes=max_file_bytes,
         max_total_bytes=max_total_bytes,
     )
-    fields = tuple(current.keys())
-    changed = [field for field in fields if manifest.get(field) != current.get(field)]
+    changed = [field for field in current if manifest.get(field) != current.get(field)]
+    changed.extend(field for field in manifest if field not in current)
     return {
         "valid": not changed,
         "changed_fields": changed,
