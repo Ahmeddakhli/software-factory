@@ -63,7 +63,7 @@ def preview_sdd_bundle(
         workforce_plan_id = workforce_binding.get("workforce_plan_id")
         if not isinstance(workforce_plan_id, str) or not workforce_plan_id.strip():
             raise ValueError("workforce_binding must identify a persisted workforce_plan_id")
-        persisted_plan = _read_workforce_plan(
+        persisted_plan, work_item = _read_workforce_plan(
             database_path,
             plan_id=workforce_plan_id,
             project_id=spec["project_id"],
@@ -85,11 +85,12 @@ def preview_sdd_bundle(
             "dispatch_performed": False,
         }
 
-    work_item = _read_work_item(
-        database_path,
-        project_id=spec["project_id"],
-        work_item_id=spec["work_item_id"],
-    )
+    if workforce_binding is None:
+        work_item = _read_work_item(
+            database_path,
+            project_id=spec["project_id"],
+            work_item_id=spec["work_item_id"],
+        )
     return {
         "valid": True,
         "preview_only": True,
@@ -188,8 +189,8 @@ def _read_workforce_plan(
     plan_id: str,
     project_id: str,
     work_item_id: str,
-) -> dict[str, Any]:
-    """Load immutable Workforce plan/delegation rows without migrations or writes."""
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Load immutable Workforce plan/delegation rows and WorkItem in one read-only snapshot."""
     raw_path = Path(database_path).expanduser()
     candidate = raw_path if raw_path.is_absolute() else Path.cwd() / raw_path
     if any(component.is_symlink() for component in (candidate, *candidate.parents)):
@@ -235,7 +236,13 @@ def _read_workforce_plan(
         if plan_row["project_id"] != project_id or plan_row["work_item_id"] != work_item_id:
             raise ValueError("Workforce plan does not belong to the SDD project and WorkItem")
         current = connection.execute(
-            "SELECT project_id, version FROM work_items WHERE work_item_id = ?",
+            """
+            SELECT w.project_id, w.version, w.title, w.status,
+                   p.name AS project_name, p.repository
+            FROM work_items AS w
+            JOIN projects AS p ON p.project_id = w.project_id
+            WHERE w.work_item_id = ?
+            """,
             (work_item_id,),
         ).fetchone()
         if current is None or current["project_id"] != project_id:
@@ -263,16 +270,27 @@ def _read_workforce_plan(
             ]
         except (TypeError, json.JSONDecodeError) as error:
             raise ValueError("persisted Workforce plan or delegation JSON is invalid") from error
-        return {
-            "plan_id": plan_row["plan_id"],
-            "project_id": plan_row["project_id"],
-            "work_item_id": plan_row["work_item_id"],
-            "work_item_version": plan_row["work_item_version"],
-            "current_work_item_version": current["version"],
-            "plan_digest": plan_row["plan_digest"],
-            "plan": plan,
-            "delegations": delegation_values,
-        }
+        return (
+            {
+                "plan_id": plan_row["plan_id"],
+                "project_id": plan_row["project_id"],
+                "work_item_id": plan_row["work_item_id"],
+                "work_item_version": plan_row["work_item_version"],
+                "current_work_item_version": current["version"],
+                "plan_digest": plan_row["plan_digest"],
+                "plan": plan,
+                "delegations": delegation_values,
+            },
+            {
+                "work_item_id": work_item_id,
+                "project_id": current["project_id"],
+                "title": current["title"],
+                "status": current["status"],
+                "version": current["version"],
+                "project_name": current["project_name"],
+                "repository": current["repository"],
+            },
+        )
     except sqlite3.Error as error:
         raise ValueError("Factory Workforce plan could not be inspected in read-only mode") from error
     finally:
