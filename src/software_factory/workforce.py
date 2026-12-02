@@ -242,6 +242,7 @@ def plan_workforce(
         "task_type": task_type,
         "risk": risk,
         "team_pattern": "hybrid",
+        "autonomy_model": "graduated",
         "requested_autonomy": requested_autonomy,
         "effective_autonomy": effective_autonomy,
         "autonomy_clamped": autonomy_clamped,
