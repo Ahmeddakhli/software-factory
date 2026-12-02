@@ -95,10 +95,11 @@ def _read_work_item(
     work_item_id: str,
 ) -> dict[str, Any]:
     raw_path = Path(database_path).expanduser()
-    if raw_path.is_symlink():
-        raise ValueError("Factory database must not be a symbolic link")
+    candidate = raw_path if raw_path.is_absolute() else Path.cwd() / raw_path
+    if any(component.is_symlink() for component in (candidate, *candidate.parents)):
+        raise ValueError("Factory database path must not traverse symbolic links")
     try:
-        path = raw_path.resolve(strict=True)
+        path = candidate.resolve(strict=True)
     except OSError as error:
         raise ValueError("Factory database does not exist or is inaccessible") from error
     if not path.is_file():
