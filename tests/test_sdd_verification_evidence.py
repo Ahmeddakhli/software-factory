@@ -138,6 +138,9 @@ def test_project_code_execution_requires_real_classification_and_external_refere
     [
         (lambda item: item.update(result="passed", exit_code=1), "does not match exit_code"),
         (lambda item: item["changed_files"][0].update(path="../secret.txt"), "traversal"),
+        (lambda item: item["changed_files"][0].update(path="src/./secret.py"), "traversal"),
+        (lambda item: item["changed_files"][0].update(path="src//secret.py"), "traversal"),
+        (lambda item: item["changed_files"][0].update(path="C:/secret.py"), "traversal"),
         (lambda item: item["changed_files"][0].update(sha256="invalid"), "SHA-256 digest"),
         (lambda item: item.update(finished_at="2026-12-02T17:59:59+02:00"), "must not precede"),
         (lambda item: item.update(acceptance_criteria_not_covered=["AC-001"]), "must partition"),
