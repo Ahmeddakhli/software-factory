@@ -422,7 +422,6 @@ def build_parser() -> argparse.ArgumentParser:
     sdd_preview.add_argument("--decision-log-file", type=Path)
     sdd_preview.add_argument("--verification-evidence-file", type=Path)
     sdd_preview.add_argument("--workforce-binding-file", type=Path)
-    sdd_preview.add_argument("--workforce-binding-file", type=Path)
 
     model = commands.add_parser("model", help="Inspect or select a model route without invoking a provider")
     model_commands = model.add_subparsers(dest="model_command", required=True)
