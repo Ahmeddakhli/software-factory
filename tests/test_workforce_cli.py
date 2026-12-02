@@ -49,9 +49,10 @@ def test_workforce_plan_command_rejects_unknown_input_fields(tmp_path, monkeypat
 
 
 
-def test_workforce_cli_persists_plan_and_lists_delegations(tmp_path, capsys):
+def test_workforce_cli_persists_plan_and_lists_delegations(tmp_path, monkeypatch, capsys):
     from software_factory import service
 
+    monkeypatch.chdir(tmp_path)
     db = tmp_path / "factory.sqlite3"
     service.initialize(db)
     service.register_project(db, project_id="pilot", name="Pilot", repository="owner/repo")
