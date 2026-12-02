@@ -270,6 +270,7 @@ def test_blocked_dependent_delegation_cannot_be_invoked(tmp_path):
             executor_qualification_verifier=lambda _claim: True,
             model_qualification_verifier=lambda claim: claim["qualification_digest"] == MODEL_DIGEST,
             adapter_qualification_verifier=lambda _claim: True,
+            estimated_cost_microusd=0,
         )
     assert fixture["adapter"].calls == []
 
