@@ -158,7 +158,7 @@ def verify_inventory(
         max_file_bytes=max_file_bytes,
         max_total_bytes=max_total_bytes,
     )
-    fields = ("source", "scaffold_root_name", "file_count", "total_bytes", "files")
+    fields = tuple(current.keys())
     changed = [field for field in fields if manifest.get(field) != current.get(field)]
     return {
         "valid": not changed,
