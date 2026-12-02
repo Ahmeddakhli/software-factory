@@ -377,3 +377,28 @@ def test_provider_failure_is_not_retried_or_fallbacked(tmp_path):
         ).fetchone()
     assert event["event_type"] == "ModelInvocationFailed"
     assert '"automatic_retry":false' in event["payload_json"]
+
+
+def test_local_invocation_rejects_tampered_context_digest_before_provider_call(tmp_path):
+    database = tmp_path / "factory.sqlite3"
+    _item, context, request, requirements, host = make_context(database)
+    candidate, provider = make_candidate(context)
+    adapter = FakeProvider(provider)
+    tampered = dict(request)
+    tampered["context_digest"] = "f" * 64
+
+    with pytest.raises(ModelInvocationError, match="model context request is invalid"):
+        invoke_resource_aware_model(
+            database,
+            host=host,
+            task=requirements,
+            candidates=[candidate],
+            context_request=tampered,
+            provider_adapters={
+                provider.provider_id: QualifiedProviderBinding(adapter, ADAPTER_DIGEST)
+            },
+            qualification_verifier=model_verifier,
+            adapter_qualification_verifier=adapter_verifier,
+        )
+
+    assert adapter.calls == []
