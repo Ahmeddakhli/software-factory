@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator
 
-SCHEMA_VERSION = 13
+SCHEMA_VERSION = 14
 
 _MIGRATIONS = {
     1: """
@@ -565,6 +565,76 @@ _MIGRATIONS = {
     BEGIN SELECT RAISE(ABORT, 'SDD revision principal bindings are append-only'); END;
     CREATE TRIGGER sdd_revision_principal_bindings_no_delete BEFORE DELETE ON sdd_revision_principal_bindings
     BEGIN SELECT RAISE(ABORT, 'SDD revision principal bindings are append-only'); END;
+    """,
+
+    14: """
+    CREATE TABLE sdd_revision_approval_reviewer_bindings (
+        approval_id TEXT NOT NULL REFERENCES approvals(approval_id),
+        decision_version INTEGER NOT NULL CHECK (decision_version > 0),
+        revision_id TEXT NOT NULL REFERENCES sdd_artifact_revisions(revision_id),
+        artifact_digest TEXT NOT NULL CHECK (length(artifact_digest) = 64),
+        decision_status TEXT NOT NULL CHECK (decision_status IN ('Approved', 'Denied', 'Revoked')),
+        identity_kind TEXT NOT NULL CHECK (identity_kind IN ('caller_asserted', 'externally_attested')),
+        issuer TEXT, subject_id TEXT, roles_json TEXT CHECK (roles_json IS NULL OR json_valid(roles_json)),
+        authn_context TEXT, assurance_level TEXT,
+        signer_id TEXT, claims_digest TEXT, created_at TEXT NOT NULL,
+        PRIMARY KEY (approval_id, decision_version),
+        CHECK (
+            (identity_kind = 'caller_asserted' AND issuer IS NULL AND subject_id IS NULL
+             AND roles_json IS NULL AND authn_context IS NULL AND assurance_level IS NULL
+             AND signer_id IS NULL AND claims_digest IS NULL)
+            OR
+            (identity_kind = 'externally_attested' AND issuer IS NOT NULL AND subject_id IS NOT NULL
+             AND roles_json IS NOT NULL AND authn_context IS NOT NULL
+             AND assurance_level IN ('low', 'substantial', 'high')
+             AND signer_id IS NOT NULL AND claims_digest IS NOT NULL
+             AND length(claims_digest) = 64 AND json_valid(roles_json)
+             AND length(issuer) BETWEEN 1 AND 256
+             AND length(subject_id) BETWEEN 1 AND 256
+             AND length(authn_context) BETWEEN 1 AND 128
+             AND length(signer_id) BETWEEN 1 AND 128)
+        )
+    );
+    CREATE INDEX idx_sdd_revision_reviewer_history
+        ON sdd_revision_approval_reviewer_bindings(approval_id, decision_version DESC);
+    CREATE TRIGGER sdd_revision_approval_reviewer_binding_validate
+    BEFORE INSERT ON sdd_revision_approval_reviewer_bindings
+    WHEN NOT EXISTS (
+        SELECT 1
+        FROM approvals a
+        JOIN sdd_revision_approval_bindings b ON b.approval_id = a.approval_id
+        JOIN sdd_artifact_revisions r ON r.revision_id = b.revision_id
+        WHERE a.approval_id = NEW.approval_id
+          AND a.action = 'sdd.artifact.approve'
+          AND a.version = NEW.decision_version
+          AND a.status = NEW.decision_status
+          AND b.revision_id = NEW.revision_id
+          AND b.artifact_digest = NEW.artifact_digest
+          AND a.subject_digest = NEW.artifact_digest
+          AND r.artifact_digest = NEW.artifact_digest
+          AND (
+              NEW.identity_kind = 'caller_asserted'
+              OR (
+                  NEW.identity_kind = 'externally_attested'
+                  AND EXISTS (
+                      SELECT 1 FROM sdd_revision_principal_bindings author
+                      WHERE author.revision_id = NEW.revision_id
+                        AND author.subject_id <> NEW.subject_id
+                  )
+                  AND EXISTS (
+                      SELECT 1 FROM json_each(NEW.roles_json) role
+                      WHERE role.value = 'reviewer'
+                  )
+              )
+          )
+    )
+    BEGIN SELECT RAISE(ABORT, 'reviewer identity must bind the exact SDD revision and an independent author'); END;
+    CREATE TRIGGER sdd_revision_approval_reviewer_bindings_no_update
+    BEFORE UPDATE ON sdd_revision_approval_reviewer_bindings
+    BEGIN SELECT RAISE(ABORT, 'SDD reviewer bindings are append-only'); END;
+    CREATE TRIGGER sdd_revision_approval_reviewer_bindings_no_delete
+    BEFORE DELETE ON sdd_revision_approval_reviewer_bindings
+    BEGIN SELECT RAISE(ABORT, 'SDD reviewer bindings are append-only'); END;
     """,
 }
 
