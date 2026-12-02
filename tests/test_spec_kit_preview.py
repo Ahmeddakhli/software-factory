@@ -5,6 +5,7 @@ import json
 import pytest
 
 from software_factory.cli import main
+from software_factory import spec_kit_preview
 from software_factory.spec_kit_preview import (
     SpecKitPreviewError,
     preview_spec_kit_feature,
@@ -123,3 +124,17 @@ def test_spec_kit_preview_cli_outputs_read_only_mapping_summary(tmp_path, capsys
     output = json.loads(capsys.readouterr().out)
     assert output["factory_mapping"]["task_dag"] == "manual_mapping_required"
     assert output["dispatch_performed"] is False
+
+
+def test_spec_kit_preview_detects_source_drift_between_inventory_and_read(tmp_path, monkeypatch):
+    feature = scaffold(tmp_path)
+    original = spec_kit_preview._read_markdown
+
+    def mutate_before_read(path, **kwargs):
+        if path.name == "spec.md":
+            path.write_text("# Changed after inventory\\n", encoding="utf-8")
+        return original(path, **kwargs)
+
+    monkeypatch.setattr(spec_kit_preview, "_read_markdown", mutate_before_read)
+    with pytest.raises(SpecKitPreviewError, match="changed after inventory"):
+        preview_spec_kit_feature(tmp_path, "specs/001-booking-validation")
