@@ -125,9 +125,13 @@ _MAX_AUTONOMY_BY_RISK = {
 
 # These role pairs must never be assigned to the same executor.
 _INDEPENDENCE_CONFLICTS = {
-    frozenset(("developer", "qa_engineer")),\n    frozenset(("developer", "code_reviewer")),
+    frozenset(("developer", "qa_engineer")),
+    frozenset(("developer", "code_reviewer")),
     frozenset(("developer", "security_reviewer")),
-    frozenset(("architect", "security_reviewer")),\n    frozenset(("architect", "code_reviewer")),\n    frozenset(("qa_engineer", "code_reviewer")),\n    frozenset(("security_reviewer", "code_reviewer")),
+    frozenset(("architect", "security_reviewer")),
+    frozenset(("architect", "code_reviewer")),
+    frozenset(("qa_engineer", "code_reviewer")),
+    frozenset(("security_reviewer", "code_reviewer")),
 }
 
 
@@ -170,7 +174,8 @@ def plan_workforce(
 
     required_roles = list(_BASE_ROLES[task_type])
     if risk in {"high", "critical"} and "security_reviewer" not in required_roles:
-        required_roles.append("security_reviewer")
+        insertion = required_roles.index("code_reviewer") if "code_reviewer" in required_roles else len(required_roles)
+        required_roles.insert(insertion, "security_reviewer")
 
     maximum = _MAX_AUTONOMY_BY_RISK[risk]
     effective_autonomy = (
@@ -246,7 +251,8 @@ def plan_workforce(
         "tasks": tasks,
         "qualification_checks": qualification_results,
         "team_fully_staffed": all_assigned,
-        "execution_ready": False,\n        "staffing_complete": all_assigned,
+        "execution_ready": False,
+        "staffing_complete": all_assigned,
         "execution_enabled": False,
         "dispatch_performed": False,
         "reason": (
