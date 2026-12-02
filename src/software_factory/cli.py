@@ -18,6 +18,9 @@ from software_factory.coordinator import Coordinator, coordinator_status
 from software_factory.models import ModelProviderDescriptor, ModelEgressBroker, model_route_status, route as model_route
 from software_factory.inference import resource_aware_status
 from software_factory.workforce import list_roles, plan_workforce
+from software_factory.workforce_persistence import (
+    get_workforce_plan, list_workforce_plans, persist_workforce_plan,
+)
 from software_factory.context import build_context, context_builder_status
 from software_factory.skills import skill_status, verify_inventory, write_inventory
 from software_factory.aca_sandbox_plan import TIERS, SandboxCostRates, build_aca_sandbox_plan, validate_aca_sandbox_plan
@@ -493,6 +496,11 @@ def build_parser() -> argparse.ArgumentParser:
     workforce_commands.add_parser("roles", help="List built-in Workforce role contracts")
     workforce_plan = workforce_commands.add_parser("plan", help="Compose a role-based team and task plan from JSON")
     workforce_plan.add_argument("--file", type=Path, required=True)
+    workforce_plan.add_argument("--persist", action="store_true", help="Persist the immutable plan and delegation envelopes for a registered Planned/Ready WorkItem")
+    workforce_list = workforce_commands.add_parser("plans", help="List persisted Workforce plans")
+    workforce_list.add_argument("--work-item", help="Filter by registered WorkItem ID")
+    workforce_show = workforce_commands.add_parser("show", help="Show one persisted Workforce plan and its delegations")
+    workforce_show.add_argument("--plan-id", required=True)
     return parser
 
 
@@ -516,7 +524,19 @@ def main(argv: list[str] | None = None) -> int:
                 risk=request["risk"],
                 requested_autonomy=request.get("requested_autonomy", "L1"),
             )
-            print(json.dumps(result, ensure_ascii=False, indent=2))
+            if args.persist:
+                persistence = persist_workforce_plan(args.db, result)
+                print(json.dumps({"plan": result, "persistence": persistence}, ensure_ascii=False, indent=2))
+            else:
+                print(json.dumps(result, ensure_ascii=False, indent=2))
+            return 0
+
+        if args.command == "workforce" and args.workforce_command == "plans":
+            print(json.dumps(list_workforce_plans(args.db, work_item_id=args.work_item), ensure_ascii=False, indent=2))
+            return 0
+
+        if args.command == "workforce" and args.workforce_command == "show":
+            print(json.dumps(get_workforce_plan(args.db, plan_id=args.plan_id), ensure_ascii=False, indent=2))
             return 0
 
         if args.command == "init":

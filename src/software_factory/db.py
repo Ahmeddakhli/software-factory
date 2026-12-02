@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator
 
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 9
 
 _MIGRATIONS = {
     1: """
@@ -349,6 +349,51 @@ _MIGRATIONS = {
             version = version + 1
         WHERE attempt_id = NEW.attempt_id AND status = 'Issued';
     END;
+    """,
+    9: """
+    CREATE TABLE workforce_plans (
+        plan_id TEXT PRIMARY KEY,
+        work_item_id TEXT NOT NULL REFERENCES work_items(work_item_id),
+        project_id TEXT NOT NULL REFERENCES projects(project_id),
+        work_item_version INTEGER NOT NULL CHECK (work_item_version >= 0),
+        plan_digest TEXT NOT NULL CHECK (length(plan_digest) = 64),
+        plan_json TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        UNIQUE (work_item_id, work_item_version, plan_digest)
+    );
+    CREATE INDEX idx_workforce_plans_work_item
+        ON workforce_plans(work_item_id, work_item_version, created_at);
+
+    CREATE TABLE workforce_delegations (
+        delegation_id TEXT PRIMARY KEY,
+        plan_id TEXT NOT NULL REFERENCES workforce_plans(plan_id),
+        task_id TEXT NOT NULL,
+        role_id TEXT NOT NULL,
+        executor_id TEXT,
+        executor_kind TEXT CHECK (executor_kind IS NULL OR executor_kind IN ('agent', 'worker', 'tool')),
+        status TEXT NOT NULL CHECK (status IN ('Prepared', 'BlockedUnassigned', 'BlockedDependency')),
+        task_digest TEXT NOT NULL CHECK (length(task_digest) = 64),
+        task_json TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        UNIQUE (plan_id, task_id),
+        CHECK ((executor_id IS NULL AND executor_kind IS NULL AND status = 'BlockedUnassigned')
+            OR (executor_id IS NOT NULL AND executor_kind IS NOT NULL AND status IN ('Prepared', 'BlockedDependency')))
+    );
+    CREATE INDEX idx_workforce_delegations_plan
+        ON workforce_delegations(plan_id, created_at, task_id);
+
+    CREATE TRIGGER workforce_plans_no_update
+    BEFORE UPDATE ON workforce_plans
+    BEGIN SELECT RAISE(ABORT, 'workforce plans are immutable'); END;
+    CREATE TRIGGER workforce_plans_no_delete
+    BEFORE DELETE ON workforce_plans
+    BEGIN SELECT RAISE(ABORT, 'workforce plans are immutable'); END;
+    CREATE TRIGGER workforce_delegations_no_update
+    BEFORE UPDATE ON workforce_delegations
+    BEGIN SELECT RAISE(ABORT, 'workforce delegations are immutable'); END;
+    CREATE TRIGGER workforce_delegations_no_delete
+    BEFORE DELETE ON workforce_delegations
+    BEGIN SELECT RAISE(ABORT, 'workforce delegations are immutable'); END;
     """,
 }
 

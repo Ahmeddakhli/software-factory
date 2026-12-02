@@ -215,7 +215,9 @@ def plan_workforce(
             # Literal True only; truthy strings/integers are not attestations.
             qualification_results.append({
                 "executor_id": candidate.executor_id,
+                "executor_kind": candidate.executor_kind,
                 "role_id": role_id,
+                "qualification_digest": candidate.qualification_digest,
                 "verified": verified is True,
             })
             if verified is True:
@@ -229,6 +231,7 @@ def plan_workforce(
             "purpose": role.purpose,
             "executor_id": executor_id,
             "executor_kind": selected.executor_kind if selected else None,
+            "qualification_digest": selected.qualification_digest if selected else None,
             "assignment_status": "assigned" if selected else "unassigned",
         })
 
