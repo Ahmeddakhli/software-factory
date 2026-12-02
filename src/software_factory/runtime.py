@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from software_factory import dispatch_store
+from software_factory.lease_validation import assert_active_dispatch_lease
 
 
 class RuntimeNotQualified(RuntimeError):
@@ -166,7 +167,8 @@ class RuntimeSupervisor:
         lease: dict[str, Any],
         fixture_id: str | None = None,
     ) -> dict[str, Any]:
-        """Execute only after a lease was claimed by this supervisor."""
+        """Execute only after the runtime and the supplied lease are qualified."""
+        self.runtime.assert_qualified()
         if (
             not isinstance(lease, dict)
             or lease.get("attempt_id") != attempt_id
@@ -175,6 +177,16 @@ class RuntimeSupervisor:
             or type(lease.get("fencing_token")) is not int
         ):
             raise ValueError("lease does not match the requested attempt and worker")
+
+        # A caller may invoke this entrypoint directly. Verify the bearer token,
+        # owner, expiry, and fencing generation before asking the runtime to execute.
+        assert_active_dispatch_lease(
+            self.database_path,
+            attempt_id=attempt_id,
+            worker_id=worker_id,
+            lease_token=lease["lease_token"],
+            fencing_token=lease["fencing_token"],
+        )
         attempt = dispatch_store.get_dispatch_attempt(
             self.database_path, attempt_id=attempt_id
         )
