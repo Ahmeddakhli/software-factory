@@ -140,7 +140,7 @@ def enqueue_approved_demo_dispatch(
         attempt = dispatch_store.create_dispatch_attempt(database_path, dispatch_contract)
         return attempt
     except (ValueError, KeyError) as error:
-        raise GeminiDispatchError(f"demo dispatch was not enqueued or WorkItem transition failed: {error}") from error
+        raise GeminiDispatchError(f"demo dispatch was not enqueued: {error}") from error
 
 
 def run_approved_demo_dispatch(
@@ -161,9 +161,23 @@ def run_approved_demo_dispatch(
         demo_root=demo_root,
     )
     coordinator = Coordinator(database_path, runtime)
+    work_item_started = False
     try:
         # Check explicit demo-mode opt-in before changing the WorkItem lifecycle.
         runtime.assert_qualified()
+        with session(database_path) as connection:
+            active = connection.execute(
+                "SELECT attempt_id FROM dispatch_attempts WHERE status = 'Running' LIMIT 1"
+            ).fetchone()
+            global_queued = connection.execute(
+                "SELECT attempt_id, work_item_id FROM dispatch_attempts "
+                "WHERE worker_id = ? AND status = 'Created' ORDER BY created_at, attempt_id",
+                (worker_id,),
+            ).fetchall()
+        if active is not None:
+            raise GeminiDispatchError("global Coordinator concurrency limit is occupied")
+        if len(global_queued) != 1 or global_queued[0]["work_item_id"] != work_item_id:
+            raise GeminiDispatchError("exactly one globally queued demo dispatch is required")
         queued = [
             item for item in dispatch_store.list_dispatch_attempts(
                 database_path, work_item_id=work_item_id
@@ -192,10 +206,11 @@ def run_approved_demo_dispatch(
             expected_version=work_item["version"],
             reason="Approved Gemini demo patch dispatched to experimental runtime",
         )
+        work_item_started = True
         result = coordinator.run_next(worker_id=worker_id, lease_seconds=120)
         attempt_id = result.get("attempt_id")
-        if not attempt_id:
-            return result
+        if attempt_id != queued_attempt["attempt_id"]:
+            raise GeminiDispatchError("Coordinator did not claim the expected demo attempt")
         attempt = dispatch_store.get_dispatch_attempt(
             database_path, attempt_id=attempt_id
         )
@@ -245,6 +260,20 @@ def run_approved_demo_dispatch(
             "contract_digest": attempt.get("contract_digest"),
         }
     except Exception as error:
+        if work_item_started:
+            with session(database_path) as connection:
+                current = connection.execute(
+                    "SELECT status, version FROM work_items WHERE work_item_id = ?",
+                    (work_item_id,),
+                ).fetchone()
+            if current is not None and current["status"] == "InProgress":
+                service.transition_work_item(
+                    database_path,
+                    work_item_id=work_item_id,
+                    target_status="Blocked",
+                    expected_version=current["version"],
+                    reason="Experimental Gemini dispatch did not complete; inspect attempt evidence",
+                )
         if isinstance(error, GeminiDispatchError):
             raise
         raise GeminiDispatchError(
