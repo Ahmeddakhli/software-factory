@@ -107,7 +107,7 @@ class GeminiDeveloperApiAdapter:
             raise GeminiProviderError("context_digest must be a lowercase SHA-256 digest")
 
         api_key = self._api_key or os.environ.get("GEMINI_API_KEY")
-        if not api_key:
+        if not isinstance(api_key, str) or not api_key.strip():
             raise GeminiProviderError("GEMINI_API_KEY is not configured")
 
         prompt = (
