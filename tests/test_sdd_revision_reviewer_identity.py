@@ -35,11 +35,11 @@ def _setup(database):
     return item
 
 
-def _spec(work_item_id):
+def _spec(work_item_id, *, title="Attested review specification"):
     return {
         "schema_version": 1, "artifact_type": "specification",
         "artifact_id": "review.spec", "project_id": "review-demo",
-        "work_item_id": work_item_id, "title": "Attested review specification",
+        "work_item_id": work_item_id, "title": title,
         "problem_statement": "A bounded review problem.",
         "goals": ["Review a specific immutable revision."], "non_goals": [],
         "requirements": [{
@@ -98,12 +98,12 @@ def _identity(tmp_path, *, name, subject, role):
     return gate, manifest
 
 
-def _attested_revision(database, item, tmp_path, *, author_id="author-1"):
+def _attested_revision(database, item, tmp_path, *, author_id="author-1", title="Attested review specification"):
     gate, assertion = _identity(
         tmp_path, name="author", subject=author_id, role="product_owner",
     )
     revision = register_sdd_revision(
-        database, _spec(item["work_item_id"]),
+        database, _spec(item["work_item_id"], title=title),
         actor_id=author_id, actor_role="product_owner",
         principal_attestation=assertion, principal_gate=gate,
     )
@@ -231,7 +231,7 @@ def test_reviewer_attestation_requires_attested_author_and_reviewer_role(tmp_pat
             reviewer_gate=reviewer_gate,
         )
 
-    external_revision = _attested_revision(database, item, tmp_path, author_id="author-2")
+    external_revision = _attested_revision(database, item, tmp_path, author_id="author-2", title="External author specification")
     external_approval = _request(database, item, external_revision)
     wrong_role_gate, wrong_role_assertion = _identity(
         tmp_path, name="wrong-role", subject="reviewer-2", role="product_owner",
