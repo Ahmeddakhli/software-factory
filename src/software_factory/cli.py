@@ -406,7 +406,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     sdd = commands.add_parser("sdd", help="Validate Factory-owned declarative SDD artifacts")
     sdd_commands = sdd.add_subparsers(dest="sdd_command", required=True)
-    sdd_validate = sdd_commands.add_parser("validate", help="Validate a specification or task DAG without dispatching it")
+    sdd_validate = sdd_commands.add_parser("validate", help="Validate linked Factory-owned SDD artifacts without dispatching them")
     sdd_validate.add_argument("--artifact-file", type=Path, required=True)
     sdd_validate.add_argument("--specification-file", type=Path)
     sdd_validate.add_argument("--technical-plan-file", type=Path)
