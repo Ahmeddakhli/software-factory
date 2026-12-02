@@ -207,7 +207,6 @@ def execute_tool_call(
             "runtime_id": runtime_id,
             "fencing_token": fencing_token,
             "failure_type": type(error).__name__,
-            "failure_message": str(error)[:512],
             "payload_digest": hashlib.sha256(payload).hexdigest() if payload is not None else None,
         })
         raise
