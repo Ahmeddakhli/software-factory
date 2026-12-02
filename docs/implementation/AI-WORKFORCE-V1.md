@@ -181,3 +181,14 @@ The module `software_factory.workforce_context` maps Workforce roles into the ex
 - Security Reviewer / Code Reviewer → reviewer
 
 The wrapper delegates all project isolation, source trust, role filtering, classification, and byte-budget enforcement to the existing Context Builder. It adds the Workforce role to the context before recomputing the digest, so the context digest binds both the Factory context role and the exact Workforce role. No project files are read and no network request is performed by the wrapper.
+
+
+## Readiness status
+
+Inspect the current Workforce integration gates without side effects:
+
+```bash
+sf workforce status
+```
+
+The status command is read-only. It reports planning/persistence/context/contract preparation availability separately from live invocation. Agent invocation remains disabled because provider invocation is not enabled generically; Worker execution remains disabled until G-A/G-B runtime qualification; Tool invocation remains disabled until a lease-bound Tool Gateway execution adapter exists; downstream tasks remain blocked until trusted delegation completion evidence can release dependencies.
