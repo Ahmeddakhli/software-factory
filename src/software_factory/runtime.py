@@ -198,18 +198,18 @@ class RuntimeSupervisor:
                 lease_token=lease["lease_token"],
                 fencing_token=lease["fencing_token"],
                 outcome="Failed",
-                failure_reason=f"{type(error).__name__}: {error}"[:1024],
+                failure_reason=f"runtime raised {type(error).__name__}",
             )
             return {
                 "attempt_id": attempt_id,
                 "runtime": self.runtime.runtime_name,
                 "status": finished["status"],
-                "error": f"{type(error).__name__}: {error}",
+                "error_type": type(error).__name__,
             }
 
         outcome = "Succeeded" if result.exit_code == 0 else "Failed"
         failure_reason = None if outcome == "Succeeded" else (
-            result.stderr.strip() or f"runtime exited with code {result.exit_code}"
+            f"runtime exited with code {result.exit_code}"
         )
         finished = dispatch_store.finish_dispatch_attempt(
             self.database_path,
