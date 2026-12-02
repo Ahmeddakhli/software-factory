@@ -31,3 +31,17 @@ Capability issue/authorize APIs are reserved for the Factory runtime/Tool Gatewa
 ## Critical boundary
 
 This is an authorization layer, not an OS sandbox. It does not open files, start processes, or enforce symlink-safe filesystem access. A qualified runtime must enforce the same paths and process limits inside an isolated workspace. LocalSandboxRuntime remains disabled until G-A and the trusted attestation gate pass.
+
+
+## Lease-bound execution handoff contract
+
+`software_factory.tool_execution` now provides a typed handoff from the one-time capability broker to an injected `QualifiedToolRuntime`.
+
+- The runtime qualification gate is checked before consuming a one-time capability. If G-A/G-B is not qualified, the token remains unconsumed.
+- The existing Tool Gateway then atomically validates and consumes the exact capability against the active Worker lease and fencing token.
+- Only after successful authorization does the handoff delegate the operation to the isolated runtime. The Factory host never opens project files or starts the requested process.
+- The runtime receives the attempt, Worker, lease token, fencing token, exact operation/resource, and bounded payload. Its contract requires rechecking the lease, enforcing contract limits inside the sandbox, using no-follow descriptor-relative filesystem access, and terminating child process groups on lease loss.
+- Write payloads are capped at 1 MiB and bound to a SHA-256 digest. Tool output is capped at 1 MiB. Audit events store digests and metadata, never payload bytes, lease tokens, or output contents.
+- A consumed capability is never restored after a runtime failure or malformed result. Replays are denied.
+
+This is an integration contract with fake-runtime tests only. No concrete runtime implements the operation protocol yet, no filesystem/process operation was performed by CI, and the live execution gate remains closed until independent G-A/G-B evidence qualifies a concrete backend.
