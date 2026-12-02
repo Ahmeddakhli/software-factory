@@ -26,6 +26,7 @@ from software_factory.model_invocation import (
 from software_factory.service import _append_event, _now
 from software_factory.workforce import ExecutorCandidate, ROLE_REGISTRY
 from software_factory.workforce_persistence import get_workforce_plan
+from software_factory.workforce_context import context_role_for_workforce
 
 
 class WorkforceAgentInvocationError(ValueError):
@@ -311,9 +312,11 @@ def _prepare_agent_invocation(
     work_item_context = context_bundle.get("work_item")
     if (
         context_bundle.get("workforce_role") != role_id
+        or context_bundle.get("role") != context_role_for_workforce(role_id)
         or not isinstance(work_item_context, dict)
         or work_item_context.get("project_id") != project_id
         or work_item_context.get("work_item_id") != work_item_id
+        or work_item_context.get("version") != work_item_version
         or work_item_context.get("acceptance_criteria") != task_record.get("acceptance_criteria")
     ):
         raise WorkforceAgentInvocationError("role-filtered context does not match the persisted delegation")
