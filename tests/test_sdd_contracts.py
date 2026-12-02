@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import copy
-
 import pytest
 
 from software_factory.sdd_contracts import (
@@ -133,3 +131,16 @@ def test_task_dag_requires_rationale_for_unlinked_enabler():
         validate_task_dag(dag, specification=specification())
     task["technical_enabler_rationale"] = "Shared schema migration required by the platform."
     assert validate_task_dag(dag, specification=specification())["artifact_type"] == "task_dag"
+
+def test_task_dag_requires_acceptance_criteria_for_each_requirement():
+    dag = task_dag()
+    dag["tasks"][0]["acceptance_criteria_ids"] = []
+    with pytest.raises(SDDContractError, match="must cover"):
+        validate_task_dag(dag, specification=specification())
+
+
+def test_untrusted_enum_values_fail_with_contract_error_not_type_error():
+    spec = specification()
+    spec["requirements"][0]["kind"] = []
+    with pytest.raises(SDDContractError, match="kind is unsupported"):
+        validate_specification(spec)
