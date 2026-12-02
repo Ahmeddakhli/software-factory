@@ -290,6 +290,7 @@ def validate_decision_log(
     source_questions = {item["id"]: item for item in spec["unresolved_questions"]}
     decisions = _records(data["decisions"], "decisions")
     resolved_questions: set[str] = set()
+    decision_ids: set[str] = set()
     questions_that_must_remain_open: set[str] = set()
     for index, item in enumerate(decisions):
         where = f"decisions[{index}]"
@@ -299,7 +300,11 @@ def validate_decision_log(
             "owner_decision_ref",
         }, where)
         _stable_id(item["id"], f"{where}.id", "DEC")
+        if item["id"] in decision_ids:
+            raise SDDContractError(f"duplicate decision id: {item['id']}")
+        decision_ids.add(item["id"])
         question_id = item["question_id"]
+        _stable_id(question_id, f"{where}.question_id", "Q")
         if question_id not in source_questions:
             raise SDDContractError(f"{where}.question_id does not exist in the specification")
         if question_id in resolved_questions:
