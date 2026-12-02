@@ -16,6 +16,7 @@ from typing import Any
 from software_factory.spec_kit import (
     SPEC_KIT_COMMIT,
     SPEC_KIT_VERSION,
+    SpecKitInventoryError,
     inventory_scaffold,
 )
 
@@ -39,11 +40,14 @@ def preview_spec_kit_feature(
     candidate_root = root_input if root_input.is_absolute() else Path.cwd() / root_input
     if any(part.is_symlink() for part in (candidate_root, *candidate_root.parents)):
         raise SpecKitPreviewError("scaffold root must not traverse symbolic links")
-    inventory = inventory_scaffold(
-        scaffold_root,
-        source_version=source_version,
-        source_commit=source_commit,
-    )
+    try:
+        inventory = inventory_scaffold(
+            scaffold_root,
+            source_version=source_version,
+            source_commit=source_commit,
+        )
+    except SpecKitInventoryError as error:
+        raise SpecKitPreviewError(str(error)) from error
     root = candidate_root.resolve(strict=True)
 
     if not isinstance(feature_dir, str) or not feature_dir.strip():
