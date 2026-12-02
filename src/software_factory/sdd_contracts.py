@@ -269,6 +269,89 @@ def _validate_plan_records(
                 _text(item[field], f"{location}.{field}", _MAX_TEXT)
 
 
+def validate_decision_log(
+    value: Mapping[str, Any],
+    *,
+    specification: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Validate clarification decisions without granting approval authority."""
+    spec = validate_specification(specification)
+    data = _object(value, "decision_log")
+    _exact_keys(data, {
+        "schema_version", "artifact_type", "artifact_id", "project_id",
+        "work_item_id", "specification_id", "decisions", "open_questions",
+    }, "decision_log")
+    _header(data, "decision_log")
+    if data["project_id"] != spec["project_id"] or data["work_item_id"] != spec["work_item_id"]:
+        raise SDDContractError("decision_log project or WorkItem does not match specification")
+    if data["specification_id"] != spec["artifact_id"]:
+        raise SDDContractError("decision_log.specification_id does not match specification")
+
+    source_questions = {item["id"]: item for item in spec["unresolved_questions"]}
+    decisions = _records(data["decisions"], "decisions")
+    resolved_questions: set[str] = set()
+    questions_that_must_remain_open: set[str] = set()
+    for index, item in enumerate(decisions):
+        where = f"decisions[{index}]"
+        _exact_keys(item, {
+            "id", "question_id", "alternatives", "selected_option", "rationale",
+            "decision_owner", "decision_source", "approval_required",
+            "owner_decision_ref",
+        }, where)
+        _stable_id(item["id"], f"{where}.id", "DEC")
+        question_id = item["question_id"]
+        if question_id not in source_questions:
+            raise SDDContractError(f"{where}.question_id does not exist in the specification")
+        if question_id in resolved_questions:
+            raise SDDContractError(f"question {question_id} has multiple decision records")
+        resolved_questions.add(question_id)
+        alternatives = _string_list(item["alternatives"], f"{where}.alternatives", minimum=2)
+        if item["selected_option"] not in alternatives:
+            raise SDDContractError(f"{where}.selected_option must match one of its alternatives")
+        _text(item["rationale"], f"{where}.rationale", _MAX_TEXT)
+        _text(item["decision_owner"], f"{where}.decision_owner", 128)
+        _enum(item["decision_source"], {"agent_recommendation", "owner_input"}, f"{where}.decision_source")
+        if type(item["approval_required"]) is not bool:
+            raise SDDContractError(f"{where}.approval_required must be a boolean")
+        owner_ref = item["owner_decision_ref"]
+        if item["decision_source"] == "owner_input":
+            _text(owner_ref, f"{where}.owner_decision_ref", 512)
+        elif owner_ref is not None:
+            raise SDDContractError(f"{where}.owner_decision_ref must be null for agent recommendations")
+        if item["decision_source"] == "agent_recommendation" or item["approval_required"]:
+            questions_that_must_remain_open.add(question_id)
+
+    open_questions = _records(data["open_questions"], "open_questions")
+    open_ids: set[str] = set()
+    for index, item in enumerate(open_questions):
+        where = f"open_questions[{index}]"
+        _exact_keys(item, {"id", "question", "blocking"}, where)
+        _stable_id(item["id"], f"{where}.id", "Q")
+        if item["id"] not in source_questions:
+            raise SDDContractError(f"{where}.id does not exist in the specification")
+        if item["id"] in open_ids:
+            raise SDDContractError(f"duplicate open question id: {item['id']}")
+        open_ids.add(item["id"])
+        _text(item["question"], f"{where}.question", _MAX_TEXT)
+        if item["question"] != source_questions[item["id"]]["question"]:
+            raise SDDContractError(f"{where}.question does not match the specification")
+        if type(item["blocking"]) is not bool:
+            raise SDDContractError(f"{where}.blocking must be a boolean")
+        if item["blocking"] != source_questions[item["id"]]["blocking"]:
+            raise SDDContractError(f"{where}.blocking does not match the specification")
+
+    all_questions = set(source_questions)
+    if resolved_questions | open_ids != all_questions or resolved_questions & open_ids:
+        raise SDDContractError("decision_log must account for every specification question exactly once")
+    if not questions_that_must_remain_open <= open_ids:
+        raise SDDContractError("recommendations and approval-required decisions must remain open")
+    for question_id in resolved_questions - open_ids:
+        decision = next(item for item in decisions if item["question_id"] == question_id)
+        if decision["decision_source"] != "owner_input" or decision["approval_required"]:
+            raise SDDContractError("only owner input without a further approval requirement can resolve a question")
+    return dict(data)
+
+
 def validate_sdd_artifact(value: Mapping[str, Any], *, specification: Mapping[str, Any] | None = None) -> dict[str, Any]:
     """Dispatch validation by artifact_type; unknown types fail closed."""
     data = _object(value, "artifact")
@@ -285,6 +368,10 @@ def validate_sdd_artifact(value: Mapping[str, Any], *, specification: Mapping[st
         if specification is None:
             raise SDDContractError("technical_plan validation requires its specification")
         return validate_technical_plan(data, specification=specification)
+    if kind == "decision_log":
+        if specification is None:
+            raise SDDContractError("decision_log validation requires its specification")
+        return validate_decision_log(data, specification=specification)
     raise SDDContractError("unsupported SDD artifact_type")
 
 
