@@ -101,3 +101,37 @@ sf workforce plan --file workforce.json
 ```
 
 The CLI deliberately does not accept executor candidates because it has no configured trusted qualification registry. It therefore produces an unstaffed plan and never dispatches it.
+
+
+## Persistent delegation v1
+
+The next implementation increment adds immutable plan/delegation persistence in the existing Factory SQLite database (schema v9). It does not introduce a second queue.
+
+Persist only against a registered WorkItem already in Planned or Ready state:
+
+```bash
+sf --db ~/.software-factory/factory.sqlite3 workforce plan --file workforce.json --persist
+```
+
+The persistence transaction:
+- verifies the plan SHA-256 digest and schema boundary;
+- checks the registered project, WorkItem, exact current version, and acceptance criteria;
+- independently re-runs the trusted qualification verifier for every assigned executor;
+- writes an immutable Workforce plan and one immutable delegation envelope per role task;
+- appends WorkforcePlanPersisted and WorkforceDelegationPrepared audit events;
+- derives Prepared, BlockedUnassigned, or BlockedDependency state from qualification and DAG dependencies.
+
+Assigned executors cannot be persisted without a trusted verifier. The verifier must return literal True for every role-specific claim. The CLI currently has no trusted qualification registry configured and does not accept candidate executors, so CLI-created plans remain unassigned and blocked by design.
+
+Inspect persisted plans:
+
+```bash
+sf --db ~/.software-factory/factory.sqlite3 workforce plans --work-item WORK_ITEM_UUID
+sf --db ~/.software-factory/factory.sqlite3 workforce show --plan-id PLAN_UUID
+```
+
+Plan and delegation records are append-only and immutable. Replanning requires a new WorkItem version or a different plan digest.
+
+### Dispatch boundary
+
+A Prepared delegation is a durable, qualified *proposal*, not an execution authorization. It is not a DispatchRequest and does not create worker.execute approval, a lease, capability tokens, or a Coordinator attempt. The next integration must map role contracts to the existing dispatch schema and obtain existing policy/approval/runtime gates. Do not call a model or worker from this persistence module.
