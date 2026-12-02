@@ -15,7 +15,10 @@ A trusted reviewer binding is accepted only when:
 The author and reviewer signatures are never persisted. Only minimal signed
 claims and their digest are stored. Database triggers enforce the exact
 approval/revision/digest/status relationship, separation from the attested
-author, the reviewer role, and append-only history.
+author, the reviewer role, and append-only history. For
+`verification_evidence` revisions, the database also requires the immutable
+evidence-to-specification revision binding before accepting an externally
+attested reviewer record; this cannot be bypassed by writing directly to SQLite.
 
 Legacy SDD decisions remain supported for compatibility, but are explicitly
 recorded as `caller_asserted` and `trusted_review=false`. A trusted review is

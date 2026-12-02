@@ -237,3 +237,32 @@ def test_trusted_evidence_review_requires_exact_specification_binding(tmp_path):
     )
     assert result["trusted_review"] is True
     assert result["reviewer_identity_kind"] == "externally_attested"
+
+def test_database_rejects_trusted_reviewer_binding_for_unbound_evidence(tmp_path):
+    database = tmp_path / "factory.sqlite3"
+    item = _setup(database)
+    inputs = _register_inputs(database, item, tmp_path)
+    unbound = _register_evidence(
+        database, inputs, tmp_path=tmp_path, name="db-unbound-author",
+    )
+    approval = _request(database, item, unbound)
+
+    with connect(database) as connection:
+        connection.execute(
+            "UPDATE approvals SET status = 'Approved', version = 1 WHERE approval_id = ?",
+            (approval["approval_id"],),
+        )
+        with pytest.raises(sqlite3.IntegrityError, match="evidence link"):
+            connection.execute(
+                """INSERT INTO sdd_revision_approval_reviewer_bindings(
+                    approval_id, decision_version, revision_id, artifact_digest,
+                    decision_status, identity_kind, issuer, subject_id, roles_json,
+                    authn_context, assurance_level, signer_id, claims_digest, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    approval["approval_id"], 1, unbound["revision_id"],
+                    unbound["artifact_digest"], "Approved", "externally_attested",
+                    "https://id.example", "reviewer-raw", '["reviewer"]',
+                    "mfa", "high", "idp", "e" * 64, "2026-12-03T00:00:00Z",
+                ),
+            )
