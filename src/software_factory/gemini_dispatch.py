@@ -131,21 +131,6 @@ def enqueue_approved_demo_dispatch(
         raise GeminiDispatchError("dispatch accepts only the fixed gemini-demo project")
     try:
         attempt = dispatch_store.create_dispatch_attempt(database_path, dispatch_contract)
-        try:
-            service.transition_work_item(
-                database_path,
-                work_item_id=dispatch_contract["work_item_id"],
-                target_status="InProgress",
-                expected_version=dispatch_contract["work_item_version"],
-                reason="Approved Gemini demo patch dispatched to experimental runtime",
-            )
-        except Exception:
-            dispatch_store.cancel_dispatch_attempt(
-                database_path,
-                attempt_id=attempt["attempt_id"],
-                reason="WorkItem lifecycle transition failed after dispatch registration",
-            )
-            raise
         return attempt
     except (ValueError, KeyError) as error:
         raise GeminiDispatchError(f"demo dispatch was not enqueued or WorkItem transition failed: {error}") from error
@@ -156,10 +141,11 @@ def run_approved_demo_dispatch(
     *,
     artifact_store: ArtifactStore,
     worker_id: str = DEMO_WORKER_ID,
+    work_item_id: str,
     demo_mode_enabled: bool = False,
     demo_root: str | Path | None = None,
 ) -> dict[str, Any]:
-    """Run at most one queued demo attempt through the real Factory Coordinator."""
+    """Run one queued demo attempt through the real Factory Coordinator."""
     if worker_id != DEMO_WORKER_ID:
         raise GeminiDispatchError("only the fixed gemini-demo-worker is allowed")
     runtime = ExperimentalGeminiDemoRuntime(
@@ -169,6 +155,36 @@ def run_approved_demo_dispatch(
     )
     coordinator = Coordinator(database_path, runtime)
     try:
+        # Check explicit demo-mode opt-in before changing the WorkItem lifecycle.
+        runtime.assert_qualified()
+        queued = [
+            item for item in dispatch_store.list_dispatch_attempts(
+                database_path, work_item_id=work_item_id
+            )
+            if item["worker_id"] == worker_id and item["status"] == "Created"
+        ]
+        if len(queued) != 1:
+            raise GeminiDispatchError("exactly one queued demo dispatch is required")
+        queued_attempt = queued[0]
+        with session(database_path) as connection:
+            work_item = connection.execute(
+                "SELECT status, version, project_id FROM work_items WHERE work_item_id = ?",
+                (work_item_id,),
+            ).fetchone()
+        if (
+            work_item is None
+            or work_item["project_id"] != DEMO_PROJECT_ID
+            or work_item["status"] != "Ready"
+            or work_item["version"] != queued_attempt["contract"]["work_item_version"]
+        ):
+            raise GeminiDispatchError("demo WorkItem is not Ready at the dispatch contract version")
+        service.transition_work_item(
+            database_path,
+            work_item_id=work_item_id,
+            target_status="InProgress",
+            expected_version=work_item["version"],
+            reason="Approved Gemini demo patch dispatched to experimental runtime",
+        )
         result = coordinator.run_next(worker_id=worker_id, lease_seconds=120)
         attempt_id = result.get("attempt_id")
         if not attempt_id:
