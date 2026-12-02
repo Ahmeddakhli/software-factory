@@ -167,6 +167,10 @@ class RuntimeSupervisor:
         fixture_id: str | None = None,
     ) -> dict[str, Any]:
         """Execute only after a lease was claimed by this supervisor."""
+        # This method is also a public entry point. Re-check qualification here
+        # rather than relying on callers to have entered through run_attempt()
+        # or run_next(); otherwise a direct call could bypass the runtime gate.
+        self.runtime.assert_qualified()
         if (
             not isinstance(lease, dict)
             or lease.get("attempt_id") != attempt_id
