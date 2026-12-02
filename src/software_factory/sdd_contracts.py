@@ -7,6 +7,7 @@ WorkItems, approve gates, schedule tasks, dispatch agents, or execute code.
 from __future__ import annotations
 
 import re
+from datetime import datetime
 from collections.abc import Mapping
 from typing import Any
 
@@ -478,6 +479,19 @@ def validate_analysis_report(
     if data["model_egress_gate"] != expected_egress:
         raise SDDContractError("model_egress_gate does not match technical plan")
 
+    known_reference_ids = (
+        {item["id"] for item in spec["requirements"]}
+        | {item["id"] for item in spec["acceptance_criteria"]}
+        | {item["id"] for item in spec["success_criteria"]}
+        | {item["id"] for item in spec["assumptions"]}
+        | {item["id"] for item in spec["dependencies"]}
+        | {item["id"] for item in spec["unresolved_questions"]}
+        | {item["id"] for item in plan["affected_components"]}
+        | {item["id"] for item in plan["data_changes"]}
+        | {item["id"] for item in plan["alternatives"]}
+        | {item["id"] for item in dag["tasks"]}
+        | approval_ids
+    )
     findings = _records(data["findings"], "findings")
     finding_ids: set[str] = set()
     severities: set[str] = set()
@@ -495,9 +509,20 @@ def validate_analysis_report(
         _enum(item["severity"], {"info", "warning", "blocker"}, f"{where}.severity")
         severities.add(item["severity"])
         _text(item["summary"], f"{where}.summary", _MAX_TEXT)
-        _id_list(item["references"], f"{where}.references")
+        references = _id_list(item["references"], f"{where}.references")
+        if len(references) != len(set(references)):
+            raise SDDContractError(f"{where}.references contains duplicates")
+        unknown_references = set(references) - known_reference_ids
+        if unknown_references:
+            raise SDDContractError(f"{where}.references contains unknown IDs: {', '.join(sorted(unknown_references))}")
 
     _text(data["checked_at"], "checked_at", 64)
+    try:
+        checked_at = datetime.fromisoformat(data["checked_at"])
+    except ValueError as error:
+        raise SDDContractError("checked_at must be an ISO-8601 timestamp with timezone") from error
+    if checked_at.tzinfo is None:
+        raise SDDContractError("checked_at must include an explicit timezone")
     _string_list(data["limitations"], "limitations")
     if missing_coverage and not any(
         item["category"] == "traceability" and item["severity"] == "blocker"
