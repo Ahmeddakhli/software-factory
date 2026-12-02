@@ -215,3 +215,12 @@ Plan identity:
 - G-A/G-B sandbox proof and output streaming/resource limits.
 - Independent verification/review integration.
 - Any increase in concurrency, retries, network, Git, or deployment permissions requires separate evidence and approval.
+
+
+## 13. Persistent delegation increment
+
+The follow-on implementation introduces schema v9 tables for immutable Workforce plans and per-role delegation envelopes. Each persisted plan is bound to a registered WorkItem, project, and exact WorkItem version. Persistence is atomic with append-only audit events and deterministic UUIDv5 identities.
+
+A plan digest is checked before persistence, and every assigned executor is independently re-qualified at the persistence boundary. A missing verifier or any result other than literal True aborts persistence. Unassigned roles remain BlockedUnassigned; dependent tasks remain BlockedDependency until their prerequisites are prepared.
+
+This increment deliberately stops before dispatch. A Prepared delegation is not a dispatch contract, approval, lease, capability token, or runtime invocation. Mapping Workforce roles to the existing worker dispatch schema and Coordinator is a separate gated increment.
