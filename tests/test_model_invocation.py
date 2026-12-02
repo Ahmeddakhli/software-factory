@@ -1,0 +1,379 @@
+import hashlib
+import json
+
+import pytest
+
+from software_factory import service
+from software_factory.context import build_context
+from software_factory.db import session
+from software_factory.inference import HostResources, ModelCandidate, TaskRequirements
+from software_factory.models import ModelEgressBroker, ModelProviderDescriptor
+from software_factory.model_invocation import (
+    ModelInvocationError,
+    QualifiedProviderBinding,
+    invoke_resource_aware_model,
+)
+
+
+HOST_DIGEST = hashlib.sha256(b"invocation-test-host").hexdigest()
+MODEL_DIGEST = hashlib.sha256(b"qualified-model").hexdigest()
+ADAPTER_DIGEST = hashlib.sha256(b"qualified-provider-adapter").hexdigest()
+
+
+class FakeProvider:
+    def __init__(self, descriptor, response=None, error=None):
+        self.descriptor = descriptor
+        self.response = response or {
+            "content": "A bounded model response.",
+            "finish_reason": "stop",
+            "usage": {"input_tokens": 120, "output_tokens": 40},
+        }
+        self.error = error
+        self.calls = []
+
+    def invoke(self, request):
+        self.calls.append(request)
+        if self.error:
+            raise self.error
+        return self.response
+
+
+def make_context(database):
+    service.initialize(database)
+    service.register_project(
+        database,
+        project_id="transitx",
+        name="TransitX",
+        repository="Ahmeddakhli/TransitX",
+    )
+    item = service.create_work_item(
+        database,
+        project_id="transitx",
+        title="Analyze booking validation",
+        description="Review the validation flow and identify gaps.",
+        acceptance_criteria=["The validation risks are identified"],
+    )
+    context = build_context(
+        item,
+        role="planner",
+        budget_bytes=10000,
+        sources=[],
+    )["context"]
+    digest = hashlib.sha256(
+        json.dumps(context, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
+    ).hexdigest()
+    request = {
+        "project_id": "transitx",
+        "work_item_id": item["work_item_id"],
+        "attempt_id": "attempt-model-01",
+        "worker_id": "planner-01",
+        "context_digest": digest,
+        "context_bundle": context,
+        "data_classification": context["data_classification"],
+        "contains_source_code": context["contains_source_code"],
+        "estimated_cost_microusd": 0,
+        "cost_cap_microusd": 5000,
+    }
+    requirements = TaskRequirements(
+        task_type="analysis",
+        minimum_quality=0.8,
+        context_tokens=1000,
+        data_classification=context["data_classification"],
+        contains_source_code=context["contains_source_code"],
+        maximum_latency_ms=30000,
+        cost_cap_microusd=5000,
+    )
+    host = HostResources(
+        host_fingerprint=HOST_DIGEST,
+        cpu_cores=8,
+        available_ram_mb=8192,
+        available_vram_mb=4096,
+        accelerator="cuda",
+    )
+    return item, context, request, requirements, host
+
+
+def make_candidate(context, *, local=True, cost=0):
+    classification = context["data_classification"]
+    provider = ModelProviderDescriptor(
+        provider_id="provider-local" if local else "provider-remote",
+        is_local=local,
+        available=True,
+        terms_version=None if local else "terms-v1",
+        accepted_terms_version=None if local else "terms-v1",
+        eligible_classifications=(classification,),
+        supports_source_code=context["contains_source_code"],
+    )
+    candidate = ModelCandidate(
+        model_id="model-local" if local else "model-remote",
+        provider=provider,
+        qualification_digest=MODEL_DIGEST,
+        host_fingerprint=HOST_DIGEST if local else None,
+        supported_task_types=("analysis",),
+        quality_score=0.95,
+        max_context_tokens=16000,
+        min_cpu_cores=2,
+        min_ram_mb=1024,
+        min_vram_mb=0,
+        required_accelerator=None,
+        estimated_latency_ms=500,
+        eligible_classifications=(classification,),
+        supports_source_code=context["contains_source_code"],
+        estimated_cost_microusd=cost,
+    )
+    return candidate, provider
+
+
+def adapter_verifier(_claim):
+    return True
+
+
+def model_verifier(claim):
+    return claim["qualification_digest"] == MODEL_DIGEST
+
+
+def test_local_qualified_adapter_invoked_after_resource_aware_selection(tmp_path):
+    database = tmp_path / "factory.sqlite3"
+    _item, context, request, requirements, host = make_context(database)
+    candidate, provider = make_candidate(context)
+    adapter = FakeProvider(provider)
+    result = invoke_resource_aware_model(
+        database,
+        host=host,
+        task=requirements,
+        candidates=[candidate],
+        context_request=request,
+        provider_adapters={
+            provider.provider_id: QualifiedProviderBinding(adapter, ADAPTER_DIGEST)
+        },
+        qualification_verifier=model_verifier,
+        adapter_qualification_verifier=adapter_verifier,
+    )
+
+    assert result["decision"] == "allow"
+    assert result["route"] == "local"
+    assert result["model_invoked"] is True
+    assert result["network_request_performed"] is False
+    assert result["response"]["content"] == "A bounded model response."
+    assert len(adapter.calls) == 1
+    assert adapter.calls[0]["context_digest"] == request["context_digest"]
+    assert adapter.calls[0]["max_output_bytes"] == 256 * 1024
+    with session(database) as connection:
+        event = connection.execute(
+            "SELECT event_type, payload_json FROM events WHERE aggregate_type = 'ModelInvocation'"
+        ).fetchone()
+    assert event["event_type"] == "ModelInvocationCompleted"
+    assert "A bounded model response." not in event["payload_json"]
+
+
+def test_remote_adapter_requires_exact_egress_approval_and_then_invokes(tmp_path):
+    database = tmp_path / "factory.sqlite3"
+    item, context, request, requirements, host = make_context(database)
+    candidate, provider = make_candidate(context, local=False, cost=1200)
+    request["cost_cap_microusd"] = 5000
+    scope = {
+        "project_id": "transitx",
+        "work_item_id": item["work_item_id"],
+        "attempt_id": request["attempt_id"],
+        "worker_id": request["worker_id"],
+        "provider_id": provider.provider_id,
+        "terms_version": provider.terms_version,
+        "data_classification": request["data_classification"],
+        "contains_source_code": str(request["contains_source_code"]).lower(),
+        "cost_cap_microusd": "5000",
+        "estimated_cost_microusd": "1200",
+    }
+    approval = service.request_approval(
+        database,
+        work_item_id=item["work_item_id"],
+        action="model.remote",
+        subject_digest=request["context_digest"],
+        scope=scope,
+    )
+    service.decide_approval(
+        database, approval_id=approval["approval_id"],
+        decision="Approved", expected_version=0,
+    )
+    adapter = FakeProvider(provider)
+    result = invoke_resource_aware_model(
+        database,
+        host=HostResources(
+            host_fingerprint=HOST_DIGEST,
+            cpu_cores=2,
+            available_ram_mb=256,
+            available_vram_mb=0,
+            accelerator="cpu",
+        ),
+        task=requirements,
+        candidates=[candidate],
+        context_request=request,
+        provider_adapters={
+            provider.provider_id: QualifiedProviderBinding(adapter, ADAPTER_DIGEST)
+        },
+        qualification_verifier=model_verifier,
+        adapter_qualification_verifier=adapter_verifier,
+        broker=ModelEgressBroker(),
+        remote_approval_id=approval["approval_id"],
+    )
+
+    assert result["decision"] == "allow"
+    assert result["route"] == "remote"
+    assert result["approval_consumed"] is True
+    assert result["network_request_performed"] is True
+    assert result["model_invoked"] is True
+    assert len(adapter.calls) == 1
+    with session(database) as connection:
+        stored = connection.execute(
+            "SELECT status FROM approvals WHERE approval_id = ?",
+            (approval["approval_id"],),
+        ).fetchone()
+    assert stored["status"] == "Consumed"
+
+
+def test_unqualified_provider_adapter_fails_before_remote_approval_consumption(tmp_path):
+    database = tmp_path / "factory.sqlite3"
+    item, context, request, requirements, host = make_context(database)
+    candidate, provider = make_candidate(context, local=False, cost=1200)
+    scope = {
+        "project_id": "transitx",
+        "work_item_id": item["work_item_id"],
+        "attempt_id": request["attempt_id"],
+        "worker_id": request["worker_id"],
+        "provider_id": provider.provider_id,
+        "terms_version": provider.terms_version,
+        "data_classification": request["data_classification"],
+        "contains_source_code": str(request["contains_source_code"]).lower(),
+        "cost_cap_microusd": "5000",
+        "estimated_cost_microusd": "1200",
+    }
+    approval = service.request_approval(
+        database,
+        work_item_id=item["work_item_id"],
+        action="model.remote",
+        subject_digest=request["context_digest"],
+        scope=scope,
+    )
+    service.decide_approval(
+        database, approval_id=approval["approval_id"],
+        decision="Approved", expected_version=0,
+    )
+    adapter = FakeProvider(provider)
+
+    with pytest.raises(ModelInvocationError, match="adapter qualification failed"):
+        invoke_resource_aware_model(
+            database,
+            host=host,
+            task=requirements,
+            candidates=[candidate],
+            context_request=request,
+            provider_adapters={
+                provider.provider_id: QualifiedProviderBinding(adapter, ADAPTER_DIGEST)
+            },
+            qualification_verifier=model_verifier,
+            adapter_qualification_verifier=lambda _claim: False,
+            broker=ModelEgressBroker(),
+            remote_approval_id=approval["approval_id"],
+        )
+
+    assert adapter.calls == []
+    with session(database) as connection:
+        stored = connection.execute(
+            "SELECT status FROM approvals WHERE approval_id = ?",
+            (approval["approval_id"],),
+        ).fetchone()
+    assert stored["status"] == "Approved"
+
+
+def test_provider_descriptor_mismatch_fails_before_any_model_call(tmp_path):
+    database = tmp_path / "factory.sqlite3"
+    _item, context, request, requirements, host = make_context(database)
+    candidate, provider = make_candidate(context)
+    wrong = ModelProviderDescriptor(
+        provider_id=provider.provider_id,
+        is_local=True,
+        available=False,
+        eligible_classifications=provider.eligible_classifications,
+        supports_source_code=provider.supports_source_code,
+    )
+    adapter = FakeProvider(wrong)
+
+    with pytest.raises(ModelInvocationError, match="descriptor mismatch"):
+        invoke_resource_aware_model(
+            database,
+            host=host,
+            task=requirements,
+            candidates=[candidate],
+            context_request=request,
+            provider_adapters={
+                provider.provider_id: QualifiedProviderBinding(adapter, ADAPTER_DIGEST)
+            },
+            qualification_verifier=model_verifier,
+            adapter_qualification_verifier=adapter_verifier,
+        )
+
+    assert adapter.calls == []
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        {"content": "x" * (256 * 1024 + 1), "finish_reason": "stop", "usage": {"input_tokens": 1, "output_tokens": 1}},
+        {"content": "call tool", "finish_reason": "tool_calls", "usage": {"input_tokens": 1, "output_tokens": 1}},
+        {"content": "bad usage", "finish_reason": "stop", "usage": {"input_tokens": -1, "output_tokens": 1}},
+    ],
+)
+def test_invalid_provider_response_is_rejected_and_audited(tmp_path, response):
+    database = tmp_path / "factory.sqlite3"
+    _item, context, request, requirements, host = make_context(database)
+    candidate, provider = make_candidate(context)
+    adapter = FakeProvider(provider, response=response)
+
+    with pytest.raises(ModelInvocationError):
+        invoke_resource_aware_model(
+            database,
+            host=host,
+            task=requirements,
+            candidates=[candidate],
+            context_request=request,
+            provider_adapters={
+                provider.provider_id: QualifiedProviderBinding(adapter, ADAPTER_DIGEST)
+            },
+            qualification_verifier=model_verifier,
+            adapter_qualification_verifier=adapter_verifier,
+        )
+
+    assert len(adapter.calls) == 1
+    with session(database) as connection:
+        event = connection.execute(
+            "SELECT event_type FROM events WHERE aggregate_type = 'ModelInvocation'"
+        ).fetchone()
+    assert event["event_type"] == "ModelInvocationFailed"
+
+
+def test_provider_failure_is_not_retried_or_fallbacked(tmp_path):
+    database = tmp_path / "factory.sqlite3"
+    _item, context, request, requirements, host = make_context(database)
+    candidate, provider = make_candidate(context)
+    adapter = FakeProvider(provider, error=RuntimeError("provider unavailable"))
+
+    with pytest.raises(RuntimeError, match="provider unavailable"):
+        invoke_resource_aware_model(
+            database,
+            host=host,
+            task=requirements,
+            candidates=[candidate],
+            context_request=request,
+            provider_adapters={
+                provider.provider_id: QualifiedProviderBinding(adapter, ADAPTER_DIGEST)
+            },
+            qualification_verifier=model_verifier,
+            adapter_qualification_verifier=adapter_verifier,
+        )
+
+    assert len(adapter.calls) == 1
+    with session(database) as connection:
+        event = connection.execute(
+            "SELECT event_type, payload_json FROM events WHERE aggregate_type = 'ModelInvocation'"
+        ).fetchone()
+    assert event["event_type"] == "ModelInvocationFailed"
+    assert '"automatic_retry":false' in event["payload_json"]
