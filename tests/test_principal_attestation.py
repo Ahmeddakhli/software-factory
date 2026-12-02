@@ -48,7 +48,7 @@ def test_rejects_tampered_claim_and_bad_signature(tmp_path):
     with pytest.raises(PrincipalAttestationError): gate.verify(forged,expected_subject_id="reviewer-42",required_role="reviewer")
 
 def test_owner_signer_is_not_independent_even_when_trusted(tmp_path):
-    key,_,public=setup_gate(tmp_path,signer="factory-owner")
+    key=Ed25519PrivateKey.generate(); public=key.public_key().public_bytes(Encoding.Raw,PublicFormat.Raw)
     path=tmp_path/"owner.json"; path.write_text(json.dumps({"schema_version":1,"trusted_signers":{"factory-owner":{"algorithm":"Ed25519","public_key":base64.b64encode(public).decode()}}})); path.chmod(0o600)
     gate=TrustedPrincipalAttestationGate(trust_store_path=path,independent_signers={"factory-owner":hashlib.sha256(public).hexdigest()},owner_signer_ids={"factory-owner"},allowed_issuers={"https://identity.example"},allowed_authn_contexts={"mfa"})
     with pytest.raises(PrincipalAttestationError,match="independently pinned"): gate.verify(signed(key,signer="factory-owner"),expected_subject_id="reviewer-42",required_role="reviewer")
