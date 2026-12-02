@@ -56,7 +56,7 @@ def _host_resources() -> HostResources:
         ram_mb = int(
             os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_AVPHYS_PAGES") / (1024 * 1024)
         )
-    except (AttributeError, ValueError, OSError):
+    except (AttributeError, KeyError, ValueError, OSError):
         ram_mb = 2048
     fingerprint = hashlib.sha256(
         f"{platform.node()}|{platform.machine()}|{os.cpu_count()}".encode("utf-8")
