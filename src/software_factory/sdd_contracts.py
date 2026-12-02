@@ -6,6 +6,8 @@ WorkItems, approve gates, schedule tasks, dispatch agents, or execute code.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 from pathlib import PurePosixPath
 from datetime import datetime
@@ -740,6 +742,180 @@ def validate_verification_evidence(
     return dict(data)
 
 
+_SDD_TO_WORKFORCE_ROLE = {
+    "analyst": "product_analyst",
+    "planner": "product_analyst",
+    "architect": "architect",
+    "implementer": "developer",
+    "verifier": "qa_engineer",
+    "reviewer": "code_reviewer",
+    "security_reviewer": "security_reviewer",
+}
+
+
+def validate_workforce_binding(
+    value: Mapping[str, Any],
+    *,
+    specification: Mapping[str, Any],
+    task_dag: Mapping[str, Any],
+    workforce_plan: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Validate a one-to-one, digest-bound mapping to immutable Workforce delegations."""
+    spec = validate_specification(specification)
+    dag = validate_task_dag(task_dag, specification=spec)
+    plan_record = _object(workforce_plan, "workforce_plan")
+    _exact_keys(plan_record, {
+        "plan_id", "project_id", "work_item_id", "work_item_version",
+        "current_work_item_version", "plan_digest", "plan", "delegations",
+    }, "workforce_plan")
+    _artifact_id(plan_record["plan_id"], "workforce_plan.plan_id")
+    if plan_record["project_id"] != spec["project_id"] or plan_record["work_item_id"] != spec["work_item_id"]:
+        raise SDDContractError("Workforce plan project or WorkItem does not match specification")
+    version = plan_record["work_item_version"]
+    current_version = plan_record["current_work_item_version"]
+    if type(version) is not int or version < 0 or type(current_version) is not int or current_version < 0:
+        raise SDDContractError("Workforce plan versions must be non-negative integers")
+    if version != current_version:
+        raise SDDContractError("Workforce plan is stale because the WorkItem version changed")
+    digest = plan_record["plan_digest"]
+    if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+        raise SDDContractError("Workforce plan digest must be a lowercase SHA-256 digest")
+    plan = _object(plan_record["plan"], "workforce_plan.plan")
+    plan_digest = plan.get("plan_digest")
+    canonical_plan = dict(plan)
+    canonical_plan.pop("plan_digest", None)
+    calculated_plan_digest = hashlib.sha256(
+        json.dumps(canonical_plan, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+    if plan_digest != digest or calculated_plan_digest != digest:
+        raise SDDContractError("persisted Workforce plan digest is invalid")
+    if (
+        plan.get("project_id") != spec["project_id"]
+        or plan.get("work_item_id") != spec["work_item_id"]
+        or plan.get("execution_enabled") is not False
+        or plan.get("dispatch_performed") is not False
+    ):
+        raise SDDContractError("Workforce plan scope or execution boundary is invalid")
+
+    plan_tasks = _records(plan.get("tasks"), "workforce_plan.tasks", minimum=1)
+    plan_task_by_id: dict[str, dict[str, Any]] = {}
+    for index, item in enumerate(plan_tasks):
+        task_id = item.get("task_id")
+        if not isinstance(task_id, str) or not task_id.strip() or task_id in plan_task_by_id:
+            raise SDDContractError("Workforce plan task IDs must be non-empty and unique")
+        plan_task_by_id[task_id] = item
+
+    delegations = _records(plan_record["delegations"], "workforce_plan.delegations", minimum=1)
+    delegation_by_id: dict[str, dict[str, Any]] = {}
+    delegation_by_task: dict[str, dict[str, Any]] = {}
+    for index, item in enumerate(delegations):
+        where = f"workforce_plan.delegations[{index}]"
+        _exact_keys(item, {
+            "delegation_id", "task_id", "role_id", "status",
+            "task_digest", "task",
+        }, where)
+        _artifact_id(item["delegation_id"], f"{where}.delegation_id")
+        if item["delegation_id"] in delegation_by_id:
+            raise SDDContractError("duplicate Workforce delegation ID")
+        if item["task_id"] in delegation_by_task:
+            raise SDDContractError("duplicate Workforce delegation task ID")
+        _enum(item["status"], {"Prepared", "BlockedUnassigned", "BlockedDependency"}, f"{where}.status")
+        task = _object(item["task"], f"{where}.task")
+        task_digest = item["task_digest"]
+        if not isinstance(task_digest, str) or not re.fullmatch(r"[0-9a-f]{64}", task_digest):
+            raise SDDContractError(f"{where}.task_digest must be a lowercase SHA-256 digest")
+        calculated_task_digest = hashlib.sha256(
+            json.dumps(task, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        ).hexdigest()
+        if calculated_task_digest != task_digest:
+            raise SDDContractError(f"{where}.task_digest does not match its immutable task")
+        plan_task = plan_task_by_id.get(item["task_id"])
+        if plan_task is None or plan_task != task or task.get("role_id") != item["role_id"]:
+            raise SDDContractError(f"{where} does not match the immutable Workforce plan task")
+        delegation_by_id[item["delegation_id"]] = item
+        delegation_by_task[item["task_id"]] = item
+    if set(delegation_by_task) != set(plan_task_by_id):
+        raise SDDContractError("Workforce delegations do not exactly cover persisted plan tasks")
+
+    data = _object(value, "workforce_binding")
+    _exact_keys(data, {
+        "schema_version", "artifact_type", "artifact_id", "project_id",
+        "work_item_id", "specification_id", "task_dag_id", "workforce_plan_id",
+        "workforce_plan_digest", "work_item_version", "bindings",
+    }, "workforce_binding")
+    _header(data, "workforce_binding")
+    if data["project_id"] != spec["project_id"] or data["work_item_id"] != spec["work_item_id"]:
+        raise SDDContractError("workforce_binding project or WorkItem does not match specification")
+    if data["specification_id"] != spec["artifact_id"] or data["task_dag_id"] != dag["artifact_id"]:
+        raise SDDContractError("workforce_binding does not match specification or task DAG")
+    if data["workforce_plan_id"] != plan_record["plan_id"] or data["workforce_plan_digest"] != digest:
+        raise SDDContractError("workforce_binding does not match the persisted Workforce plan")
+    if type(data["work_item_version"]) is not int or data["work_item_version"] != version:
+        raise SDDContractError("workforce_binding WorkItem version does not match the persisted Workforce plan")
+
+    bindings = _records(data["bindings"], "bindings", minimum=1)
+    by_sdd_task: dict[str, dict[str, Any]] = {}
+    used_delegations: set[str] = set()
+    for index, item in enumerate(bindings):
+        where = f"bindings[{index}]"
+        _exact_keys(item, {
+            "sdd_task_id", "delegation_id", "delegation_task_id", "delegation_task_digest",
+        }, where)
+        _stable_id(item["sdd_task_id"], f"{where}.sdd_task_id", "TASK")
+        if item["sdd_task_id"] in by_sdd_task:
+            raise SDDContractError(f"duplicate SDD task binding: {item['sdd_task_id']}")
+        delegation = delegation_by_id.get(item["delegation_id"])
+        if delegation is None:
+            raise SDDContractError(f"{where}.delegation_id is not in the persisted Workforce plan")
+        if item["delegation_id"] in used_delegations:
+            raise SDDContractError("each Workforce delegation must bind to exactly one SDD task")
+        used_delegations.add(item["delegation_id"])
+        if (
+            item["delegation_task_id"] != delegation["task_id"]
+            or item["delegation_task_digest"] != delegation["task_digest"]
+        ):
+            raise SDDContractError(f"{where} does not match the immutable delegation task")
+        by_sdd_task[item["sdd_task_id"]] = item
+
+    sdd_tasks = {item["id"]: item for item in dag["tasks"]}
+    if set(by_sdd_task) != set(sdd_tasks):
+        raise SDDContractError("workforce_binding must map every SDD task exactly once")
+    if used_delegations != set(delegation_by_id):
+        raise SDDContractError("workforce_binding must map every persisted Workforce delegation exactly once")
+
+    mapped_workforce_task: dict[str, str] = {}
+    for sdd_task_id, binding in by_sdd_task.items():
+        sdd_task = sdd_tasks[sdd_task_id]
+        delegation = delegation_by_id[binding["delegation_id"]]
+        expected_role = _SDD_TO_WORKFORCE_ROLE.get(sdd_task["executor_role"])
+        if expected_role is None or delegation["role_id"] != expected_role:
+            raise SDDContractError(f"SDD task {sdd_task_id} executor role does not match its Workforce delegation")
+        mapped_workforce_task[sdd_task_id] = delegation["task_id"]
+
+    workforce_ancestors: dict[str, set[str]] = {}
+    for task_id in plan_task_by_id:
+        ancestors: set[str] = set()
+        pending = list(plan_task_by_id[task_id].get("depends_on", []))
+        while pending:
+            parent = pending.pop()
+            if parent in ancestors:
+                continue
+            if parent not in plan_task_by_id:
+                raise SDDContractError("Workforce plan task contains an unknown dependency")
+            ancestors.add(parent)
+            pending.extend(plan_task_by_id[parent].get("depends_on", []))
+        workforce_ancestors[task_id] = ancestors
+    for sdd_task_id, sdd_task in sdd_tasks.items():
+        child_workforce_task = mapped_workforce_task[sdd_task_id]
+        for dependency in sdd_task["depends_on"]:
+            parent_workforce_task = mapped_workforce_task[dependency]
+            if parent_workforce_task not in workforce_ancestors[child_workforce_task]:
+                raise SDDContractError(
+                    f"Workforce delegation dependencies do not preserve SDD dependency {dependency} -> {sdd_task_id}"
+                )
+    return dict(data)
+
+
 def validate_sdd_artifact(
     value: Mapping[str, Any],
     *,
@@ -748,6 +924,7 @@ def validate_sdd_artifact(
     task_dag: Mapping[str, Any] | None = None,
     decision_log: Mapping[str, Any] | None = None,
     analysis_report: Mapping[str, Any] | None = None,
+    workforce_plan: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Dispatch validation by artifact_type; unknown types fail closed."""
     data = _object(value, "artifact")
@@ -782,6 +959,13 @@ def validate_sdd_artifact(
             data, specification=specification, technical_plan=technical_plan,
             task_dag=task_dag, analysis_report=analysis_report,
             decision_log=decision_log,
+        )
+    if kind == "workforce_binding":
+        if any(item is None for item in (specification, task_dag, workforce_plan)):
+            raise SDDContractError("workforce_binding validation requires its specification, task DAG, and persisted Workforce plan")
+        return validate_workforce_binding(
+            data, specification=specification, task_dag=task_dag,
+            workforce_plan=workforce_plan,
         )
     raise SDDContractError("unsupported SDD artifact_type")
 
