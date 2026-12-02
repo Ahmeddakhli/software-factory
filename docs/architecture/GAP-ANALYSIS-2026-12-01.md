@@ -4,7 +4,7 @@
 **Repository:** `Ahmeddakhli/software-factory`  
 **Audited ref:** `main`  
 **Audited commit:** `1c31b807e9cab74c03c36ecb397443ff79443349`  
-**Scope:** Read-only review of the Factory repository, its architecture/implementation documents, source tree, TransitX onboarding manifest, and latest GitHub Actions run. No TransitX repository was accessed. No project code was executed.
+**Scope:** Read-only review of the Factory repository, its architecture/implementation documents, source tree, TransitX onboarding manifest, and latest GitHub Actions run. No TransitX repository was accessed; no TransitX project code was executed.
 
 ## Executive assessment
 
@@ -40,9 +40,6 @@ The immediate goal should be to complete one low-risk TransitX task end-to-endâ€
 | Independent review | Structured review records and reviewer identity separation | Evidence foundation; not yet integrated into real Worker delivery |
 | Runtime supervisor | Fixture runtime plus experimental GitHub Actions execution path | Experimental only; not a qualified sandbox |
 | Experimental Worker path | One fixed `python -m pytest` attempt through Coordinator on ephemeral Actions runner | Demonstrated for trusted Factory tests only; no untrusted project execution |
-| ACA Sandbox G-A canary | One-shot ACA sandbox/disk-image lifecycle, deny-all egress readback, fixed diagnostic probe, cleanup evidence | Implemented; no live Azure run; cannot qualify G-A alone |
-| Trusted sandbox attestation | Ed25519 report verifier, owner-signed image attestation, pinned trust-store primitives | Implemented primitives; independent G-A reviewer evidence/signature still absent |
-
 | Local OS sandbox | ACA canary evidence plus existing local preflight/proof schema | Not qualified; required filesystem/process/policy/verifier checks remain NotRun |
 | Trusted sandbox attestation | Ed25519 report verifier and pinned public-key trust store; owner image attestation | Building blocks exist; no complete independent G-A proof/signature |
 | Real coding Worker | No qualified OpenCode/Aider/local coding adapter in the source tree | Missing |
