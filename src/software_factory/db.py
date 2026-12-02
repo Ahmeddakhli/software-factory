@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator
 
-SCHEMA_VERSION = 15
+SCHEMA_VERSION = 16
 
 _MIGRATIONS = {
     1: """
@@ -673,6 +673,50 @@ _MIGRATIONS = {
     CREATE TRIGGER sdd_revision_evidence_bindings_no_delete
     BEFORE DELETE ON sdd_revision_evidence_bindings
     BEGIN SELECT RAISE(ABORT, 'SDD verification evidence bindings are append-only'); END;
+    """,
+
+    16: """
+    DROP TRIGGER sdd_revision_approval_reviewer_binding_validate;
+    CREATE TRIGGER sdd_revision_approval_reviewer_binding_validate
+    BEFORE INSERT ON sdd_revision_approval_reviewer_bindings
+    WHEN NOT EXISTS (
+        SELECT 1
+        FROM approvals a
+        JOIN sdd_revision_approval_bindings b ON b.approval_id = a.approval_id
+        JOIN sdd_artifact_revisions r ON r.revision_id = b.revision_id
+        WHERE a.approval_id = NEW.approval_id
+          AND a.action = 'sdd.artifact.approve'
+          AND a.version = NEW.decision_version
+          AND a.status = NEW.decision_status
+          AND b.revision_id = NEW.revision_id
+          AND b.artifact_digest = NEW.artifact_digest
+          AND a.subject_digest = NEW.artifact_digest
+          AND r.artifact_digest = NEW.artifact_digest
+          AND (
+              r.artifact_type <> 'verification_evidence'
+              OR EXISTS (
+                  SELECT 1 FROM sdd_revision_evidence_bindings evidence
+                  WHERE evidence.evidence_revision_id = NEW.revision_id
+                    AND evidence.evidence_digest = NEW.artifact_digest
+              )
+          )
+          AND (
+              NEW.identity_kind = 'caller_asserted'
+              OR (
+                  NEW.identity_kind = 'externally_attested'
+                  AND EXISTS (
+                      SELECT 1 FROM sdd_revision_principal_bindings author
+                      WHERE author.revision_id = NEW.revision_id
+                        AND author.subject_id <> NEW.subject_id
+                  )
+                  AND EXISTS (
+                      SELECT 1 FROM json_each(NEW.roles_json) role
+                      WHERE role.value = 'reviewer'
+                  )
+              )
+          )
+    )
+    BEGIN SELECT RAISE(ABORT, 'reviewer identity must bind the exact SDD revision, evidence link, and an independent author'); END;
     """,
 
 }
