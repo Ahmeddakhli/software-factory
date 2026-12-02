@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator
 
-SCHEMA_VERSION = 14
+SCHEMA_VERSION = 15
 
 _MIGRATIONS = {
     1: """
@@ -636,6 +636,45 @@ _MIGRATIONS = {
     BEFORE DELETE ON sdd_revision_approval_reviewer_bindings
     BEGIN SELECT RAISE(ABORT, 'SDD reviewer bindings are append-only'); END;
     """,
+    15: """
+    CREATE TABLE sdd_revision_evidence_bindings (
+        evidence_revision_id TEXT PRIMARY KEY REFERENCES sdd_artifact_revisions(revision_id),
+        specification_revision_id TEXT NOT NULL REFERENCES sdd_artifact_revisions(revision_id),
+        evidence_digest TEXT NOT NULL CHECK (length(evidence_digest) = 64),
+        specification_digest TEXT NOT NULL CHECK (length(specification_digest) = 64),
+        source_revision TEXT NOT NULL CHECK (
+            length(source_revision) = 40 AND source_revision NOT GLOB '*[^0-9a-f]*'
+        ),
+        created_at TEXT NOT NULL
+    );
+    CREATE INDEX idx_sdd_revision_evidence_specification
+        ON sdd_revision_evidence_bindings(specification_revision_id, created_at);
+    CREATE TRIGGER sdd_revision_evidence_binding_validate
+    BEFORE INSERT ON sdd_revision_evidence_bindings
+    WHEN NOT EXISTS (
+        SELECT 1
+        FROM sdd_artifact_revisions evidence
+        JOIN sdd_artifact_revisions specification
+          ON specification.revision_id = NEW.specification_revision_id
+        WHERE evidence.revision_id = NEW.evidence_revision_id
+          AND evidence.artifact_type = 'verification_evidence'
+          AND evidence.artifact_digest = NEW.evidence_digest
+          AND json_extract(evidence.content_json, '$.source_revision') = NEW.source_revision
+          AND json_extract(evidence.content_json, '$.specification_id') = specification.artifact_id
+          AND evidence.project_id = specification.project_id
+          AND evidence.work_item_id = specification.work_item_id
+          AND specification.artifact_type = 'specification'
+          AND specification.artifact_digest = NEW.specification_digest
+    )
+    BEGIN SELECT RAISE(ABORT, 'verification evidence must bind the exact specification revision and source commit'); END;
+    CREATE TRIGGER sdd_revision_evidence_bindings_no_update
+    BEFORE UPDATE ON sdd_revision_evidence_bindings
+    BEGIN SELECT RAISE(ABORT, 'SDD verification evidence bindings are append-only'); END;
+    CREATE TRIGGER sdd_revision_evidence_bindings_no_delete
+    BEFORE DELETE ON sdd_revision_evidence_bindings
+    BEGIN SELECT RAISE(ABORT, 'SDD verification evidence bindings are append-only'); END;
+    """,
+
 }
 
 
