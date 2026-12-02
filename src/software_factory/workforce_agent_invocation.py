@@ -26,7 +26,11 @@ from software_factory.model_invocation import (
 from software_factory.service import _append_event, _now
 from software_factory.workforce import ExecutorCandidate, ROLE_REGISTRY
 from software_factory.workforce_persistence import get_workforce_plan
-from software_factory.workforce_context import context_role_for_workforce
+from software_factory.workforce_context import (
+    WorkforceContextError,
+    build_workforce_context,
+    context_role_for_workforce,
+  )
 
 
 class WorkforceAgentInvocationError(ValueError):
@@ -50,7 +54,8 @@ def invoke_workforce_agent(
     candidate: ExecutorCandidate,
     plan_record: dict[str, Any],
     delegation: dict[str, Any],
-    context_bundle: dict[str, Any],
+    sources: list[dict[str, Any]],
+    context_budget_bytes: int,
     host: HostResources,
     task: TaskRequirements,
     model_candidates: list[ModelCandidate],
@@ -86,7 +91,11 @@ def invoke_workforce_agent(
         raise WorkforceAgentInvocationError("delegation does not belong to the persisted plan")
     with session(database_path) as connection:
         work_item = connection.execute(
-            "SELECT project_id, status, version FROM work_items WHERE work_item_id = ?",
+            """
+            SELECT work_item_id, project_id, title, description,
+                   acceptance_criteria_json, status, version
+            FROM work_items WHERE work_item_id = ?
+            """,
             (persisted_plan["work_item_id"],),
         ).fetchone()
     if (
@@ -96,6 +105,27 @@ def invoke_workforce_agent(
         or work_item["version"] != persisted_plan["work_item_version"]
     ):
         raise WorkforceAgentInvocationError("WorkItem state or version changed after Workforce plan persistence")
+    if not isinstance(sources, list):
+        raise WorkforceAgentInvocationError("sources must be a list supplied to the Context Builder")
+    if type(context_budget_bytes) is not int or context_budget_bytes < 1:
+        raise WorkforceAgentInvocationError("context_budget_bytes must be a positive integer")
+    work_item_input = {
+        "work_item_id": work_item["work_item_id"],
+        "project_id": work_item["project_id"],
+        "title": work_item["title"],
+        "description": work_item["description"],
+        "acceptance_criteria": json.loads(work_item["acceptance_criteria_json"]),
+        "version": work_item["version"],
+    }
+    try:
+        context_bundle = build_workforce_context(
+            work_item_input,
+            workforce_role=persisted_delegation["role_id"],
+            budget_bytes=context_budget_bytes,
+            sources=sources,
+        )["context"]
+    except WorkforceContextError as error:
+        raise WorkforceAgentInvocationError(f"Workforce context build failed: {error}") from error
 
     prepared = _prepare_agent_invocation(
         candidate=candidate,
