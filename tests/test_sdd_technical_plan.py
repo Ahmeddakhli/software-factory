@@ -4,7 +4,24 @@ import pytest
 
 from software_factory.sdd_contracts import SDDContractError, validate_technical_plan
 
-from test_sdd_contracts import specification
+def specification():
+    return {
+        "schema_version": 1, "artifact_type": "specification",
+        "artifact_id": "transitx.routes.v1", "project_id": "transitx",
+        "work_item_id": "wi-001", "title": "Route search",
+        "problem_statement": "Users need to find available routes.",
+        "goals": ["Return matching route options."], "non_goals": ["Collect payment."],
+        "requirements": [
+            {"id": "REQ-001", "statement": "Search routes.", "kind": "functional", "priority": "P1"},
+            {"id": "REQ-002", "statement": "Handle no matches.", "kind": "functional", "priority": "P1"},
+        ],
+        "acceptance_criteria": [
+            {"id": "AC-001", "requirement_ids": ["REQ-001"], "given": "routes exist", "when": "search", "then": "matches returned", "verification_method": "unit test"},
+            {"id": "AC-002", "requirement_ids": ["REQ-002"], "given": "no route exists", "when": "search", "then": "empty result", "verification_method": "unit test"},
+        ],
+        "success_criteria": [{"id": "SC-001", "metric": "latency", "target": "under 2s", "measurement": "performance test"}],
+        "assumptions": [], "dependencies": [], "unresolved_questions": [],
+    }
 
 
 def technical_plan():
