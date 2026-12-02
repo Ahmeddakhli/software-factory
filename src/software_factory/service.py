@@ -309,6 +309,7 @@ APPROVAL_ACTIONS = {
     "deploy.preview",
     "deploy.staging",
     "deploy.production",
+    "sdd.artifact.approve",
 }
 _APPROVAL_DIGEST = re.compile(r"^[0-9a-f]{64}$")
 
@@ -352,12 +353,17 @@ def request_approval(
     subject_digest: str,
     scope: dict[str, Any],
     ttl_seconds: int = 3600,
+    sdd_revision_id: str | None = None,
 ) -> dict[str, Any]:
-    """Create a pending one-operation approval bound to an exact digest and scope."""
+    """Create a pending exact-digest approval, optionally bound to one SDD revision."""
     work_item_id = _required(work_item_id, "work item id")
     action = _required(action, "approval action")
     if action not in APPROVAL_ACTIONS:
         raise ValueError(f"Unsupported approval action: {action}")
+    if action == "sdd.artifact.approve" and not sdd_revision_id:
+        raise ValueError("sdd.artifact.approve requires an exact --sdd-revision")
+    if action != "sdd.artifact.approve" and sdd_revision_id is not None:
+        raise ValueError("sdd_revision_id is only valid for sdd.artifact.approve")
     if not isinstance(subject_digest, str) or not _APPROVAL_DIGEST.fullmatch(subject_digest):
         raise ValueError("subject digest must be a lowercase SHA-256 hex digest")
     if type(ttl_seconds) is not int or not 60 <= ttl_seconds <= 86400:
@@ -377,6 +383,31 @@ def request_approval(
             raise ValueError(f"Unknown WorkItem: {work_item_id}")
         if work_item["status"] in {"Completed", "Cancelled"}:
             raise ValueError(f"Cannot request approval for terminal WorkItem: {work_item['status']}")
+        if action == "sdd.artifact.approve":
+            revision = connection.execute(
+                """SELECT revision_id, project_id, work_item_id, artifact_type,
+                          artifact_id, revision_number, artifact_digest
+                   FROM sdd_artifact_revisions WHERE revision_id = ?""",
+                (sdd_revision_id,),
+            ).fetchone()
+            if revision is None:
+                raise ValueError(f"Unknown SDD revision: {sdd_revision_id}")
+            if revision["work_item_id"] != work_item_id:
+                raise ValueError("SDD revision belongs to a different WorkItem")
+            if subject_digest != revision["artifact_digest"]:
+                raise ValueError("SDD approval digest must match the exact revision digest")
+            expected_scope = {
+                "project_id": revision["project_id"],
+                "work_item_id": revision["work_item_id"],
+                "revision_id": revision["revision_id"],
+                "artifact_type": revision["artifact_type"],
+                "artifact_id": revision["artifact_id"],
+                "revision_number": str(revision["revision_number"]),
+            }
+            if scope != expected_scope:
+                raise ValueError("SDD approval scope must exactly identify the selected revision")
+        elif sdd_revision_id is not None:
+            raise ValueError("unexpected SDD revision binding")
         scope_json = _approval_scope(
             scope,
             project_id=work_item["project_id"],
@@ -394,6 +425,13 @@ def request_approval(
                 expires_at, created_at, created_at,
             ),
         )
+        if action == "sdd.artifact.approve":
+            connection.execute(
+                """INSERT INTO sdd_revision_approval_bindings(
+                    approval_id, revision_id, artifact_digest, created_at
+                ) VALUES (?, ?, ?, ?)""",
+                (approval_id, sdd_revision_id, subject_digest, created_at),
+            )
         _append_event(
             connection,
             aggregate_type="Approval",
@@ -404,6 +442,7 @@ def request_approval(
                 "action": action,
                 "subject_digest": subject_digest,
                 "scope": json.loads(scope_json),
+                "revision_id": sdd_revision_id,
                 "expires_at": expires_at,
             },
             created_at=created_at,
@@ -418,6 +457,7 @@ def request_approval(
         "status": "Pending",
         "expires_at": expires_at,
         "version": 0,
+        "revision_id": sdd_revision_id,
     }
 
 
@@ -439,9 +479,12 @@ def decide_approval(
         connection.execute("BEGIN IMMEDIATE")
         row = connection.execute(
             """
-            SELECT approval_id, work_item_id, action, subject_digest,
-                   scope_json, status, expires_at, version
-            FROM approvals WHERE approval_id = ?
+            SELECT a.approval_id, a.work_item_id, a.action, a.subject_digest,
+                   a.scope_json, a.status, a.expires_at, a.version,
+                   b.revision_id
+            FROM approvals a
+            LEFT JOIN sdd_revision_approval_bindings b ON b.approval_id = a.approval_id
+            WHERE a.approval_id = ?
             """,
             (approval_id,),
         ).fetchone()
@@ -493,6 +536,8 @@ def decide_approval(
                 "action": row["action"],
                 "status": status,
                 "version": next_version,
+                "revision_id": row["revision_id"],
+                "subject_digest": row["subject_digest"] if row["revision_id"] else None,
             },
             created_at=now,
         )
@@ -510,6 +555,8 @@ def consume_approval(
 ) -> dict[str, Any]:
     """Consume an approved operation once, only for its exact action, digest, and scope."""
     approval_id = _required(approval_id, "approval id")
+    if action == "sdd.artifact.approve":
+        raise ValueError("SDD revision approvals are review decisions, not consumable operation capabilities")
     if not isinstance(subject_digest, str) or not _APPROVAL_DIGEST.fullmatch(subject_digest):
         raise ValueError("subject digest must be a lowercase SHA-256 hex digest")
 
@@ -590,11 +637,13 @@ def list_approvals(
     with session(database_path) as connection:
         rows = connection.execute(
             """
-            SELECT approval_id, work_item_id, action, subject_digest,
-                   scope_json, status, expires_at, created_at, updated_at, version
-            FROM approvals
-            WHERE work_item_id = ?
-            ORDER BY created_at, approval_id
+            SELECT a.approval_id, a.work_item_id, a.action, a.subject_digest,
+                   a.scope_json, a.status, a.expires_at, a.created_at, a.updated_at,
+                   a.version, b.revision_id
+            FROM approvals a
+            LEFT JOIN sdd_revision_approval_bindings b ON b.approval_id = a.approval_id
+            WHERE a.work_item_id = ?
+            ORDER BY a.created_at, a.approval_id
             """,
             (work_item_id,),
         ).fetchall()
