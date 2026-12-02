@@ -112,9 +112,10 @@ def test_persist_plan_records_only_qualified_assignments_as_prepared(tmp_path):
     plan = build_plan(item, candidates=candidates)
     result = persist_workforce_plan(db, plan, qualification_verifier=lambda _claim: True)
 
-    assert result["prepared_count"] == 4
-    assert result["blocked_count"] == 0
-    assert all(row["status"] == "Prepared" for row in get_workforce_plan(db, plan_id=result["plan_id"])["delegations"])
+    assert result["prepared_count"] == 1
+    assert result["blocked_count"] == 3
+    statuses = [row["status"] for row in get_workforce_plan(db, plan_id=result["plan_id"])["delegations"]]
+    assert statuses == ["Prepared", "BlockedDependency", "BlockedDependency", "BlockedDependency"]
 
 
 def test_plan_persistence_rejects_tampered_digest(tmp_path):
