@@ -22,7 +22,7 @@ TARGET = ROOT / "examples/gemini_worker_demo/src/demo_app.py"
 TESTS = "examples/gemini_worker_demo/tests"
 MAX_SOURCE_BYTES = 32 * 1024
 MAX_OUTPUT_BYTES = 64 * 1024
-DEFAULT_MODEL = "gemini-2.5-flash"
+DEFAULT_MODEL = "gemini-3.5-flash-lite"
 DEFAULT_TASK = (
     "Improve the greet(name) function so that it trims surrounding whitespace "
     "from the name before building the greeting. Preserve the function name, "
