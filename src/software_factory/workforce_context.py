@@ -41,14 +41,17 @@ def build_workforce_context(
 ) -> dict[str, Any]:
     """Build role-filtered project context and bind the Workforce role into its digest."""
     context_role = context_role_for_workforce(workforce_role)
-    result = build_context(
-        work_item,
-        role=context_role,
-        budget_bytes=budget_bytes,
-        sources=sources,
-        max_source_bytes=max_source_bytes,
-        max_sources=max_sources,
-    )
+    try:
+        result = build_context(
+            work_item,
+            role=context_role,
+            budget_bytes=budget_bytes,
+            sources=sources,
+            max_source_bytes=max_source_bytes,
+            max_sources=max_sources,
+        )
+    except ContextBuildError as error:
+        raise WorkforceContextError(str(error)) from error
     context = dict(result["context"])
     context["workforce_role"] = workforce_role
     encoded = json.dumps(
