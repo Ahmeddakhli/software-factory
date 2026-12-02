@@ -3,7 +3,7 @@ import uuid
 
 import pytest
 
-from software_factory import dispatch_store, service
+from software_factory import dispatch_store, lease_validation, service
 from software_factory.runtime import (
     ExecutionResult,
     FixtureRuntime,
@@ -250,7 +250,7 @@ def test_direct_supervisor_call_rejects_expired_lease_before_runtime(tmp_path, m
     monkeypatch.setattr(dispatch_store, "_now", lambda: base.isoformat())
     lease = _claim_for_direct_supervisor_call(database, attempt)
     monkeypatch.setattr(
-        service,
+        lease_validation,
         "_now",
         lambda: (base + timedelta(seconds=31)).isoformat(),
     )
