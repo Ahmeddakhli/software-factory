@@ -9,7 +9,6 @@ from software_factory.inference import HostResources, ModelCandidate, TaskRequir
 from software_factory.model_invocation import QualifiedProviderBinding, compute_adapter_source_digest
 from software_factory.models import ModelProviderDescriptor
 from software_factory.workforce import ExecutorCandidate, plan_workforce
-from software_factory.workforce_context import build_workforce_context
 from software_factory.workforce_persistence import get_workforce_plan, persist_workforce_plan
 from software_factory.workforce_agent_invocation import (
     WorkforceAgentInvocationError,
@@ -91,13 +90,6 @@ def build_ready_delegation(tmp_path):
         item for item in plan_record["delegations"]
         if item["role_id"] == "product_analyst"
     )
-    context = build_workforce_context(
-        current_item,
-        workforce_role="product_analyst",
-        budget_bytes=10000,
-        sources=[],
-    )["context"]
-
     provider = ModelProviderDescriptor(
         provider_id="local-test-provider",
         is_local=True,
@@ -148,7 +140,6 @@ def build_ready_delegation(tmp_path):
         "agent": agent,
         "plan_record": plan_record,
         "delegation": delegation,
-        "context": context,
         "host": host,
         "task": task,
         "model": model,
@@ -158,13 +149,14 @@ def build_ready_delegation(tmp_path):
     }
 
 
-def invoke(fixture, *, executor_verifier=lambda _claim: True, context=None):
+def invoke(fixture, *, executor_verifier=lambda _claim: True, sources=None):
     return invoke_workforce_agent(
         fixture["database"],
         candidate=fixture["agent"],
         plan_record=fixture["plan_record"],
         delegation=fixture["delegation"],
-        context_bundle=context or fixture["context"],
+        sources=sources or [],
+        context_budget_bytes=10000,
         host=fixture["host"],
         task=fixture["task"],
         model_candidates=[fixture["model"]],
@@ -238,15 +230,28 @@ def test_agent_executor_qualification_is_rechecked_before_any_model_invocation(t
     assert events["count"] == 0
 
 
-def test_agent_cannot_use_context_for_a_different_workforce_role(tmp_path):
+def test_agent_context_builder_excludes_sources_not_allowed_for_its_role(tmp_path):
     fixture = build_ready_delegation(tmp_path)
-    wrong_context = dict(fixture["context"])
-    wrong_context["workforce_role"] = "developer"
+    source_content = "Sensitive implementer-only source."
+    source = {
+        "source_id": "implementer-only-file",
+        "project_id": "transitx",
+        "revision": "rev-1",
+        "content": source_content,
+        "digest": hashlib.sha256(source_content.encode()).hexdigest(),
+        "kind": "file_summary",
+        "classification": "internal",
+        "trust_status": "unreviewed",
+        "contains_source_code": True,
+        "allowed_roles": ["implementer"],
+        "priority": 10,
+    }
 
-    with pytest.raises(WorkforceAgentInvocationError, match="role-filtered context"):
-        invoke(fixture, context=wrong_context)
+    result = invoke(fixture, sources=[source])
 
-    assert fixture["adapter"].calls == []
+    assert result["model_invoked"] is True
+    assert fixture["adapter"].calls[0]["context_bundle"]["sources"] == []
+    assert fixture["adapter"].calls[0]["contains_source_code"] is False
 
 
 
@@ -262,7 +267,8 @@ def test_blocked_dependent_delegation_cannot_be_invoked(tmp_path):
             candidate=fixture["agent"],
             plan_record=fixture["plan_record"],
             delegation=blocked,
-            context_bundle=fixture["context"],
+            sources=[],
+            context_budget_bytes=10000,
             host=fixture["host"],
             task=fixture["task"],
             model_candidates=[fixture["model"]],
@@ -285,16 +291,4 @@ def test_agent_invocation_rejects_work_item_state_changed_after_plan_persistence
     )
     with pytest.raises(WorkforceAgentInvocationError, match="state or version changed"):
         invoke(fixture)
-    assert fixture["adapter"].calls == []
-
-
-
-def test_agent_cannot_use_context_built_for_a_more_privileged_role(tmp_path):
-    fixture = build_ready_delegation(tmp_path)
-    wrong_context = dict(fixture["context"])
-    wrong_context["role"] = "implementer"
-
-    with pytest.raises(WorkforceAgentInvocationError, match="role-filtered context"):
-        invoke(fixture, context=wrong_context)
-
     assert fixture["adapter"].calls == []

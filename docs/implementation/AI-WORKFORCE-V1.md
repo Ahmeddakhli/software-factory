@@ -220,7 +220,10 @@ Important current limitation: the trusted verification adapter remains disabled.
 ## Resource-aware Agent invocation v1
 
 The module `software_factory.workforce_agent_invocation` adds a bounded API for
-invoking a prepared Agent delegation through the existing model gateway.
+invoking a prepared Agent delegation through the existing model gateway. It
+reloads the authoritative WorkItem from SQLite and builds the role-filtered
+context internally through the existing Context Builder; callers supply source
+records, not a preassembled context bundle.
 
 Before any model invocation it reloads the plan and delegation from the
 Factory database, verifies the immutable plan digest and current WorkItem
