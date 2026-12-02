@@ -25,10 +25,11 @@ def workforce_status() -> dict[str, Any]:
         "dispatch_contract_bridge": "contract_preparation_only",
         "delegation_lifecycle": "append_only_evidence_gated",
         "execution_enabled": False,
+        "provider_adapter_qualification": inference["adapter_qualification"],
         "readiness": {
             "agent_invocation": {
                 "status": "disabled",
-                "reason": inference["provider_invocation"],
+                "reason": inference["provider_invocation_reason"],
             },
             "worker_execution": {
                 "status": "disabled",
