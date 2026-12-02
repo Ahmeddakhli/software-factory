@@ -35,20 +35,25 @@ def preview_spec_kit_feature(
     """Summarize a pinned Spec Kit feature folder without importing its contents."""
     if type(max_file_bytes) is not int or max_file_bytes < 1:
         raise SpecKitPreviewError("max_file_bytes must be a positive integer")
+    root_input = Path(scaffold_root).expanduser()
+    candidate_root = root_input if root_input.is_absolute() else Path.cwd() / root_input
+    if any(part.is_symlink() for part in (candidate_root, *candidate_root.parents)):
+        raise SpecKitPreviewError("scaffold root must not traverse symbolic links")
     inventory = inventory_scaffold(
         scaffold_root,
         source_version=source_version,
         source_commit=source_commit,
     )
-    root_input = Path(scaffold_root).expanduser()
-    if root_input.is_symlink():
-        raise SpecKitPreviewError("scaffold root must not be a symlink")
-    root = root_input.resolve(strict=True)
+    root = candidate_root.resolve(strict=True)
 
     if not isinstance(feature_dir, str) or not feature_dir.strip():
         raise SpecKitPreviewError("feature_dir must be a non-empty relative path")
     relative = PurePosixPath(feature_dir)
-    if relative.is_absolute() or any(part in {"", ".", ".."} for part in feature_dir.split("/")):
+    if (
+        relative.is_absolute()
+        or "\\" in feature_dir
+        or any(part in {"", ".", ".."} for part in feature_dir.split("/"))
+    ):
         raise SpecKitPreviewError("feature_dir must be a safe relative POSIX path")
     feature_root = root.joinpath(*relative.parts)
     if any(part.is_symlink() for part in (feature_root, *feature_root.parents) if part != root.parent):
