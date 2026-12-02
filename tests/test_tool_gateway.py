@@ -16,6 +16,11 @@ from software_factory.tool_gateway import (
     resource_for_argv,
     tool_gateway_status,
 )
+from software_factory.tool_execution import (
+    ToolExecutionResult,
+    ToolRuntimeNotQualified,
+    execute_tool_call,
+)
 
 
 def make_running_attempt(database, *, lease_seconds=60):
@@ -398,7 +403,8 @@ def test_tool_gateway_status_is_authorization_only():
     assert status["token_storage"] == "sha256_hash_only"
     assert status["token_replay"] == "denied_single_use"
     assert status["fencing_revocation"] == "automatic"
-    assert status["tool_execution"] == "not_implemented"
+    assert status["execution_handoff_contract"] == "available"
+    assert status["tool_execution"] == "disabled_until_independent_runtime_qualification"
     assert status["worker_execution_enabled"] is False
 
 
@@ -436,5 +442,272 @@ def test_capability_token_expiry_is_enforced_before_lease_expiry(tmp_path, monke
 def test_tool_gateway_status_cli_is_authorization_only(capsys):
     assert main(["tool", "status"]) == 0
     status = json.loads(capsys.readouterr().out)
-    assert status["tool_execution"] == "not_implemented"
+    assert status["execution_handoff_contract"] == "available"
+    assert status["tool_execution"] == "disabled_until_independent_runtime_qualification"
     assert status["worker_execution_enabled"] is False
+
+
+class FakeQualifiedToolRuntime:
+    runtime_id = "fake-isolated-runtime"
+
+    def __init__(self, *, qualified=True, result=None):
+        self.qualified = qualified
+        self.result = result
+        self.calls = []
+
+    def assert_qualified(self):
+        if not self.qualified:
+            raise ToolRuntimeNotQualified("runtime is not independently qualified")
+
+    def execute_tool(self, **kwargs):
+        self.calls.append(kwargs)
+        return self.result
+
+
+def _issue_for_execution(database, attempt, lease, operation, resource):
+    return issue_capability(
+        database,
+        attempt_id=attempt["attempt_id"],
+        worker_id="implementer-01",
+        lease_token=lease["lease_token"],
+        fencing_token=lease["fencing_token"],
+        operation=operation,
+        resource=resource,
+    )
+
+
+def test_unqualified_runtime_fails_before_consuming_capability(tmp_path):
+    database = tmp_path / "factory.sqlite3"
+    _item, attempt, lease = make_running_attempt(database)
+    issued = _issue_for_execution(database, attempt, lease, "filesystem.read", "src/routes.py")
+    runtime = FakeQualifiedToolRuntime(qualified=False)
+
+    with pytest.raises(ToolRuntimeNotQualified, match="not independently qualified"):
+        execute_tool_call(
+            database,
+            runtime=runtime,
+            capability_token=issued["capability_token"],
+            attempt_id=attempt["attempt_id"],
+            worker_id="implementer-01",
+            lease_token=lease["lease_token"],
+            fencing_token=lease["fencing_token"],
+            operation="filesystem.read",
+            resource="src/routes.py",
+        )
+
+    assert runtime.calls == []
+    assert list_capabilities(database, attempt_id=attempt["attempt_id"])[0]["status"] == "Issued"
+
+
+def test_authorized_read_is_handed_to_qualified_runtime_and_audited(tmp_path):
+    database = tmp_path / "factory.sqlite3"
+    _item, attempt, lease = make_running_attempt(database)
+    issued = _issue_for_execution(database, attempt, lease, "filesystem.read", "src/routes.py")
+    runtime = FakeQualifiedToolRuntime(
+        result=ToolExecutionResult(
+            operation="filesystem.read", resource="src/routes.py",
+            exit_code=0, read_bytes=b"route contents",
+        )
+    )
+
+    result = execute_tool_call(
+        database,
+        runtime=runtime,
+        capability_token=issued["capability_token"],
+        attempt_id=attempt["attempt_id"],
+        worker_id="implementer-01",
+        lease_token=lease["lease_token"],
+        fencing_token=lease["fencing_token"],
+        operation="filesystem.read",
+        resource="src/routes.py",
+    )
+
+    assert result["authorized"] is True
+    assert result["executed"] is True
+    assert result["read_bytes"] == b"route contents"
+    assert len(runtime.calls) == 1
+    assert runtime.calls[0]["lease_token"] == lease["lease_token"]
+    assert runtime.calls[0]["fencing_token"] == lease["fencing_token"]
+    assert runtime.calls[0]["max_output_bytes"] == 1024 * 1024
+    assert list_capabilities(database, attempt_id=attempt["attempt_id"])[0]["status"] == "Consumed"
+    with session(database) as connection:
+        event = connection.execute(
+            "SELECT event_type, payload_json FROM events WHERE aggregate_type = 'ToolExecution' ORDER BY created_at DESC LIMIT 1"
+        ).fetchone()
+    assert event["event_type"] == "ToolExecutionCompleted"
+    assert "lease_token" not in event["payload_json"]
+    assert "route contents" not in event["payload_json"]
+
+
+def test_write_payload_is_digest_bound_and_never_logged(tmp_path):
+    database = tmp_path / "factory.sqlite3"
+    _item, attempt, lease = make_running_attempt(database)
+    payload = b"approved source bytes"
+    issued = _issue_for_execution(database, attempt, lease, "filesystem.write", "src/new_file.py")
+    runtime = FakeQualifiedToolRuntime(
+        result=ToolExecutionResult(
+            operation="filesystem.write",
+            resource="src/new_file.py",
+            exit_code=0,
+            written_digest=__import__("hashlib").sha256(payload).hexdigest(),
+        )
+    )
+
+    result = execute_tool_call(
+        database,
+        runtime=runtime,
+        capability_token=issued["capability_token"],
+        attempt_id=attempt["attempt_id"],
+        worker_id="implementer-01",
+        lease_token=lease["lease_token"],
+        fencing_token=lease["fencing_token"],
+        operation="filesystem.write",
+        resource="src/new_file.py",
+        payload=payload,
+    )
+
+    assert result["status"] == "Succeeded"
+    assert runtime.calls[0]["payload"] == payload
+    with session(database) as connection:
+        event = connection.execute(
+            "SELECT payload_json FROM events WHERE aggregate_type = 'ToolExecution' ORDER BY created_at DESC LIMIT 1"
+        ).fetchone()
+    assert payload.decode() not in event["payload_json"]
+    assert __import__("hashlib").sha256(payload).hexdigest() in event["payload_json"]
+
+
+def test_runtime_result_scope_mismatch_fails_closed_after_consumption(tmp_path):
+    database = tmp_path / "factory.sqlite3"
+    _item, attempt, lease = make_running_attempt(database)
+    issued = _issue_for_execution(database, attempt, lease, "filesystem.read", "src/routes.py")
+    runtime = FakeQualifiedToolRuntime(
+        result=ToolExecutionResult(
+            operation="filesystem.read", resource="src/other.py",
+            exit_code=0, read_bytes=b"unexpected",
+        )
+    )
+
+    with pytest.raises(ValueError, match="does not match"):
+        execute_tool_call(
+            database,
+            runtime=runtime,
+            capability_token=issued["capability_token"],
+            attempt_id=attempt["attempt_id"],
+            worker_id="implementer-01",
+            lease_token=lease["lease_token"],
+            fencing_token=lease["fencing_token"],
+            operation="filesystem.read",
+            resource="src/routes.py",
+        )
+
+    assert list_capabilities(database, attempt_id=attempt["attempt_id"])[0]["status"] == "Consumed"
+
+
+def test_execution_adapter_rejects_unbounded_payload_before_runtime(tmp_path):
+    database = tmp_path / "factory.sqlite3"
+    _item, attempt, lease = make_running_attempt(database)
+    issued = _issue_for_execution(database, attempt, lease, "filesystem.write", "src/new_file.py")
+    runtime = FakeQualifiedToolRuntime()
+
+    with pytest.raises(ValueError, match="1 MiB"):
+        execute_tool_call(
+            database,
+            runtime=runtime,
+            capability_token=issued["capability_token"],
+            attempt_id=attempt["attempt_id"],
+            worker_id="implementer-01",
+            lease_token=lease["lease_token"],
+            fencing_token=lease["fencing_token"],
+            operation="filesystem.write",
+            resource="src/new_file.py",
+            payload=b"x" * (1024 * 1024 + 1),
+        )
+
+    assert runtime.calls == []
+    assert list_capabilities(database, attempt_id=attempt["attempt_id"])[0]["status"] == "Issued"
+
+
+def test_replayed_capability_never_reaches_runtime(tmp_path):
+    database = tmp_path / "factory.sqlite3"
+    _item, attempt, lease = make_running_attempt(database)
+    issued = _issue_for_execution(database, attempt, lease, "filesystem.read", "src/routes.py")
+    runtime = FakeQualifiedToolRuntime(
+        result=ToolExecutionResult(operation="filesystem.read", resource="src/routes.py", exit_code=0)
+    )
+    args = dict(
+        database_path=database,
+        runtime=runtime,
+        capability_token=issued["capability_token"],
+        attempt_id=attempt["attempt_id"],
+        worker_id="implementer-01",
+        lease_token=lease["lease_token"],
+        fencing_token=lease["fencing_token"],
+        operation="filesystem.read",
+        resource="src/routes.py",
+    )
+    assert execute_tool_call(**args)["executed"] is True
+    replay = execute_tool_call(**args)
+    assert replay["authorized"] is False
+    assert replay["executed"] is False
+    assert runtime.calls.__len__() == 1
+
+
+def test_process_exec_handoff_is_exactly_scoped_and_bounded(tmp_path):
+    database = tmp_path / "factory.sqlite3"
+    _item, attempt, lease = make_running_attempt(database)
+    argv = ["python", "-m", "pytest"]
+    resource = resource_for_argv(argv)
+    issued = _issue_for_execution(database, attempt, lease, "process.exec", resource)
+    runtime = FakeQualifiedToolRuntime(
+        result=ToolExecutionResult(
+            operation="process.exec", resource=resource,
+            exit_code=0, stdout=b"2 passed",
+        )
+    )
+
+    result = execute_tool_call(
+        database,
+        runtime=runtime,
+        capability_token=issued["capability_token"],
+        attempt_id=attempt["attempt_id"],
+        worker_id="implementer-01",
+        lease_token=lease["lease_token"],
+        fencing_token=lease["fencing_token"],
+        operation="process.exec",
+        resource=resource,
+    )
+
+    assert result["status"] == "Succeeded"
+    assert result["stdout"] == b"2 passed"
+    assert runtime.calls[0]["resource"] == resource
+    assert runtime.calls[0]["payload"] is None
+
+
+def test_execution_handoff_requires_the_current_lease_bearer(tmp_path):
+    database = tmp_path / "factory.sqlite3"
+    _item, attempt, lease = make_running_attempt(database)
+    issued = _issue_for_execution(database, attempt, lease, "filesystem.read", "src/routes.py")
+    runtime = FakeQualifiedToolRuntime(
+        result=ToolExecutionResult(
+            operation="filesystem.read", resource="src/routes.py",
+            exit_code=0, read_bytes=b"must not be read",
+        )
+    )
+
+    result = execute_tool_call(
+        database,
+        runtime=runtime,
+        capability_token=issued["capability_token"],
+        attempt_id=attempt["attempt_id"],
+        worker_id="implementer-01",
+        lease_token="x" * 40,
+        fencing_token=lease["fencing_token"],
+        operation="filesystem.read",
+        resource="src/routes.py",
+    )
+
+    assert result["authorized"] is False
+    assert result["executed"] is False
+    assert result["reason"] == "dispatch_lease_token_mismatch"
+    assert runtime.calls == []
+    assert list_capabilities(database, attempt_id=attempt["attempt_id"])[0]["status"] == "Issued"
