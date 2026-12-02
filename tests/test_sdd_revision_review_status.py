@@ -5,7 +5,6 @@ import json
 from software_factory import service
 from software_factory.db import connect
 from software_factory.cli import main
-from software_factory.principal_attestation import TrustedPrincipalAttestationGate
 from software_factory.sdd_revision_registry import get_sdd_revision_review_status
 from test_sdd_revision_reviewer_identity import (
     _attested_revision, _identity, _request, _setup,
