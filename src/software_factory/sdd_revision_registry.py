@@ -68,14 +68,6 @@ def _provenance(value: Mapping[str, Any] | None) -> dict[str, Any]:
     return result
 
 
-def _revision_identity_kind(database_path: str | Path, revision_id: str) -> str:
-    with session(database_path) as connection:
-        exists = connection.execute(
-            "SELECT 1 FROM sdd_revision_principal_bindings WHERE revision_id = ?", (revision_id,)
-        ).fetchone()
-    return "externally_attested" if exists else "caller_asserted"
-
-
 def register_sdd_revision(
     database_path: str | Path,
     artifact: Mapping[str, Any],
@@ -144,9 +136,12 @@ def register_sdd_revision(
             (work_item_id, artifact_type, artifact_id),
         ).fetchone()
         existing_digest = connection.execute(
-            """SELECT revision_id, revision_number FROM sdd_artifact_revisions
-               WHERE work_item_id = ? AND artifact_type = ? AND artifact_id = ?
-                 AND artifact_digest = ?""",
+            """SELECT r.revision_id, r.revision_number,
+                      EXISTS(SELECT 1 FROM sdd_revision_principal_bindings p
+                             WHERE p.revision_id = r.revision_id) AS has_attested_author
+               FROM sdd_artifact_revisions r
+               WHERE r.work_item_id = ? AND r.artifact_type = ? AND r.artifact_id = ?
+                 AND r.artifact_digest = ?""",
             (work_item_id, artifact_type, artifact_id, artifact_digest),
         ).fetchone()
         if existing_digest is not None:
@@ -154,7 +149,7 @@ def register_sdd_revision(
                 "revision_id": existing_digest["revision_id"],
                 "revision_number": existing_digest["revision_number"],
                 "artifact_digest": artifact_digest,
-                "actor_identity_kind": _revision_identity_kind(database_path, existing_digest["revision_id"]),
+                "actor_identity_kind": "externally_attested" if existing_digest["has_attested_author"] else "caller_asserted",
                 "idempotent_replay": True,
                 "approval_performed": False,
                 "dispatch_performed": False,
