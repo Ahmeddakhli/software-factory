@@ -38,6 +38,19 @@ CLI JSON inputs are confined to the current working directory, must be regular n
 
 
 
+
+Preview a complete linked SDD bundle against an existing WorkItem without changing Factory state:
+
+```bash
+sf --db ~/.software-factory/factory.sqlite3 sdd preview \
+  --specification-file ./specification.json \
+  --technical-plan-file ./technical-plan.json \
+  --task-dag-file ./task-dag.json \
+  --analysis-report-file ./analysis-report.json
+```
+
+Optional `--decision-log-file` and `--verification-evidence-file` inputs are accepted. Preview opens the existing Factory database in read-only mode, requires the current schema version, and confirms that the bundle's project and WorkItem IDs match a registered WorkItem. It does not create a database, apply migrations, persist artifacts, or change WorkItem state. Databases with a WAL sidecar are refused rather than risking sidecar writes; checkpoint them separately before preview.
+
 ## Validation invariants in v1
 
 1. Exact field sets and schema version are required.
