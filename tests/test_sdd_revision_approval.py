@@ -96,7 +96,7 @@ def test_sdd_approval_is_bound_to_exact_revision_and_existing_approval_lifecycle
         events = connection.execute(
             """SELECT event_type, payload_json FROM events
                WHERE aggregate_type = 'Approval' AND aggregate_id = ?
-               ORDER BY created_at, event_id""",
+               ORDER BY rowid""",
             (approval["approval_id"],),
         ).fetchall()
     requested = json.loads(events[0]["payload_json"])
@@ -104,6 +104,17 @@ def test_sdd_approval_is_bound_to_exact_revision_and_existing_approval_lifecycle
     assert requested["revision_id"] == revision["revision_id"]
     assert approved["revision_id"] == revision["revision_id"]
     assert approved["subject_digest"] == revision["artifact_digest"]
+    with pytest.raises(ValueError, match="not consumable operation capabilities"):
+        service.consume_approval(
+            database, approval_id=approval["approval_id"],
+            action="sdd.artifact.approve",
+            subject_digest=revision["artifact_digest"],
+            scope={
+                "project_id": "review-demo", "work_item_id": item["work_item_id"],
+                "revision_id": revision["revision_id"], "artifact_type": "specification",
+                "artifact_id": "review.spec", "revision_number": "1",
+            },
+        )
 
 
 def test_sdd_approval_rejects_digest_scope_and_work_item_mismatch(tmp_path):
