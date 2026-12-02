@@ -31,6 +31,17 @@ class WorkforceAgentInvocationError(ValueError):
     """Raised when a Workforce Agent delegation cannot be safely invoked."""
 
 
+_ROLE_MODEL_TASK_TYPES = {
+    "product_analyst": "analysis",
+    "architect": "design",
+    "developer": "code",
+    "qa_engineer": "test",
+    "security_reviewer": "security",
+    "code_reviewer": "review",
+    "docs_writer": "documentation",
+}
+
+
 def invoke_workforce_agent(
     database_path: str | Path,
     *,
@@ -155,6 +166,9 @@ def _prepare_agent_invocation(
         or not isinstance(delegations, list)
         or plan.get("execution_enabled") is not False
         or plan.get("dispatch_performed") is not False
+        or plan.get("plan_digest") != plan_record.get("plan_digest")
+        or plan.get("project_id") != plan_record.get("project_id")
+        or plan.get("work_item_id") != plan_record.get("work_item_id")
     ):
         raise WorkforceAgentInvocationError("persisted Workforce plan schema or execution boundary is invalid")
 
@@ -261,7 +275,7 @@ def _prepare_agent_invocation(
         raise WorkforceAgentInvocationError("role-filtered context does not match the persisted delegation")
 
     if (
-        task.task_type != plan.get("task_type")
+        task.task_type != _ROLE_MODEL_TASK_TYPES.get(role_id)
         or task.data_classification != context_bundle.get("data_classification")
         or task.contains_source_code is not context_bundle.get("contains_source_code")
     ):
