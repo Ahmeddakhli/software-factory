@@ -15,6 +15,7 @@ from software_factory.workforce_lifecycle import (
     record_delegation_completion,
 )
 from software_factory.workforce_persistence import persist_workforce_plan
+from software_factory.verification import TrustedVerificationAdapter
 
 
 def setup_workforce_attempt(tmp_path, *, task_index=0, task_digest_override=None):
@@ -166,7 +167,8 @@ def test_dependent_task_stays_blocked_until_trusted_completion(tmp_path):
     assert state["dispatch_attempts_created"] is False
 
 
-def test_fixture_verification_cannot_complete_a_delegation(tmp_path):
+def test_fixture_verification_cannot_complete_a_delegation(tmp_path, monkeypatch):
+    monkeypatch.setattr(TrustedVerificationAdapter, "assert_qualified", lambda self: None)
     database, plan_id, delegation, item, attempt = setup_workforce_attempt(tmp_path)
     bind_dispatch_attempt(
         database, plan_id=plan_id,
@@ -212,7 +214,8 @@ def test_fixture_verification_cannot_complete_a_delegation(tmp_path):
         )
 
 
-def test_trusted_completion_releases_only_direct_dependents(tmp_path):
+def test_trusted_completion_releases_only_direct_dependents(tmp_path, monkeypatch):
+    monkeypatch.setattr(TrustedVerificationAdapter, "assert_qualified", lambda self: None)
     database, plan_id, delegation, item, attempt = setup_workforce_attempt(tmp_path)
     bind_dispatch_attempt(
         database, plan_id=plan_id,
@@ -263,6 +266,20 @@ def test_trusted_completion_releases_only_direct_dependents(tmp_path):
     assert state["delegations"][1]["dispatch_ready"] is True
     assert state["completed_task_ids"] == [delegation["task_id"]]
 
+
+
+def test_completion_stays_disabled_until_trusted_verifier_is_qualified(tmp_path):
+    database, plan_id, delegation, _item, attempt = setup_workforce_attempt(tmp_path)
+    bind_dispatch_attempt(
+        database, plan_id=plan_id,
+        delegation_id=delegation["delegation_id"], attempt_id=attempt["attempt_id"],
+    )
+
+    with pytest.raises(WorkforceLifecycleError, match="trusted verification adapter is qualified"):
+        record_delegation_completion(
+            database, plan_id=plan_id,
+            delegation_id=delegation["delegation_id"], verification_id=str(uuid.uuid4()),
+        )
 
 def test_lifecycle_events_are_append_only(tmp_path):
     database, plan_id, delegation, _item, attempt = setup_workforce_attempt(tmp_path)
