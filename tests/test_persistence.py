@@ -491,19 +491,19 @@ def test_concurrent_work_item_transitions_allow_only_one_version_winner(tmp_path
 
 def test_interrupted_migration_rolls_back_ddl_and_schema_version(tmp_path, monkeypatch):
     database = tmp_path / "factory.sqlite3"
-    original_migration = db._MIGRATIONS.pop(13)
+    original_migration = db._MIGRATIONS.pop(14)
     original_version = db.SCHEMA_VERSION
-    monkeypatch.setattr(db, "SCHEMA_VERSION", 12)
+    monkeypatch.setattr(db, "SCHEMA_VERSION", 13)
     try:
         initialized = connect(database)
         initialized.close()
     finally:
-        db._MIGRATIONS[13] = original_migration
+        db._MIGRATIONS[14] = original_migration
         monkeypatch.setattr(db, "SCHEMA_VERSION", original_version)
 
     monkeypatch.setitem(
         db._MIGRATIONS,
-        13,
+        14,
         """
         CREATE TABLE migration_probe (probe_id TEXT PRIMARY KEY);
         INSERT INTO table_that_does_not_exist VALUES ('interrupt');
@@ -520,18 +520,18 @@ def test_interrupted_migration_rolls_back_ddl_and_schema_version(tmp_path, monke
         ).fetchone() is None
         assert check.execute(
             "SELECT MAX(version) FROM schema_migrations"
-        ).fetchone()[0] == 12
+        ).fetchone()[0] == 13
     finally:
         check.close()
 
-    monkeypatch.setitem(db._MIGRATIONS, 13, original_migration)
+    monkeypatch.setitem(db._MIGRATIONS, 14, original_migration)
     recovered = connect(database)
     try:
         assert recovered.execute(
             "SELECT MAX(version) FROM schema_migrations"
         ).fetchone()[0] == db.SCHEMA_VERSION
         assert recovered.execute(
-            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sdd_revision_principal_bindings'"
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sdd_revision_approval_reviewer_bindings'"
         ).fetchone() is not None
     finally:
         recovered.close()
@@ -539,14 +539,14 @@ def test_interrupted_migration_rolls_back_ddl_and_schema_version(tmp_path, monke
 
 def test_schema_v12_preserves_existing_operation_approvals(tmp_path, monkeypatch):
     database = tmp_path / "factory.sqlite3"
-    original_migration = db._MIGRATIONS.pop(13)
+    original_migration = db._MIGRATIONS.pop(14)
     original_approval_migration = db._MIGRATIONS[3]
     original_version = db.SCHEMA_VERSION
     monkeypatch.setitem(
         db._MIGRATIONS, 3,
         original_approval_migration.replace("            'sdd.artifact.approve'\\n", ""),
     )
-    monkeypatch.setattr(db, "SCHEMA_VERSION", 12)
+    monkeypatch.setattr(db, "SCHEMA_VERSION", 13)
     try:
         service.initialize(database)
         service.register_project(
@@ -565,7 +565,7 @@ def test_schema_v12_preserves_existing_operation_approvals(tmp_path, monkeypatch
             },
         )
     finally:
-        db._MIGRATIONS[13] = original_migration
+        db._MIGRATIONS[14] = original_migration
         db._MIGRATIONS[3] = original_approval_migration
         monkeypatch.setattr(db, "SCHEMA_VERSION", original_version)
 
@@ -577,9 +577,9 @@ def test_schema_v12_preserves_existing_operation_approvals(tmp_path, monkeypatch
         assert tuple(row) == ("worker.execute", "a" * 64, "Pending")
         assert migrated.execute(
             "SELECT MAX(version) FROM schema_migrations"
-        ).fetchone()[0] == 13
+        ).fetchone()[0] == 14
         assert migrated.execute(
-            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sdd_revision_principal_bindings'"
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sdd_revision_approval_reviewer_bindings'"
         ).fetchone() is not None
 
 
