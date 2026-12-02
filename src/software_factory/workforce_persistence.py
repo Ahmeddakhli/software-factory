@@ -141,7 +141,6 @@ def persist_workforce_plan(
 
         assignments = {entry["role_id"]: entry for entry in normalized["assignments"]}
         task_ids = {task["task_id"] for task in normalized["tasks"]}
-        task_states: dict[str, str] = {}
         prepared_count = 0
         blocked_count = 0
         for task in normalized["tasks"]:
@@ -153,11 +152,12 @@ def persist_workforce_plan(
             executor_kind = assignment["executor_kind"]
             if assignment["assignment_status"] != "assigned" or not executor_id:
                 status = "BlockedUnassigned"
-            elif any(task_states[dependency] != "Prepared" for dependency in task["depends_on"]):
+            elif task["depends_on"]:
+                # Dependencies are merely assigned, not completed. Keep this
+                # task blocked until a later lifecycle gate records completion.
                 status = "BlockedDependency"
             else:
                 status = "Prepared"
-            task_states[task["task_id"]] = status
             prepared_count += status == "Prepared"
             blocked_count += status != "Prepared"
 
