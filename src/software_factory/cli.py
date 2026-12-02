@@ -117,6 +117,15 @@ def _resolve_cli_file_path(path: Path) -> Path:
     return resolved
 
 
+def _prepare_new_cli_output_path(path: Path) -> Path:
+    """Validate every path component before creating any output directories."""
+    safe_path = _resolve_cli_file_path(path)
+    if safe_path.exists() or safe_path.is_symlink():
+        raise ValueError("CLI output path must be a new, non-symlink file")
+    safe_path.parent.mkdir(parents=True, exist_ok=True)
+    return _resolve_cli_file_path(safe_path)
+
+
 def _load_json_object(path: Path, *, max_bytes: int = 64 * 1024) -> dict:
     safe_path = _resolve_cli_file_path(path)
     if safe_path.is_symlink() or not safe_path.is_file() or safe_path.stat().st_size > max_bytes:
@@ -974,11 +983,7 @@ def main(argv: list[str] | None = None) -> int:
                 raise ValueError("--max-approved-spend-usd must be greater than zero")
             if Decimal(plan["cost_estimate_usd"]["total"]) > approved_ceiling:
                 raise ValueError("plan estimate exceeds --max-approved-spend-usd")
-            if args.report_output.exists() or args.report_output.is_symlink():
-                raise ValueError("--report-output must be a new, non-symlink file")
-            args.report_output.parent.mkdir(parents=True, exist_ok=True)
-            if args.report_output.parent.is_symlink():
-                raise ValueError("--report-output directory must not be a symlink")
+            report_output = _prepare_new_cli_output_path(args.report_output)
 
             trust_store = load_attestation_trust_store(args.trust_store)
             image_verifier = OwnerSignedImageAttestationVerifier(
@@ -1056,7 +1061,7 @@ def main(argv: list[str] | None = None) -> int:
                     "azure_hard_spend_cap_enforced": False,
                     "untrusted_project_code_executed": False,
                 }
-                _write_new_json_file(args.report_output, output)
+                _write_new_json_file(report_output, output)
                 print(json.dumps(output, ensure_ascii=False, indent=2))
                 return 0 if output["canary_operation_succeeded"] else 1
             finally:
