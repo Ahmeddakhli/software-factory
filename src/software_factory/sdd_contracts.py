@@ -165,6 +165,110 @@ def validate_task_dag(
     return dict(data)
 
 
+def validate_technical_plan(
+    value: Mapping[str, Any],
+    *,
+    specification: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Validate a technical plan bound to one specification artifact."""
+    spec = validate_specification(specification)
+    data = _object(value, "technical_plan")
+    _exact_keys(data, {
+        "schema_version", "artifact_type", "artifact_id", "project_id",
+        "work_item_id", "specification_id", "summary", "affected_components",
+        "data_changes", "security_controls", "runtime_requirements",
+        "model_and_egress", "verification_strategy", "rollout_and_recovery",
+        "alternatives", "policy_check",
+    }, "technical_plan")
+    _header(data, "technical_plan")
+    if data["project_id"] != spec["project_id"] or data["work_item_id"] != spec["work_item_id"]:
+        raise SDDContractError("technical_plan project or WorkItem does not match specification")
+    if data["specification_id"] != spec["artifact_id"]:
+        raise SDDContractError("technical_plan.specification_id does not match specification")
+    _text(data["summary"], "summary", _MAX_TEXT)
+
+    components = _records(data["affected_components"], "affected_components", minimum=1)
+    _validate_plan_records(components, "affected_components", "COMP", {"path", "change"})
+    changes = _records(data["data_changes"], "data_changes")
+    _validate_plan_records(
+        changes, "data_changes", "DATA",
+        {"description", "migration_required", "backward_compatible"},
+        boolean_fields={"migration_required", "backward_compatible"},
+    )
+    _string_list(data["security_controls"], "security_controls", minimum=1)
+
+    runtime = _object(data["runtime_requirements"], "runtime_requirements")
+    _exact_keys(runtime, {
+        "target_environment", "required_isolation", "network_access", "secrets_required",
+    }, "runtime_requirements")
+    _enum(runtime["target_environment"], {"local", "development", "preview", "staging", "production"}, "runtime_requirements.target_environment")
+    _enum(runtime["required_isolation"], {"none", "process", "container", "vm", "managed_sandbox"}, "runtime_requirements.required_isolation")
+    _enum(runtime["network_access"], {"none", "allowlisted", "required"}, "runtime_requirements.network_access")
+    if type(runtime["secrets_required"]) is not bool:
+        raise SDDContractError("runtime_requirements.secrets_required must be a boolean")
+
+    model = _object(data["model_and_egress"], "model_and_egress")
+    _exact_keys(model, {
+        "model_required", "data_classification", "remote_egress",
+        "provider_constraints", "estimated_cost_microusd",
+    }, "model_and_egress")
+    if type(model["model_required"]) is not bool:
+        raise SDDContractError("model_and_egress.model_required must be a boolean")
+    _enum(model["data_classification"], {"public", "internal", "confidential", "restricted"}, "model_and_egress.data_classification")
+    _enum(model["remote_egress"], {"not_required", "denied", "approval_required"}, "model_and_egress.remote_egress")
+    _string_list(model["provider_constraints"], "model_and_egress.provider_constraints")
+    cost = model["estimated_cost_microusd"]
+    if type(cost) is not int or cost < 0:
+        raise SDDContractError("model_and_egress.estimated_cost_microusd must be a non-negative integer")
+    if not model["model_required"] and (model["remote_egress"] != "not_required" or cost != 0):
+        raise SDDContractError("model egress and estimated cost must be not_required/zero when no model is required")
+
+    _string_list(data["verification_strategy"], "verification_strategy", minimum=1)
+    rollout = _object(data["rollout_and_recovery"], "rollout_and_recovery")
+    _exact_keys(rollout, {
+        "rollout_strategy", "health_checks", "rollback_strategy", "rollback_trigger",
+    }, "rollout_and_recovery")
+    _text(rollout["rollout_strategy"], "rollout_and_recovery.rollout_strategy", _MAX_TEXT)
+    _string_list(rollout["health_checks"], "rollout_and_recovery.health_checks", minimum=1)
+    _text(rollout["rollback_strategy"], "rollout_and_recovery.rollback_strategy", _MAX_TEXT)
+    _text(rollout["rollback_trigger"], "rollout_and_recovery.rollback_trigger", _MAX_TEXT)
+
+    alternatives = _records(data["alternatives"], "alternatives", minimum=1)
+    _validate_plan_records(alternatives, "alternatives", "ALT", {"option", "rationale_for_rejection"})
+    policy = _object(data["policy_check"], "policy_check")
+    _exact_keys(policy, {"status", "findings", "independent_review_required"}, "policy_check")
+    _enum(policy["status"], {"proposed", "blocked", "ready_for_review"}, "policy_check.status")
+    _string_list(policy["findings"], "policy_check.findings")
+    if type(policy["independent_review_required"]) is not bool:
+        raise SDDContractError("policy_check.independent_review_required must be a boolean")
+    return dict(data)
+
+
+def _validate_plan_records(
+    records: list[dict[str, Any]],
+    where: str,
+    prefix: str,
+    fields: set[str],
+    *,
+    boolean_fields: set[str] | None = None,
+) -> None:
+    seen: set[str] = set()
+    boolean_fields = boolean_fields or set()
+    for index, item in enumerate(records):
+        location = f"{where}[{index}]"
+        _exact_keys(item, {"id", *fields}, location)
+        _stable_id(item["id"], f"{location}.id", prefix)
+        if item["id"] in seen:
+            raise SDDContractError(f"duplicate {where} id: {item['id']}")
+        seen.add(item["id"])
+        for field in fields:
+            if field in boolean_fields:
+                if type(item[field]) is not bool:
+                    raise SDDContractError(f"{location}.{field} must be a boolean")
+            else:
+                _text(item[field], f"{location}.{field}", _MAX_TEXT)
+
+
 def validate_sdd_artifact(value: Mapping[str, Any], *, specification: Mapping[str, Any] | None = None) -> dict[str, Any]:
     """Dispatch validation by artifact_type; unknown types fail closed."""
     data = _object(value, "artifact")
@@ -177,6 +281,10 @@ def validate_sdd_artifact(value: Mapping[str, Any], *, specification: Mapping[st
         if specification is None:
             raise SDDContractError("task_dag validation requires its specification")
         return validate_task_dag(data, specification=specification)
+    if kind == "technical_plan":
+        if specification is None:
+            raise SDDContractError("technical_plan validation requires its specification")
+        return validate_technical_plan(data, specification=specification)
     raise SDDContractError("unsupported SDD artifact_type")
 
 

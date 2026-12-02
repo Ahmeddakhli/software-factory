@@ -5,10 +5,11 @@
 
 ## Scope
 
-The first implementation slice provides strict, bounded validation for two declarative artifacts:
+The first implementation slice provides strict, bounded validation for three declarative artifacts:
 
 - `specification`: versioned project/WorkItem scope, goals and non-goals, typed requirements, acceptance criteria, measurable success criteria, assumptions, dependencies, and unresolved questions.
 - `task_dag`: versioned task records bound to one specification and WorkItem, with requirement/acceptance traceability, executor role, risk, verification method, explicit dependencies, and a cycle-free dependency graph.
+- `technical_plan`: a specification-bound design with affected components, data changes, security controls, runtime/isolation requirements, model-egress and cost declarations, verification strategy, rollout/recovery, alternatives, and a non-approval policy-check state.
 
 The validator uses only the Python standard library. Unknown fields are rejected so an artifact cannot smuggle in undeclared control fields such as `status`, `dispatch`, `approval`, or arbitrary agent instructions.
 
@@ -20,7 +21,7 @@ Validate a specification:
 sf sdd validate --artifact-file ./specification.json
 ```
 
-Validate a task DAG against its specification:
+Validate a task DAG or technical plan against its specification:
 
 ```bash
 sf sdd validate \
@@ -28,12 +29,14 @@ sf sdd validate \
   --specification-file ./specification.json
 ```
 
+The same `--specification-file` option is required for a `technical_plan` artifact.
+
 CLI JSON inputs are confined to the current working directory, must be regular non-symlink files, reject duplicate JSON object keys, and are bounded to 64 KiB each. Validation reports whether the artifact is valid; it does not persist or mutate it.
 
 ## Validation invariants in v1
 
 1. Exact field sets and schema version are required.
-2. Stable IDs use typed prefixes: `REQ`, `AC`, `SC`, `ASM`, `DEP`, `Q`, and `TASK`.
+2. Stable IDs use typed prefixes: `REQ`, `AC`, `SC`, `ASM`, `DEP`, `Q`, and `TASK`, `COMP`, `DATA`, and `ALT`.
 3. Requirement IDs and criterion IDs are unique.
 4. Every specification requirement has at least one acceptance criterion.
 5. Every task requirement reference and acceptance criterion reference resolves to the supplied specification.
@@ -55,8 +58,8 @@ Validation does not:
 - invoke a model, tool, shell, or project code;
 - execute verification or claim acceptance.
 
-The `parallelizable` field is descriptive planning metadata only. The existing Coordinator remains the sole dispatch authority. A valid artifact is not an authorization to execute it.
+The `parallelizable` field is descriptive planning metadata only. The existing Coordinator remains the sole dispatch authority. A valid artifact is not an authorization to execute it. A plan's `policy_check.status` cannot be `approved`; approval remains an authoritative Factory/owner workflow outside this artifact.
 
 ## Deferred contracts
 
-Technical Plan, Clarification/Decision Log, Analysis/Readiness Report, and Verification Evidence schemas are not implemented in this slice. They remain design targets and must not be represented as validated v1 artifacts until their own schemas and tests exist.
+Clarification/Decision Log, Analysis/Readiness Report, and Verification Evidence schemas are not implemented in this slice. They remain design targets and must not be represented as validated v1 artifacts until their own schemas and tests exist.
