@@ -165,8 +165,11 @@ def authorize_tool_call(
     operation: str,
     resource: str,
     route: str = "local",
+    lease_token: str | None = None,
+    fencing_token: int | None = None,
 ) -> dict[str, Any]:
     """Consume a capability exactly once after rechecking the active attempt lease."""
+
     if not isinstance(capability_token, str) or len(capability_token) < 32:
         return _denied("invalid_capability_token")
     attempt_id = _required(attempt_id, "attempt_id")
@@ -202,6 +205,23 @@ def authorize_tool_call(
         if attempt is None:
             return _denied("dispatch_attempt_missing")
         contract = json.loads(attempt["contract_json"])
+        if lease_token is not None:
+            if type(fencing_token) is not int or fencing_token < 1:
+                return _denied("invalid_fencing_token")
+            try:
+                _verify_current_lease(
+                    attempt,
+                    worker_id=worker_id,
+                    lease_token=lease_token,
+                    fencing_token=fencing_token,
+                    now=now,
+                )
+            except ToolGatewayError:
+                return _denied("dispatch_lease_token_mismatch")
+            if token_row["fencing_token"] != fencing_token:
+                return _denied("capability_fencing_token_mismatch")
+        elif fencing_token is not None:
+            return _denied("lease_token_required")
         now_dt = datetime.fromisoformat(now)
         if datetime.fromisoformat(token_row["expires_at"]) <= now_dt:
             _expire_token(connection, token_row, now)
