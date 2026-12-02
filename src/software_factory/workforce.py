@@ -125,7 +125,7 @@ _MAX_AUTONOMY_BY_RISK = {
 
 # These role pairs must never be assigned to the same executor.
 _INDEPENDENCE_CONFLICTS = {
-    frozenset(("developer", "code_reviewer")),
+    frozenset(("developer", "qa_engineer")),\n    frozenset(("developer", "code_reviewer")),
     frozenset(("developer", "security_reviewer")),
     frozenset(("architect", "security_reviewer")),
 }
@@ -246,7 +246,7 @@ def plan_workforce(
         "tasks": tasks,
         "qualification_checks": qualification_results,
         "team_fully_staffed": all_assigned,
-        "execution_ready": all_assigned and effective_autonomy == "L2" and not autonomy_clamped,
+        "execution_ready": False,\n        "staffing_complete": all_assigned,
         "execution_enabled": False,
         "dispatch_performed": False,
         "reason": (
