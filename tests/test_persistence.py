@@ -492,19 +492,13 @@ def test_concurrent_work_item_transitions_allow_only_one_version_winner(tmp_path
 def test_interrupted_migration_rolls_back_ddl_and_schema_version(tmp_path, monkeypatch):
     database = tmp_path / "factory.sqlite3"
     initialized = connect(database)
-    initialized.execute("DROP TRIGGER sdd_artifact_revisions_no_update")
-    initialized.execute("DROP TRIGGER sdd_artifact_revisions_no_delete")
-    initialized.execute("DROP INDEX idx_sdd_revisions_artifact_chain")
-    initialized.execute("DROP INDEX idx_sdd_revisions_project")
-    initialized.execute("DROP TABLE sdd_artifact_revisions")
-    initialized.execute("DELETE FROM schema_migrations WHERE version = 11")
     initialized.commit()
     initialized.close()
 
-    original_migration = db._MIGRATIONS[11]
+    original_migration = db._MIGRATIONS[12]
     monkeypatch.setitem(
         db._MIGRATIONS,
-        11,
+        12,
         """
         CREATE TABLE migration_probe (probe_id TEXT PRIMARY KEY);
         INSERT INTO table_that_does_not_exist VALUES ('interrupt');
@@ -521,21 +515,58 @@ def test_interrupted_migration_rolls_back_ddl_and_schema_version(tmp_path, monke
         ).fetchone() is None
         assert check.execute(
             "SELECT MAX(version) FROM schema_migrations"
-        ).fetchone()[0] == 10
+        ).fetchone()[0] == 11
     finally:
         check.close()
 
-    monkeypatch.setitem(db._MIGRATIONS, 11, original_migration)
+    monkeypatch.setitem(db._MIGRATIONS, 12, original_migration)
     recovered = connect(database)
     try:
         assert recovered.execute(
             "SELECT MAX(version) FROM schema_migrations"
         ).fetchone()[0] == SCHEMA_VERSION
         assert recovered.execute(
-            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sdd_artifact_revisions'"
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sdd_revision_approval_bindings'"
         ).fetchone() is not None
     finally:
         recovered.close()
+
+
+def test_schema_v12_preserves_existing_operation_approvals(tmp_path, monkeypatch):
+    database = tmp_path / "factory.sqlite3"
+    original_migration = db._MIGRATIONS.pop(12)
+    original_version = db.SCHEMA_VERSION
+    monkeypatch.setattr(db, "SCHEMA_VERSION", 11)
+    try:
+        service.initialize(database)
+        service.register_project(
+            database, project_id="legacy", name="Legacy", repository="owner/legacy"
+        )
+        item = service.create_work_item(
+            database, project_id="legacy", title="Existing approval",
+            description="Must survive migration.", acceptance_criteria=["Preserved"],
+        )
+        approval = service.request_approval(
+            database, work_item_id=item["work_item_id"],
+            action="worker.execute", subject_digest="a" * 64,
+            scope={
+                "project_id": "legacy", "work_item_id": item["work_item_id"],
+                "operation": "existing-attempt",
+            },
+        )
+    finally:
+        db._MIGRATIONS[12] = original_migration
+        monkeypatch.setattr(db, "SCHEMA_VERSION", original_version)
+
+    with connect(database) as migrated:
+        row = migrated.execute(
+            "SELECT action, subject_digest, status FROM approvals WHERE approval_id = ?",
+            (approval["approval_id"],),
+        ).fetchone()
+        assert tuple(row) == ("worker.execute", "a" * 64, "Pending")
+        assert migrated.execute(
+            "SELECT MAX(version) FROM schema_migrations"
+        ).fetchone()[0] == 12
 
 
 def test_sqlite_writer_lock_times_out_after_busy_timeout(tmp_path):
