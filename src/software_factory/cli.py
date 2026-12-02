@@ -32,6 +32,7 @@ from software_factory.context import build_context, context_builder_status
 from software_factory.skills import skill_status, verify_inventory, write_inventory
 from software_factory.spec_kit import inventory_scaffold, verify_inventory as verify_spec_kit_inventory
 from software_factory.sdd_contracts import validate_sdd_artifact
+from software_factory.sdd_preview import preview_sdd_bundle
 from software_factory.aca_sandbox_plan import TIERS, SandboxCostRates, build_aca_sandbox_plan, validate_aca_sandbox_plan
 from software_factory.aca_sandbox_canary import (
     AcaSandboxGACanary,
@@ -413,6 +414,13 @@ def build_parser() -> argparse.ArgumentParser:
     sdd_validate.add_argument("--task-dag-file", type=Path)
     sdd_validate.add_argument("--decision-log-file", type=Path)
     sdd_validate.add_argument("--analysis-report-file", type=Path)
+    sdd_preview = sdd_commands.add_parser("preview", help="Preview a linked SDD bundle against an existing WorkItem without mutation")
+    sdd_preview.add_argument("--specification-file", type=Path, required=True)
+    sdd_preview.add_argument("--technical-plan-file", type=Path, required=True)
+    sdd_preview.add_argument("--task-dag-file", type=Path, required=True)
+    sdd_preview.add_argument("--analysis-report-file", type=Path, required=True)
+    sdd_preview.add_argument("--decision-log-file", type=Path)
+    sdd_preview.add_argument("--verification-evidence-file", type=Path)
 
     model = commands.add_parser("model", help="Inspect or select a model route without invoking a provider")
     model_commands = model.add_subparsers(dest="model_command", required=True)
@@ -1028,6 +1036,26 @@ def main(argv: list[str] | None = None) -> int:
             result = verify_spec_kit_inventory(root, manifest)
             print(json.dumps(result, ensure_ascii=False, indent=2))
             return 0 if result["valid"] else 1
+
+
+        if args.command == "sdd" and args.sdd_command == "preview":
+            result = preview_sdd_bundle(
+                args.db,
+                specification=_load_json_object(args.specification_file),
+                technical_plan=_load_json_object(args.technical_plan_file),
+                task_dag=_load_json_object(args.task_dag_file),
+                analysis_report=_load_json_object(args.analysis_report_file),
+                decision_log=(
+                    _load_json_object(args.decision_log_file)
+                    if args.decision_log_file is not None else None
+                ),
+                verification_evidence=(
+                    _load_json_object(args.verification_evidence_file)
+                    if args.verification_evidence_file is not None else None
+                ),
+            )
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+            return 0
 
         if args.command == "sdd" and args.sdd_command == "validate":
             artifact = _load_json_object(args.artifact_file)
