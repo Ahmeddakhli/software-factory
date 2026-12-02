@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from software_factory.db import session
+from software_factory.principal_attestation import TrustedPrincipalAttestationGate
 
 
 WORK_ITEM_TRANSITIONS = {
@@ -467,13 +468,27 @@ def decide_approval(
     approval_id: str,
     decision: str,
     expected_version: int,
+    reviewer_id: str | None = None,
+    reviewer_attestation: dict[str, Any] | None = None,
+    reviewer_gate: TrustedPrincipalAttestationGate | None = None,
 ) -> dict[str, Any]:
-    """Approve, deny, or revoke an approval with an optimistic version check."""
+    """Decide an approval and optionally bind a trusted SDD reviewer identity.
+
+    SDD decisions without an attestation remain caller-asserted and untrusted.
+    A trusted reviewer binding requires an externally attested author and a
+    distinct reviewer authenticated by the host-provided trust gate.
+    """
     approval_id = _required(approval_id, "approval id")
     if decision not in {"Approved", "Denied", "Revoked"}:
         raise ValueError("decision must be Approved, Denied, or Revoked")
     if type(expected_version) is not int or expected_version < 0:
         raise ValueError("expected version must be a non-negative integer")
+
+    reviewer_values = (reviewer_id, reviewer_attestation, reviewer_gate)
+    if any(value is not None for value in reviewer_values) and not all(
+        value is not None for value in reviewer_values
+    ):
+        raise ValueError("reviewer_id, reviewer_attestation, and reviewer_gate must be supplied together")
 
     with session(database_path) as connection:
         connection.execute("BEGIN IMMEDIATE")
@@ -498,6 +513,9 @@ def decide_approval(
         if row["status"] not in allowed_current:
             raise ValueError(f"Approval cannot be changed from: {row['status']}")
 
+        if reviewer_id is not None and row["action"] != "sdd.artifact.approve":
+            raise ValueError("reviewer attestations are only valid for SDD revision approvals")
+
         now = _now()
         if datetime.fromisoformat(row["expires_at"]) <= datetime.fromisoformat(now):
             status = "Expired"
@@ -509,6 +527,30 @@ def decide_approval(
                 "Denied": "ApprovalDenied",
                 "Revoked": "ApprovalRevoked",
             }[decision]
+
+        verified_reviewer = None
+        author_subject_id = None
+        if row["revision_id"] and status != "Expired":
+            if reviewer_id is not None:
+                author = connection.execute(
+                    "SELECT subject_id FROM sdd_revision_principal_bindings WHERE revision_id = ?",
+                    (row["revision_id"],),
+                ).fetchone()
+                if author is None:
+                    raise ValueError(
+                        "trusted SDD review requires an externally attested revision author"
+                    )
+                author_subject_id = author["subject_id"]
+                try:
+                    verified_reviewer = reviewer_gate.verify(
+                        dict(reviewer_attestation),
+                        expected_subject_id=_required(reviewer_id, "reviewer id"),
+                        required_role="reviewer",
+                    )
+                except (TypeError, ValueError) as error:
+                    raise ValueError(f"reviewer identity verification failed: {error}") from error
+                if verified_reviewer["subject_id"] == author_subject_id:
+                    raise ValueError("SDD author cannot review their own revision")
 
         next_version = row["version"] + 1
         connection.execute(
@@ -526,24 +568,65 @@ def decide_approval(
                 approval_id, expected_version,
             ),
         )
+
+        reviewer_identity_kind = "not_applicable" if status == "Expired" else (
+            "externally_attested" if verified_reviewer is not None else "caller_asserted"
+        )
+        trusted_review = bool(
+            row["revision_id"] and author_subject_id and verified_reviewer is not None
+            and verified_reviewer["subject_id"] != author_subject_id
+        )
+        if row["revision_id"] and status != "Expired":
+            connection.execute(
+                """INSERT INTO sdd_revision_approval_reviewer_bindings(
+                    approval_id, decision_version, revision_id, artifact_digest,
+                    decision_status, identity_kind, issuer, subject_id, roles_json,
+                    authn_context, assurance_level, signer_id, claims_digest, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    approval_id, next_version, row["revision_id"], row["subject_digest"],
+                    status, reviewer_identity_kind,
+                    verified_reviewer["issuer"] if verified_reviewer else None,
+                    verified_reviewer["subject_id"] if verified_reviewer else None,
+                    json.dumps(verified_reviewer["roles"], sort_keys=True) if verified_reviewer else None,
+                    verified_reviewer["authn_context"] if verified_reviewer else None,
+                    verified_reviewer["assurance_level"] if verified_reviewer else None,
+                    verified_reviewer["signer_id"] if verified_reviewer else None,
+                    verified_reviewer["claims_digest"] if verified_reviewer else None,
+                    now,
+                ),
+            )
+
+        event_payload = {
+            "work_item_id": row["work_item_id"],
+            "action": row["action"],
+            "status": status,
+            "version": next_version,
+            "revision_id": row["revision_id"],
+            "subject_digest": row["subject_digest"] if row["revision_id"] else None,
+        }
+        if row["revision_id"]:
+            event_payload.update({
+                "reviewer_identity_kind": reviewer_identity_kind,
+                "reviewer_claims_digest": verified_reviewer["claims_digest"] if verified_reviewer else None,
+                "trusted_review": trusted_review,
+            })
         _append_event(
             connection,
             aggregate_type="Approval",
             aggregate_id=approval_id,
             event_type=event_type,
-            payload={
-                "work_item_id": row["work_item_id"],
-                "action": row["action"],
-                "status": status,
-                "version": next_version,
-                "revision_id": row["revision_id"],
-                "subject_digest": row["subject_digest"] if row["revision_id"] else None,
-            },
+            payload=event_payload,
             created_at=now,
         )
 
-    return {"approval_id": approval_id, "status": status, "version": next_version}
-
+    return {
+        "approval_id": approval_id,
+        "status": status,
+        "version": next_version,
+        "reviewer_identity_kind": reviewer_identity_kind if row["revision_id"] else None,
+        "trusted_review": trusted_review,
+    }
 
 def consume_approval(
     database_path: str | Path,
@@ -639,9 +722,24 @@ def list_approvals(
             """
             SELECT a.approval_id, a.work_item_id, a.action, a.subject_digest,
                    a.scope_json, a.status, a.expires_at, a.created_at, a.updated_at,
-                   a.version, b.revision_id
+                   a.version, b.revision_id,
+                   rb.identity_kind AS reviewer_identity_kind,
+                   rb.subject_id AS reviewer_subject_id,
+                   author.subject_id AS author_subject_id,
+                   CASE WHEN rb.identity_kind = 'externally_attested'
+                                  AND author.subject_id IS NOT NULL
+                                  AND rb.subject_id != author.subject_id
+                        THEN 1 ELSE 0 END AS trusted_review
             FROM approvals a
             LEFT JOIN sdd_revision_approval_bindings b ON b.approval_id = a.approval_id
+            LEFT JOIN sdd_revision_approval_reviewer_bindings rb
+              ON rb.approval_id = a.approval_id
+             AND rb.decision_version = (
+                 SELECT MAX(history.decision_version)
+                 FROM sdd_revision_approval_reviewer_bindings history
+                 WHERE history.approval_id = a.approval_id
+             )
+            LEFT JOIN sdd_revision_principal_bindings author ON author.revision_id = b.revision_id
             WHERE a.work_item_id = ?
             ORDER BY a.created_at, a.approval_id
             """,
