@@ -176,3 +176,40 @@ def test_analysis_report_requires_critical_risk_blocker():
         report, specification=specification(),
         technical_plan=technical_plan(), task_dag=dag,
     )["readiness"] == "blocked"
+
+
+def test_analysis_report_requires_approval_record_for_remote_model_egress():
+    plan = technical_plan()
+    plan["model_and_egress"].update({
+        "model_required": True,
+        "remote_egress": "approval_required",
+        "provider_constraints": ["approved provider only"],
+        "estimated_cost_microusd": 250,
+    })
+    report = analysis_report(
+        plan, readiness="blocked",
+        approvals=[{
+            "id": "APR-001", "kind": "model_egress",
+            "reason": "Remote model egress requires broker approval.",
+            "owner_role": "human_owner", "source_question_id": None,
+        }],
+        findings=[{
+            "id": "FIND-001", "category": "privacy", "severity": "blocker",
+            "summary": "Remote model egress approval is pending.",
+            "references": ["COMP-001"],
+        }, {
+            "id": "FIND-002", "category": "approval", "severity": "blocker",
+            "summary": "The exact model-egress operation has not been approved.",
+            "references": ["APR-001"],
+        }],
+    )
+    report["model_egress_gate"] = "approval_required"
+    assert validate_analysis_report(
+        report, specification=specification(), technical_plan=plan, task_dag=task_dag(),
+    )["readiness"] == "blocked"
+
+    report["approval_requirements"] = []
+    with pytest.raises(SDDContractError, match="required model egress approval"):
+        validate_analysis_report(
+            report, specification=specification(), technical_plan=plan, task_dag=task_dag(),
+        )
