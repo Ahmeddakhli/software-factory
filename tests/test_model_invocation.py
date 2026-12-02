@@ -407,8 +407,13 @@ def test_local_invocation_rejects_tampered_context_digest_before_provider_call(t
 
 
 def test_provider_binding_rejects_a_caller_supplied_digest_for_different_source():
-    _item, context, _request, _requirements, _host = make_context(":memory:")
-    _candidate, provider = make_candidate(context)
+    provider = ModelProviderDescriptor(
+        provider_id="provider-local",
+        is_local=True,
+        available=True,
+        eligible_classifications=("public",),
+        supports_source_code=False,
+    )
     adapter = FakeProvider(provider)
     with pytest.raises(ValueError, match="does not match"):
         QualifiedProviderBinding(adapter, hashlib.sha256(b"unrelated adapter").hexdigest())
