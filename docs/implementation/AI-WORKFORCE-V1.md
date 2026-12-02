@@ -157,3 +157,16 @@ The bridge:
 It prints a validated contract only. It does not persist a dispatch attempt, consume approvals, claim a lease, issue capabilities, invoke a Worker, or start the Coordinator. The normal Dispatch Store remains responsible for consuming exact approvals, and the existing Coordinator remains the sole dispatch authority.
 
 A delegation with dependencies remains BlockedDependency even when its upstream tasks are assigned. Assignment is not task completion; downstream delegation is not released until a future lifecycle integration records verified prerequisite completion.
+
+
+## Hybrid adapter registry
+
+The module `software_factory.workforce_adapters` defines explicit AgentAdapter, WorkerAdapter, and ToolAdapter contracts plus a metadata-only WorkforceAdapterRegistry.
+
+- Registration requires an immutable ExecutorCandidate and the kind-specific preparation method.
+- Executor IDs are unique; lookup can require an expected adapter kind.
+- Candidate metadata is returned in deterministic order for the existing Workforce planner.
+- Registry description exposes only non-secret metadata and always reports invocation disabled.
+- Registration and lookup never call adapter methods.
+
+The registry is an integration seam, not a live provider/CLI/tool plugin loader. Concrete Agent invocation must pass Resource-Aware Inference and Model Egress Broker; Worker execution must pass the dispatch/approval/Coordinator/runtime gates; Tool execution must pass the lease-bound Tool Gateway. No adapter can grant itself capabilities.
