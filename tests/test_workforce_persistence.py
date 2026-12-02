@@ -42,7 +42,8 @@ def registered_work_item(tmp_path, *, status="Planned"):
             target_status="Ready",
             expected_version=current["version"],
         )
-    return db, current
+    registered = service.list_work_items(db, project_id="pilot")[0]
+    return db, registered
 
 
 def build_plan(item, *, candidates=None):
