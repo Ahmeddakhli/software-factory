@@ -491,11 +491,16 @@ def test_concurrent_work_item_transitions_allow_only_one_version_winner(tmp_path
 
 def test_interrupted_migration_rolls_back_ddl_and_schema_version(tmp_path, monkeypatch):
     database = tmp_path / "factory.sqlite3"
-    initialized = connect(database)
-    initialized.commit()
-    initialized.close()
+    original_migration = db._MIGRATIONS.pop(12)
+    original_version = db.SCHEMA_VERSION
+    monkeypatch.setattr(db, "SCHEMA_VERSION", 11)
+    try:
+        initialized = connect(database)
+        initialized.close()
+    finally:
+        db._MIGRATIONS[12] = original_migration
+        monkeypatch.setattr(db, "SCHEMA_VERSION", original_version)
 
-    original_migration = db._MIGRATIONS[12]
     monkeypatch.setitem(
         db._MIGRATIONS,
         12,
