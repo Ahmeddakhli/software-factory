@@ -5,6 +5,7 @@ import pytest
 
 from software_factory import dispatch_store, service
 from software_factory.artifacts import ArtifactStore
+from software_factory.db import session
 from software_factory.gemini_demo_runtime import TARGET_RELATIVE, TESTS_RELATIVE
 from software_factory.gemini_dispatch import (
     DEMO_PROJECT_ID,
@@ -187,7 +188,7 @@ def test_dispatch_runtime_requires_explicit_demo_mode(tmp_path):
         database, attempt_id=attempt["attempt_id"]
     )
     assert stored["status"] == "Created"
-    with service.session(database) as connection:
+    with session(database) as connection:
         work_item = connection.execute(
             "SELECT status FROM work_items WHERE work_item_id = ?",
             (item["work_item_id"],),
