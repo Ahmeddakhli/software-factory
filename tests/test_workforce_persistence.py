@@ -109,7 +109,7 @@ def test_persist_plan_records_only_qualified_assignments_as_prepared(tmp_path):
         ExecutorCandidate("reviewer", "agent", ("code_reviewer",), ("review",), hashlib.sha256(b"r").hexdigest()),
     ]
     plan = build_plan(item, candidates=candidates)
-    result = persist_workforce_plan(db, plan)
+    result = persist_workforce_plan(db, plan, qualification_verifier=lambda _claim: True)
 
     assert result["prepared_count"] == 4
     assert result["blocked_count"] == 0
@@ -171,3 +171,23 @@ def test_persistence_rejects_task_dependency_that_is_not_topologically_ordered(t
 
     with pytest.raises(WorkforcePersistenceError, match="topologically ordered"):
         persist_workforce_plan(db, plan)
+
+
+
+def test_persist_plan_reverifies_assigned_executor_and_fails_closed(tmp_path):
+    db, item = registered_work_item(tmp_path)
+    candidates = [
+        ExecutorCandidate("analyst", "agent", ("product_analyst",), ("analysis",), hashlib.sha256(b"a").hexdigest()),
+        ExecutorCandidate("developer", "worker", ("developer",), ("code_change",), hashlib.sha256(b"d").hexdigest()),
+        ExecutorCandidate("qa", "tool", ("qa_engineer",), ("verification",), hashlib.sha256(b"q").hexdigest()),
+        ExecutorCandidate("reviewer", "agent", ("code_reviewer",), ("review",), hashlib.sha256(b"r").hexdigest()),
+    ]
+    plan = build_plan(item, candidates=candidates)
+
+    with pytest.raises(WorkforcePersistenceError, match="trusted qualification_verifier"):
+        persist_workforce_plan(db, plan)
+
+    with pytest.raises(WorkforcePersistenceError, match="qualification failed"):
+        persist_workforce_plan(db, plan, qualification_verifier=lambda _claim: False)
+
+    assert list_workforce_plans(db) == []
