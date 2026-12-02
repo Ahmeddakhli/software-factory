@@ -673,7 +673,8 @@ def validate_verification_evidence(
     for index, item in enumerate(changed_files):
         where = f"changed_files[{index}]"
         _exact_keys(item, {"path", "sha256"}, where)
-        path = _text(item["path"], f"{where}.path", 512)
+        _text(item["path"], f"{where}.path", 512)
+        path = item["path"]
         if path.startswith("/") or "\\" in path or "\x00" in path:
             raise SDDContractError(f"{where}.path must be a safe relative POSIX path")
         raw_parts = path.split("/")
