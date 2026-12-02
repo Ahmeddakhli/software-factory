@@ -1,0 +1,62 @@
+# SDD Contract Validation v1
+
+**Status:** Initial implementation  
+**Related:** ADR-0020, `SDD-ARTIFACT-CONTRACTS.md`
+
+## Scope
+
+The first implementation slice provides strict, bounded validation for two declarative artifacts:
+
+- `specification`: versioned project/WorkItem scope, goals and non-goals, typed requirements, acceptance criteria, measurable success criteria, assumptions, dependencies, and unresolved questions.
+- `task_dag`: versioned task records bound to one specification and WorkItem, with requirement/acceptance traceability, executor role, risk, verification method, explicit dependencies, and a cycle-free dependency graph.
+
+The validator uses only the Python standard library. Unknown fields are rejected so an artifact cannot smuggle in undeclared control fields such as `status`, `dispatch`, `approval`, or arbitrary agent instructions.
+
+## CLI
+
+Validate a specification:
+
+```bash
+sf sdd validate --artifact-file ./specification.json
+```
+
+Validate a task DAG against its specification:
+
+```bash
+sf sdd validate \
+  --artifact-file ./task-dag.json \
+  --specification-file ./specification.json
+```
+
+CLI JSON inputs are confined to the current working directory, must be regular non-symlink files, reject duplicate JSON object keys, and are bounded to 64 KiB each. Validation reports whether the artifact is valid; it does not persist or mutate it.
+
+## Validation invariants in v1
+
+1. Exact field sets and schema version are required.
+2. Stable IDs use typed prefixes: `REQ`, `AC`, `SC`, `ASM`, `DEP`, `Q`, and `TASK`.
+3. Requirement IDs and criterion IDs are unique.
+4. Every specification requirement has at least one acceptance criterion.
+5. Every task requirement reference and acceptance criterion reference resolves to the supplied specification.
+6. A task's acceptance criteria must cover its linked requirements.
+7. A task without requirement links must provide a technical-enabler rationale and cannot claim acceptance-criterion links.
+8. Task dependencies must resolve, cannot self-reference, cannot repeat, and must be acyclic.
+9. Executor role, risk level, booleans, text lengths, and collection sizes are bounded and validated.
+10. Task state is intentionally absent; lifecycle status remains derived from Factory-owned events.
+
+## Explicit non-authorities
+
+Validation does not:
+- create or update a WorkItem;
+- approve a specification, plan, task, or gate;
+- assign a real Agent or Worker;
+- create a Workforce delegation or dispatch attempt;
+- schedule parallel tasks;
+- issue leases or capabilities;
+- invoke a model, tool, shell, or project code;
+- execute verification or claim acceptance.
+
+The `parallelizable` field is descriptive planning metadata only. The existing Coordinator remains the sole dispatch authority. A valid artifact is not an authorization to execute it.
+
+## Deferred contracts
+
+Technical Plan, Clarification/Decision Log, Analysis/Readiness Report, and Verification Evidence schemas are not implemented in this slice. They remain design targets and must not be represented as validated v1 artifacts until their own schemas and tests exist.
