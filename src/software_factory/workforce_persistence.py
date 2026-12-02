@@ -141,7 +141,6 @@ def persist_workforce_plan(
 
         assignments = {entry["role_id"]: entry for entry in normalized["assignments"]}
         task_ids = {task["task_id"] for task in normalized["tasks"]}
-        task_states: dict[str, str] = {}
         prepared_count = 0
         blocked_count = 0
         for task in normalized["tasks"]:
@@ -153,11 +152,12 @@ def persist_workforce_plan(
             executor_kind = assignment["executor_kind"]
             if assignment["assignment_status"] != "assigned" or not executor_id:
                 status = "BlockedUnassigned"
-            elif any(task_states[dependency] != "Prepared" for dependency in task["depends_on"]):
+            elif task["depends_on"]:
+                # Dependencies are merely assigned, not completed. Keep this
+                # task blocked until a later lifecycle gate records completion.
                 status = "BlockedDependency"
             else:
                 status = "Prepared"
-            task_states[task["task_id"]] = status
             prepared_count += status == "Prepared"
             blocked_count += status != "Prepared"
 
@@ -218,7 +218,7 @@ def get_workforce_plan(database_path: str | Path, *, plan_id: str) -> dict[str, 
         delegations = connection.execute(
             """
             SELECT delegation_id, task_id, role_id, executor_id, executor_kind,
-                   status, task_digest, created_at
+                   status, task_digest, task_json, created_at
             FROM workforce_delegations
             WHERE plan_id = ? ORDER BY created_at, task_id
             """,
@@ -226,7 +226,16 @@ def get_workforce_plan(database_path: str | Path, *, plan_id: str) -> dict[str, 
         ).fetchall()
     result = dict(row)
     result["plan"] = json.loads(result.pop("plan_json"))
-    result["delegations"] = [dict(item) for item in delegations]
+    result["delegations"] = []
+    for item in delegations:
+        delegation = dict(item)
+        delegation["task"] = json.loads(delegation.pop("task_json"))
+        result["delegations"].append(delegation)
+    task_order = {
+        task["task_id"]: index
+        for index, task in enumerate(result["plan"].get("tasks", []))
+    }
+    result["delegations"].sort(key=lambda item: task_order.get(item["task_id"], len(task_order)))
     return result
 
 
