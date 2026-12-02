@@ -26,9 +26,9 @@ def _time(value: Any, field: str) -> datetime:
 def build_principal_attestation(*,issuer:str,subject_id:str,roles:list[str],authn_context:str,assurance_level:str,signer_id:str,issued_at:str,expires_at:str)->dict[str,Any]:
     for field,value in (("issuer",issuer),("subject_id",subject_id),("authn_context",authn_context),("signer_id",signer_id)):
         if not isinstance(value,str) or not _ID.fullmatch(value): raise PrincipalAttestationError(f"{field} must be a safe identifier")
-    if not isinstance(roles,list) or not roles or len(roles)!=len(set(roles)) or any(not isinstance(x,str) or not _ID.fullmatch(x) for x in roles):
+    if not isinstance(roles,list) or not roles or any(not isinstance(x,str) or not _ID.fullmatch(x) for x in roles) or len(roles)!=len(set(roles)):
         raise PrincipalAttestationError("roles must be a non-empty unique list of safe identifiers")
-    if assurance_level not in _ASSURANCE: raise PrincipalAttestationError("assurance_level must be low, substantial, or high")
+    if not isinstance(assurance_level,str) or assurance_level not in _ASSURANCE: raise PrincipalAttestationError("assurance_level must be low, substantial, or high")
     issued,expires=_time(issued_at,"issued_at"),_time(expires_at,"expires_at")
     if expires<=issued or expires-issued>timedelta(hours=1): raise PrincipalAttestationError("validity must be positive and <= 1 hour")
     return {"schema_version":1,"issuer":issuer,"subject_id":subject_id,"roles":sorted(roles),"authn_context":authn_context,"assurance_level":assurance_level,"issued_at":issued_at,"expires_at":expires_at,"attestation":{"status":"approved","signer_id":signer_id,"algorithm":"Ed25519","signature":"","signature_digest":hashlib.sha256(b"").hexdigest()},"report_digest":"0"*64}
@@ -61,7 +61,7 @@ class TrustedPrincipalAttestationGate:
             if not isinstance(key,str) or not _ID.fullmatch(key) or not isinstance(fingerprint,str) or not _HEX.fullmatch(fingerprint): raise ValueError("invalid independent signer pin")
         if not isinstance(allowed_issuers,set) or not allowed_issuers or any(not isinstance(x,str) or not _ID.fullmatch(x) for x in allowed_issuers): raise ValueError("allowed issuers must be explicit safe IDs")
         if not isinstance(allowed_authn_contexts,set) or not allowed_authn_contexts or any(not isinstance(x,str) or not _ID.fullmatch(x) for x in allowed_authn_contexts): raise ValueError("allowed authentication contexts must be explicit")
-        if minimum_assurance not in _ASSURANCE: raise ValueError("invalid minimum assurance")
+        if not isinstance(minimum_assurance,str) or minimum_assurance not in _ASSURANCE: raise ValueError("invalid minimum assurance")
         if type(maximum_age_seconds)is not int or not 60<=maximum_age_seconds<=3600: raise ValueError("maximum age must be 60..3600 seconds")
         self.path=Path(trust_store_path).expanduser(); self.signers=dict(independent_signers); self.owners=set(owner_signer_ids)
         self.issuers=set(allowed_issuers); self.contexts=set(allowed_authn_contexts); self.minimum=minimum_assurance; self.max_age=maximum_age_seconds
@@ -84,8 +84,8 @@ class TrustedPrincipalAttestationGate:
         if m["subject_id"]!=subject: raise PrincipalAttestationError("subject mismatch")
         if m["authn_context"] not in self.contexts: raise PrincipalAttestationError("authentication context not allowlisted")
         roles=m["roles"]
-        if not isinstance(roles,list) or not roles or len(roles)!=len(set(roles)) or any(not isinstance(x,str) or not _ID.fullmatch(x) for x in roles) or role not in roles: raise PrincipalAttestationError("required reviewer role missing")
-        if m["assurance_level"] not in _ASSURANCE or _ASSURANCE[m["assurance_level"]]<_ASSURANCE[self.minimum]: raise PrincipalAttestationError("assurance level insufficient")
+        if not isinstance(roles,list) or not roles or any(not isinstance(x,str) or not _ID.fullmatch(x) for x in roles) or len(roles)!=len(set(roles)) or not isinstance(role,str) or role not in roles: raise PrincipalAttestationError("required reviewer role missing")
+        if not isinstance(m["assurance_level"],str) or m["assurance_level"] not in _ASSURANCE or _ASSURANCE[m["assurance_level"]]<_ASSURANCE[self.minimum]: raise PrincipalAttestationError("assurance level insufficient")
         issued,expires=_time(m["issued_at"],"issued_at"),_time(m["expires_at"],"expires_at"); current=now.astimezone(timezone.utc)
         if issued>current+timedelta(seconds=30) or expires<=current: raise PrincipalAttestationError("assertion is not currently valid")
         if current-issued>timedelta(seconds=self.max_age) or expires<=issued or expires-issued>timedelta(hours=1): raise PrincipalAttestationError("assertion freshness/validity window invalid")
