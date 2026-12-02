@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from software_factory import dispatch_store, service
+from software_factory.db import session
 from software_factory.artifacts import ArtifactStore
 from software_factory.coordinator import Coordinator
 from software_factory.gemini_demo_runtime import (
@@ -129,9 +130,17 @@ def enqueue_approved_demo_dispatch(
     if dispatch_contract.get("project_id") != DEMO_PROJECT_ID:
         raise GeminiDispatchError("dispatch accepts only the fixed gemini-demo project")
     try:
-        return dispatch_store.create_dispatch_attempt(database_path, dispatch_contract)
-    except ValueError as error:
-        raise GeminiDispatchError(f"demo dispatch was not enqueued: {error}") from error
+        attempt = dispatch_store.create_dispatch_attempt(database_path, dispatch_contract)
+        service.transition_work_item(
+            database_path,
+            work_item_id=dispatch_contract["work_item_id"],
+            target_status="InProgress",
+            expected_version=dispatch_contract["work_item_version"],
+            reason="Approved Gemini demo patch dispatched to experimental runtime",
+        )
+        return attempt
+    except (ValueError, KeyError) as error:
+        raise GeminiDispatchError(f"demo dispatch was not enqueued or WorkItem transition failed: {error}") from error
 
 
 def run_approved_demo_dispatch(
@@ -152,8 +161,61 @@ def run_approved_demo_dispatch(
     )
     coordinator = Coordinator(database_path, runtime)
     try:
-        return coordinator.run_next(worker_id=worker_id, lease_seconds=120)
+        result = coordinator.run_next(worker_id=worker_id, lease_seconds=120)
+        attempt_id = result.get("attempt_id")
+        if not attempt_id:
+            return result
+        attempt = dispatch_store.get_dispatch_attempt(
+            database_path, attempt_id=attempt_id
+        )
+        contract = attempt["contract"]
+        with session(database_path) as connection:
+            row = connection.execute(
+                "SELECT status, version FROM work_items WHERE work_item_id = ?",
+                (attempt["work_item_id"],),
+            ).fetchone()
+        if row is None:
+            raise GeminiDispatchError("dispatched WorkItem disappeared")
+        lifecycle = []
+        if result.get("status") == "Succeeded" and row["status"] == "InProgress":
+            verifying = service.transition_work_item(
+                database_path,
+                work_item_id=attempt["work_item_id"],
+                target_status="Verifying",
+                expected_version=row["version"],
+                reason="Experimental Gemini demo tests passed",
+            )
+            lifecycle.append(verifying)
+            review = service.transition_work_item(
+                database_path,
+                work_item_id=attempt["work_item_id"],
+                target_status="InReview",
+                expected_version=verifying["version"],
+                reason="Patch and execution evidence require human review",
+            )
+            lifecycle.append(review)
+        elif result.get("status") == "Failed" and row["status"] == "InProgress":
+            blocked = service.transition_work_item(
+                database_path,
+                work_item_id=attempt["work_item_id"],
+                target_status="Blocked",
+                expected_version=row["version"],
+                reason="Experimental Gemini demo runtime failed; inspect execution evidence",
+            )
+            lifecycle.append(blocked)
+        return {
+            **result,
+            "runtime": "experimental_unisolated",
+            "work_item_id": attempt["work_item_id"],
+            "work_item_lifecycle": lifecycle,
+            "work_item_final_status": lifecycle[-1]["status"] if lifecycle else row["status"],
+            "dispatch_attempt_id": attempt_id,
+            "fencing_token": attempt.get("fencing_token"),
+            "contract_digest": attempt.get("contract_digest"),
+        }
     except Exception as error:
+        if isinstance(error, GeminiDispatchError):
+            raise
         raise GeminiDispatchError(
             f"Coordinator could not run the demo dispatch: {type(error).__name__}"
         ) from error
