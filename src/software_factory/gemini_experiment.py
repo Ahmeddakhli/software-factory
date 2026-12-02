@@ -276,10 +276,10 @@ def invoke_approved_gemini_and_stage_patch(
 
 
 def _validated_context(context_result: dict[str, Any]) -> dict[str, Any]:
-    if not isinstance(context_result, dict) or set(context_result) < {
+    if not isinstance(context_result, dict) or not {
         "context", "context_digest", "work_item_id", "project_id",
         "data_classification", "contains_source_code",
-    }:
+    }.issubset(context_result):
         raise GeminiExperimentError("a complete Context Builder result is required")
     context = context_result["context"]
     if (
