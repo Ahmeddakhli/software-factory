@@ -31,6 +31,7 @@ from software_factory.workforce_lifecycle import (
 from software_factory.context import build_context, context_builder_status
 from software_factory.skills import skill_status, verify_inventory, write_inventory
 from software_factory.spec_kit import inventory_scaffold, verify_inventory as verify_spec_kit_inventory
+from software_factory.sdd_contracts import validate_sdd_artifact
 from software_factory.aca_sandbox_plan import TIERS, SandboxCostRates, build_aca_sandbox_plan, validate_aca_sandbox_plan
 from software_factory.aca_sandbox_canary import (
     AcaSandboxGACanary,
@@ -402,6 +403,12 @@ def build_parser() -> argparse.ArgumentParser:
     spec_kit_verify = spec_kit_commands.add_parser("verify", help="Verify a scaffold against a prior inventory")
     spec_kit_verify.add_argument("--root", type=Path, required=True)
     spec_kit_verify.add_argument("--manifest", type=Path, required=True)
+
+    sdd = commands.add_parser("sdd", help="Validate Factory-owned declarative SDD artifacts")
+    sdd_commands = sdd.add_subparsers(dest="sdd_command", required=True)
+    sdd_validate = sdd_commands.add_parser("validate", help="Validate a specification or task DAG without dispatching it")
+    sdd_validate.add_argument("--artifact-file", type=Path, required=True)
+    sdd_validate.add_argument("--specification-file", type=Path)
 
     model = commands.add_parser("model", help="Inspect or select a model route without invoking a provider")
     model_commands = model.add_subparsers(dest="model_command", required=True)
@@ -1017,6 +1024,23 @@ def main(argv: list[str] | None = None) -> int:
             result = verify_spec_kit_inventory(root, manifest)
             print(json.dumps(result, ensure_ascii=False, indent=2))
             return 0 if result["valid"] else 1
+
+        if args.command == "sdd" and args.sdd_command == "validate":
+            artifact = _load_json_object(args.artifact_file)
+            specification = (
+                _load_json_object(args.specification_file)
+                if args.specification_file is not None else None
+            )
+            result = validate_sdd_artifact(artifact, specification=specification)
+            print(json.dumps({
+                "valid": True,
+                "artifact_type": result["artifact_type"],
+                "artifact_id": result["artifact_id"],
+                "schema_version": result["schema_version"],
+                "dispatch_performed": False,
+                "execution_performed": False,
+            }, ensure_ascii=False, indent=2))
+            return 0
 
         if args.command == "model" and args.model_command == "route":
             with args.request_file.open("r", encoding="utf-8") as stream:
