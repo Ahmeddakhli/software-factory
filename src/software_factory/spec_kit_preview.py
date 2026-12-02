@@ -69,19 +69,27 @@ def preview_spec_kit_feature(
     if not feature_root.is_dir():
         raise SpecKitPreviewError("feature_dir must be an existing directory")
 
+    inventory_digests = {
+        item["path"]: item["sha256"] for item in inventory["files"]
+    }
     source_files: dict[str, dict[str, Any] | None] = {}
     for name in ("spec.md", "plan.md", "tasks.md"):
         relative_file = (relative / name).as_posix()
         path = feature_root / name
         if not path.exists():
+            if relative_file in inventory_digests:
+                raise SpecKitPreviewError(f"Spec Kit source changed after inventory: {relative_file}")
             source_files[name] = None
             continue
-        source_files[name] = _read_markdown(
+        source = _read_markdown(
             path,
             relative_path=relative_file,
             root=root,
             max_file_bytes=max_file_bytes,
         )
+        if inventory_digests.get(relative_file) != source["sha256"]:
+            raise SpecKitPreviewError(f"Spec Kit source changed after inventory: {relative_file}")
+        source_files[name] = source
 
     spec_text = source_files["spec.md"]["text"] if source_files["spec.md"] else ""
     plan_text = source_files["plan.md"]["text"] if source_files["plan.md"] else ""
