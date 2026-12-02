@@ -140,6 +140,8 @@ def validate_task_dag(
         _enum(item["executor_role"], _EXECUTOR_ROLES, f"{where}.executor_role")
         _enum(item["risk_level"], _RISK_LEVELS, f"{where}.risk_level")
         if req_refs:
+            if not ac_refs:
+                raise SDDContractError(f"{where}.acceptance_criteria_ids must cover its requirement_ids")
             linked_requirements = set().union(*(criterion_requirements[criterion_id] for criterion_id in ac_refs))
             if not req_refs <= linked_requirements:
                 raise SDDContractError(f"{where}.acceptance_criteria_ids do not cover its requirement_ids")
