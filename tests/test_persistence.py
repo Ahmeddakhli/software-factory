@@ -524,7 +524,7 @@ def test_interrupted_migration_rolls_back_ddl_and_schema_version(tmp_path, monke
     try:
         assert recovered.execute(
             "SELECT MAX(version) FROM schema_migrations"
-        ).fetchone()[0] == SCHEMA_VERSION
+        ).fetchone()[0] == db.SCHEMA_VERSION
         assert recovered.execute(
             "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sdd_revision_approval_bindings'"
         ).fetchone() is not None
