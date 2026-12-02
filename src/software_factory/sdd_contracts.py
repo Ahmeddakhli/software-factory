@@ -431,7 +431,7 @@ def validate_analysis_report(
     approval_ids: set[str] = set()
     for index, item in enumerate(approvals):
         where = f"approval_requirements[{index}]"
-        _exact_keys(item, {"id", "kind", "reason", "owner_role"}, where)
+        _exact_keys(item, {"id", "kind", "reason", "owner_role", "source_question_id"}, where)
         _stable_id(item["id"], f"{where}.id", "APR")
         if item["id"] in approval_ids:
             raise SDDContractError(f"duplicate approval requirement id: {item['id']}")
@@ -439,17 +439,22 @@ def validate_analysis_report(
         _enum(item["kind"], {"owner_decision", "independent_review", "security_review", "release"}, f"{where}.kind")
         _text(item["reason"], f"{where}.reason", _MAX_TEXT)
         _enum(item["owner_role"], _EXECUTOR_ROLES, f"{where}.owner_role")
+        source_question_id = item["source_question_id"]
+        if item["kind"] == "owner_decision":
+            _stable_id(source_question_id, f"{where}.source_question_id", "Q")
+        elif source_question_id is not None:
+            raise SDDContractError(f"{where}.source_question_id must be null for non-question approvals")
     if decisions is not None:
         required_decisions = {
             item["question_id"] for item in decisions["decisions"] if item["approval_required"]
         }
         recorded_decisions = {
-            item["reason"] for item in approvals if item["kind"] == "owner_decision"
+            item["source_question_id"] for item in approvals if item["kind"] == "owner_decision"
         }
-        if required_decisions and not any(
-            question_id in reason for question_id in required_decisions for reason in recorded_decisions
-        ):
-            raise SDDContractError("approval_requirements must include approval-required clarification IDs")
+        if not required_decisions <= recorded_decisions:
+            raise SDDContractError("approval_requirements must include every approval-required clarification ID")
+    elif any(item["kind"] == "owner_decision" for item in approvals):
+        raise SDDContractError("owner_decision approval requirements need the matching decision log")
     if plan["policy_check"]["independent_review_required"] and not any(
         item["kind"] in {"independent_review", "security_review"} for item in approvals
     ):
@@ -493,14 +498,27 @@ def validate_analysis_report(
     _string_list(data["limitations"], "limitations")
     if missing_coverage and not any(
         item["category"] == "traceability" and item["severity"] == "blocker"
+        and missing_coverage <= set(item["references"])
         for item in findings
     ):
-        raise SDDContractError("missing task coverage requires a traceability blocker finding")
-    if open_question_ids and not any(
+        raise SDDContractError("missing task coverage requires a traceability blocker finding referencing each missing ID")
+    blocking_open_questions = {
+        item["id"] for item in spec["unresolved_questions"]
+        if item["id"] in open_question_ids and item["blocking"]
+    }
+    nonblocking_open_questions = open_question_ids - blocking_open_questions
+    if blocking_open_questions and not any(
         item["category"] == "ambiguity" and item["severity"] == "blocker"
+        and blocking_open_questions <= set(item["references"])
         for item in findings
-    ) and any(item["blocking"] for item in spec["unresolved_questions"] if item["id"] in open_question_ids):
-        raise SDDContractError("open blocking questions require an ambiguity blocker finding")
+    ):
+        raise SDDContractError("open blocking questions require an ambiguity blocker finding referencing each question")
+    if nonblocking_open_questions and not any(
+        item["category"] == "ambiguity" and item["severity"] == "warning"
+        and nonblocking_open_questions <= set(item["references"])
+        for item in findings
+    ):
+        raise SDDContractError("open non-blocking questions require an ambiguity warning referencing each question")
     if approvals and not any(
         item["category"] == "approval" and item["severity"] == "blocker"
         for item in findings
@@ -530,8 +548,8 @@ def validate_analysis_report(
     _enum(data["readiness"], {"ready", "ready_with_warnings", "blocked"}, "readiness")
     if data["readiness"] != expected_readiness:
         raise SDDContractError("readiness does not match finding severities")
-    if data["readiness"] == "ready" and (open_question_ids or approvals or missing_coverage):
-        raise SDDContractError("analysis cannot be ready with open questions, approvals, or missing coverage")
+    if data["readiness"] == "ready" and (blocking_open_questions or approvals or missing_coverage):
+        raise SDDContractError("analysis cannot be ready with blocking questions, approvals, or missing coverage")
     return dict(data)
 
 
