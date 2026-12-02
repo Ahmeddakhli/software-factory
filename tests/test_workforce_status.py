@@ -11,6 +11,7 @@ def test_workforce_status_keeps_all_live_execution_gates_closed():
     assert status["autonomy_model"] == "graduated"
     assert status["planning"] == "available"
     assert status["execution_enabled"] is False
+    assert status["provider_adapter_qualification"] == "independent_ed25519_manifest_gate_available_unconfigured"
     assert status["readiness"]["agent_invocation"]["status"] == "disabled"
     assert status["readiness"]["worker_execution"]["status"] == "disabled"
     assert status["readiness"]["tool_invocation"]["status"] == "disabled"
