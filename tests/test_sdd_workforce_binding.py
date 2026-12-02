@@ -180,7 +180,10 @@ def test_preview_validates_exact_mapping_to_immutable_workforce_delegations(tmp_
 
     assert result["workforce"]["plan_id"] == persisted["plan_id"]
     assert result["workforce"]["delegation_count"] == 5
+    assert len(result["workforce"]["delegations"]) == 5
     assert len(result["workforce"]["bindings"]) == 5
+    assert result["artifacts"]["workforce_binding"] == binding["artifact_id"]
+    assert all(item["status"] == "BlockedUnassigned" for item in result["workforce"]["delegations"])
     assert result["workforce"]["execution_enabled"] is False
     assert result["workforce"]["dispatch_performed"] is False
     assert all(row["status"] == "BlockedUnassigned" for row in stored["delegations"])
