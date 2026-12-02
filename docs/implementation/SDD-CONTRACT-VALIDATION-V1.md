@@ -36,6 +36,19 @@ The same `--specification-file` option is required for `technical_plan` and `dec
 
 CLI JSON inputs are confined to the current working directory, must be regular non-symlink files, reject duplicate JSON object keys, and are bounded to 64 KiB each. Validation reports whether the artifact is valid; it does not persist or mutate it.
 
+
+Preview a complete linked SDD bundle against an existing WorkItem without changing Factory state:
+
+```bash
+sf --db ~/.software-factory/factory.sqlite3 sdd preview \
+  --specification-file ./specification.json \
+  --technical-plan-file ./technical-plan.json \
+  --task-dag-file ./task-dag.json \
+  --analysis-report-file ./analysis-report.json
+```
+
+Optional `--decision-log-file` and `--verification-evidence-file` inputs are accepted. Preview opens the existing Factory database in read-only mode, requires the current schema version, and confirms that the bundle's project and WorkItem IDs match a registered WorkItem. It does not create a database, apply migrations, persist artifacts, or change WorkItem state. Databases with a WAL sidecar are refused rather than risking sidecar writes; checkpoint them separately before preview.
+
 ## Validation invariants in v1
 
 1. Exact field sets and schema version are required.
@@ -61,8 +74,8 @@ Validation does not:
 - invoke a model, tool, shell, or project code;
 - execute verification or claim acceptance.
 
-The `parallelizable` field is descriptive planning metadata only. The existing Coordinator remains the sole dispatch authority. A valid artifact is not an authorization to execute it. An analysis report is only a consistency/readiness assertion over supplied artifacts: it does not verify external runtime attestations, owner identity, approval events, provider terms, or actual test execution. Reports cannot claim a qualified runtime; required isolation remains an external qualification blocker. Verification evidence is structural and untrusted until a separate trusted verifier checks its provenance and external attestations. Fixture results are never real project execution. A project-code execution record must identify a real execution and an external qualification reference, but the reference itself is not verified by this schema. A plan's `policy_check.status` cannot be `approved`; approval remains an authoritative Factory/owner workflow outside this artifact. Decision-log `owner_decision_ref` values are untrusted references only: they do not prove owner identity, approval, or gate completion. Agent recommendations and decisions marked `approval_required` must remain in `open_questions`.
+The `parallelizable` field is descriptive planning metadata only. The existing Coordinator remains the sole dispatch authority. A valid artifact is not an authorization to execute it. An analysis report is only a consistency/readiness assertion over supplied artifacts: it does not verify external runtime attestations, owner identity, approval events, provider terms, or actual test execution. Reports cannot claim a qualified runtime; required isolation remains an external qualification blocker. Verification evidence is structural and untrusted until a separate trusted verifier checks its provenance and external attestations. Verifier identity is a declared reference, not an authenticated identity. Do not place credentials or secret values in command strings. Fixture results are never real project execution. A project-code execution record must identify a real execution and an external qualification reference, but the reference itself is not verified by this schema. A plan's `policy_check.status` cannot be `approved`; approval remains an authoritative Factory/owner workflow outside this artifact. Decision-log `owner_decision_ref` values are untrusted references only: they do not prove owner identity, approval, or gate completion. Agent recommendations and decisions marked `approval_required` must remain in `open_questions`.
 
 ## Deferred contracts
 
-No additional artifact contracts are implemented beyond the five listed above.
+No additional artifact contracts are implemented beyond the six listed above.
