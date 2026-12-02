@@ -20,12 +20,12 @@ from software_factory.artifacts import ArtifactStore
 from software_factory.coordinator import Coordinator
 from software_factory.gemini_demo_runtime import (
     DEMO_PROJECT_ID,
+    DEMO_WORKER_ID,
     TARGET_RELATIVE,
     TESTS_RELATIVE,
     ExperimentalGeminiDemoRuntime,
 )
 
-DEMO_WORKER_ID = "gemini-demo-worker"
 DEMO_POLICY_DIGEST = hashlib.sha256(
     b"software-factory:gemini-demo-worker:network-deny:model-none:git-none:deploy-none:v1"
 ).hexdigest()
