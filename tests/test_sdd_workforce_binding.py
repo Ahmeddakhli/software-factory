@@ -123,8 +123,13 @@ def sdd_bundle(item):
 
 
 def checkpoint_database(database):
-    with sqlite3.connect(database) as connection:
-        connection.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    connection = sqlite3.connect(database)
+    try:
+        result = connection.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+        if result is not None and result[0] != 0:
+            raise RuntimeError("test database WAL checkpoint remained busy")
+    finally:
+        connection.close()
 
 
 def create_binding(database, item, bundle):
