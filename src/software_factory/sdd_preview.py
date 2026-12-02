@@ -80,6 +80,15 @@ def preview_sdd_bundle(
             "plan_digest": persisted_plan["plan_digest"],
             "work_item_version": persisted_plan["work_item_version"],
             "delegation_count": len(persisted_plan["delegations"]),
+            "delegations": [
+                {
+                    "delegation_id": item["delegation_id"],
+                    "task_id": item["task_id"],
+                    "role_id": item["role_id"],
+                    "status": item["status"],
+                }
+                for item in persisted_plan["delegations"]
+            ],
             "bindings": validated_binding["bindings"],
             "execution_enabled": False,
             "dispatch_performed": False,
@@ -106,6 +115,7 @@ def preview_sdd_bundle(
             "decision_log": decisions["artifact_id"] if decisions else None,
             "analysis_report": analysis["artifact_id"],
             "verification_evidence": evidence["artifact_id"] if evidence else None,
+            "workforce_binding": workforce_binding["artifact_id"] if workforce_binding else None,
         },
         "verification": (
             {
