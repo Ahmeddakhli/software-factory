@@ -78,8 +78,8 @@ def build_provider_adapter_manifest(
     if (
         not isinstance(model_ids, list)
         or not model_ids
-        or len(model_ids) != len(set(model_ids))
         or any(not isinstance(item, str) or not re.fullmatch(r"[A-Za-z0-9._-]{1,128}", item) for item in model_ids)
+        or len(model_ids) != len(set(model_ids))
     ):
         raise ValueError("model_ids must be a non-empty unique list of safe model identifiers")
     if type(is_local) is not bool or type(supports_source_code) is not bool:
@@ -92,8 +92,8 @@ def build_provider_adapter_manifest(
     if (
         not isinstance(eligible_classifications, list)
         or not eligible_classifications
+        or any(not isinstance(item, str) or item not in _CLASSIFICATIONS for item in eligible_classifications)
         or len(eligible_classifications) != len(set(eligible_classifications))
-        or any(item not in _CLASSIFICATIONS for item in eligible_classifications)
     ):
         raise ValueError("eligible_classifications must be a non-empty unique classification list")
     if not isinstance(signer_id, str) or not _SIGNER.fullmatch(signer_id):
