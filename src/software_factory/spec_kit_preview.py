@@ -58,7 +58,7 @@ def preview_spec_kit_feature(
         or "\\" in feature_dir
         or any(part in {"", ".", ".."} for part in feature_dir.split("/"))
     ):
-        raise SpecKitPreviewError("feature_dir must be a safe relative POSIX path")
+        raise SpecKitPreviewError("feature_dir must be a safe relative path using POSIX separators")
     feature_root = root.joinpath(*relative.parts)
     if any(part.is_symlink() for part in (feature_root, *feature_root.parents) if part != root.parent):
         raise SpecKitPreviewError("feature_dir must not traverse symbolic links")
