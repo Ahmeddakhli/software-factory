@@ -29,7 +29,7 @@ def workforce_status() -> dict[str, Any]:
         "readiness": {
             "agent_invocation": {
                 "status": "disabled",
-                "reason": inference["provider_invocation_reason"],
+                "reason": "Resource-aware Workforce Agent invocation is implemented, but remains disabled until a trusted executor registry, model qualification, provider-adapter attestation, and any required exact remote approval are configured.",
             },
             "worker_execution": {
                 "status": "disabled",
