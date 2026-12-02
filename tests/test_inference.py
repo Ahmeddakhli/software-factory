@@ -231,7 +231,8 @@ def test_resource_aware_status_is_explicit_about_unimplemented_provider_executio
     assert status["selection"] == "deterministic_capability_and_resource_fit"
     assert status["qualification"] == "trusted_verifier_required"
     assert status["invocation_gateway"] == "qualified_adapter_contract_available"
-    assert status["provider_invocation"] == "disabled_until_qualified_provider_adapter"
+    assert status["provider_invocation"] == "disabled"
+    assert status["provider_invocation_reason"] == "requires_registered_qualified_provider_adapter"
     assert status["automatic_remote_fallback"] is False
 
 
