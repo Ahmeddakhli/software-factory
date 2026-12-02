@@ -26,9 +26,9 @@ def _artifact(work_item_id):
         "schema_version":1,"artifact_type":"specification","artifact_id":"spec",
         "project_id":"p","work_item_id":work_item_id,"title":"Spec",
         "problem_statement":"A bounded problem.","goals":["Review."],"non_goals":[],
-        "requirements":[{"id":"REQ-1","statement":"Review is bound.","kind":"functional","priority":"P1"}],
-        "acceptance_criteria":[{"id":"AC-1","requirement_ids":["REQ-1"],"given":"A revision exists.","when":"Reviewed.","then":"Identity is proven.","verification_method":"Unit test"}],
-        "success_criteria":[{"id":"SC-1","metric":"Review","target":"Bound","measurement":"Test"}],
+        "requirements":[{"id":"REQ-001","statement":"Review is bound.","kind":"functional","priority":"P1"}],
+        "acceptance_criteria":[{"id":"AC-001","requirement_ids":["REQ-001"],"given":"A revision exists.","when":"Reviewed.","then":"Identity is proven.","verification_method":"Unit test"}],
+        "success_criteria":[{"id":"SC-001","metric":"Review","target":"Bound","measurement":"Test"}],
         "assumptions":[],"dependencies":[],"unresolved_questions":[],
     }
 
