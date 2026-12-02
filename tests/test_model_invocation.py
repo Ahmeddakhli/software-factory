@@ -12,14 +12,12 @@ from software_factory.model_invocation import (
     ModelInvocationError,
     QualifiedProviderBinding,
     invoke_resource_aware_model,
+    compute_adapter_source_digest,
 )
 
 
 HOST_DIGEST = hashlib.sha256(b"invocation-test-host").hexdigest()
 MODEL_DIGEST = hashlib.sha256(b"qualified-model").hexdigest()
-ADAPTER_DIGEST = hashlib.sha256(b"qualified-provider-adapter").hexdigest()
-
-
 class FakeProvider:
     def __init__(self, descriptor, response=None, error=None):
         self.descriptor = descriptor
@@ -36,6 +34,9 @@ class FakeProvider:
         if self.error:
             raise self.error
         return self.response
+
+
+ADAPTER_DIGEST = compute_adapter_source_digest(FakeProvider)
 
 
 def make_context(database):
@@ -401,4 +402,38 @@ def test_local_invocation_rejects_tampered_context_digest_before_provider_call(t
             adapter_qualification_verifier=adapter_verifier,
         )
 
+    assert adapter.calls == []
+
+
+
+def test_provider_binding_rejects_a_caller_supplied_digest_for_different_source():
+    _item, context, _request, _requirements, _host = make_context(":memory:")
+    _candidate, provider = make_candidate(context)
+    adapter = FakeProvider(provider)
+    with pytest.raises(ValueError, match="does not match"):
+        QualifiedProviderBinding(adapter, hashlib.sha256(b"unrelated adapter").hexdigest())
+
+
+def test_provider_source_digest_is_rechecked_before_qualification(tmp_path, monkeypatch):
+    database = tmp_path / "factory.sqlite3"
+    _item, context, request, requirements, host = make_context(database)
+    candidate, provider = make_candidate(context)
+    adapter = FakeProvider(provider)
+    binding = QualifiedProviderBinding(adapter, compute_adapter_source_digest(adapter))
+
+    monkeypatch.setattr(
+        "software_factory.model_invocation.compute_adapter_source_digest",
+        lambda _adapter: "f" * 64,
+    )
+    with pytest.raises(ModelInvocationError, match="source changed after binding"):
+        invoke_resource_aware_model(
+            database,
+            host=host,
+            task=requirements,
+            candidates=[candidate],
+            context_request=request,
+            provider_adapters={provider.provider_id: binding},
+            qualification_verifier=model_verifier,
+            adapter_qualification_verifier=adapter_verifier,
+        )
     assert adapter.calls == []
