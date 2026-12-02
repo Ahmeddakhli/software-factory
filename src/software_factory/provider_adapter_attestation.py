@@ -1,0 +1,251 @@
+"""Independent Ed25519 qualification for model-provider adapter artifacts.
+
+The trust store and independent signer fingerprints are supplied out of band.
+No keys are generated, no owner key can qualify an adapter, and a manifest is
+bound to an exact provider, adapter digest, model ID, terms version, and privacy
+capability set.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import stat
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any
+
+from software_factory.sandbox import (
+    SandboxProofError,
+    attestation_signing_payload,
+    load_attestation_trust_store,
+)
+
+_HEX = re.compile(r"^[0-9a-f]{64}$")
+_SIGNER = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
+_CLASSIFICATIONS = {"public", "internal", "confidential", "restricted"}
+_MANIFEST_KEYS = {
+    "schema_version",
+    "provider_id",
+    "adapter_digest",
+    "model_ids",
+    "is_local",
+    "terms_version",
+    "eligible_classifications",
+    "supports_source_code",
+    "issued_at",
+    "expires_at",
+    "attestation",
+    "report_digest",
+}
+_ATTESTATION_KEYS = {"status", "signer_id", "algorithm", "signature", "signature_digest"}
+_CLAIM_KEYS = {
+    "provider_id",
+    "model_id",
+    "adapter_digest",
+    "is_local",
+    "terms_version",
+    "eligible_classifications",
+    "supports_source_code",
+}
+
+
+class ProviderAdapterQualificationError(ValueError):
+    """Raised when a provider adapter lacks an independent valid attestation."""
+
+
+class ProviderAdapterAttestationGate:
+    """Callable qualification verifier for the generic model invocation gateway."""
+
+    def __init__(
+        self,
+        *,
+        manifest_path: str | Path,
+        trust_store_path: str | Path,
+        independent_signers: dict[str, str],
+        owner_signer_ids: set[str],
+        maximum_manifest_age_days: int = 365,
+    ) -> None:
+        if not isinstance(independent_signers, dict) or not independent_signers:
+            raise ValueError("at least one independently pinned reviewer is required")
+        if not isinstance(owner_signer_ids, set) or not owner_signer_ids:
+            raise ValueError("owner_signer_ids must explicitly identify owner keys")
+        if set(independent_signers) & owner_signer_ids:
+            raise ValueError("owner keys cannot also be independent reviewer keys")
+        for signer_id, fingerprint in independent_signers.items():
+            if not isinstance(signer_id, str) or not _SIGNER.fullmatch(signer_id):
+                raise ValueError("independent signer IDs must be safe identifiers")
+            if not isinstance(fingerprint, str) or not _HEX.fullmatch(fingerprint):
+                raise ValueError("independent signer fingerprints must be lowercase SHA-256")
+        if type(maximum_manifest_age_days) is not int or not 1 <= maximum_manifest_age_days <= 365:
+            raise ValueError("maximum_manifest_age_days must be between 1 and 365")
+        self.manifest_path = Path(manifest_path).expanduser()
+        self.trust_store_path = Path(trust_store_path).expanduser()
+        self.independent_signers = dict(independent_signers)
+        self.owner_signer_ids = set(owner_signer_ids)
+        self.maximum_manifest_age_days = maximum_manifest_age_days
+
+    def __call__(self, claim: dict[str, Any]) -> bool:
+        """Return True only for an exact, fresh, independently signed adapter claim."""
+        if not isinstance(claim, dict) or set(claim) != _CLAIM_KEYS:
+            return False
+        try:
+            manifest = self._load_manifest()
+            self._validate_manifest(manifest, claim)
+            trust = load_attestation_trust_store(self.trust_store_path)
+            signer_id = manifest["attestation"]["signer_id"]
+            expected_fingerprint = self.independent_signers.get(signer_id)
+            if signer_id in self.owner_signer_ids or expected_fingerprint is None:
+                return False
+            public_key = trust.public_key_for(signer_id)
+            if public_key is None or hashlib.sha256(public_key).hexdigest() != expected_fingerprint:
+                return False
+            return trust(manifest) is True
+        except (OSError, ValueError, TypeError, SandboxProofError, KeyError):
+            return False
+
+    def _load_manifest(self) -> dict[str, Any]:
+        path = self.manifest_path.absolute()
+        if path.is_symlink() or not path.exists():
+            raise ProviderAdapterQualificationError("provider adapter manifest must be a regular file")
+        parent = path.parent
+        if parent.resolve(strict=True) != parent:
+            raise ProviderAdapterQualificationError("manifest parent path must not contain symlinks")
+        parent_stat = parent.stat()
+        if stat.S_IMODE(parent_stat.st_mode) & 0o022:
+            raise ProviderAdapterQualificationError("manifest parent directory must not be group/world writable")
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+        try:
+            descriptor = os.open(path, flags)
+        except OSError as error:
+            raise ProviderAdapterQualificationError("provider adapter manifest could not be opened safely") from error
+        try:
+            file_stat = os.fstat(descriptor)
+            if not stat.S_ISREG(file_stat.st_mode) or file_stat.st_size > 64 * 1024:
+                raise ProviderAdapterQualificationError("provider adapter manifest must be a regular file <=64 KiB")
+            if stat.S_IMODE(file_stat.st_mode) & 0o022:
+                raise ProviderAdapterQualificationError("manifest must not be group/world writable")
+            if hasattr(os, "geteuid") and file_stat.st_uid != os.geteuid():
+                raise ProviderAdapterQualificationError("manifest must be owned by the current user")
+            with os.fdopen(descriptor, "r", encoding="utf-8", closefd=False) as stream:
+                raw = stream.read(64 * 1024 + 1)
+        finally:
+            os.close(descriptor)
+        if len(raw.encode("utf-8")) > 64 * 1024:
+            raise ProviderAdapterQualificationError("provider adapter manifest exceeds 64 KiB")
+        try:
+            value = json.loads(raw, object_pairs_hook=_unique_pairs)
+        except (UnicodeDecodeError, json.JSONDecodeError) as error:
+            raise ProviderAdapterQualificationError("provider adapter manifest JSON is invalid") from error
+        if not isinstance(value, dict) or set(value) != _MANIFEST_KEYS:
+            raise ProviderAdapterQualificationError("provider adapter manifest schema is invalid")
+        return value
+
+    def _validate_manifest(self, manifest: dict[str, Any], claim: dict[str, Any]) -> None:
+        if type(manifest["schema_version"]) is not int or manifest["schema_version"] != 1:
+            raise ProviderAdapterQualificationError("unsupported provider adapter manifest version")
+        if (
+            manifest["provider_id"] != claim["provider_id"]
+            or manifest["adapter_digest"] != claim["adapter_digest"]
+            or manifest["is_local"] is not claim["is_local"]
+            or manifest["terms_version"] != claim["terms_version"]
+            or manifest["supports_source_code"] is not claim["supports_source_code"]
+            or manifest["model_ids"] is None
+            or not isinstance(manifest["model_ids"], list)
+            or claim["model_id"] not in manifest["model_ids"]
+            or sorted(manifest["eligible_classifications"]) != sorted(claim["eligible_classifications"])
+        ):
+            raise ProviderAdapterQualificationError("manifest does not match the exact adapter claim")
+        if not isinstance(manifest["adapter_digest"], str) or not _HEX.fullmatch(manifest["adapter_digest"]):
+            raise ProviderAdapterQualificationError("adapter_digest is invalid")
+        if not isinstance(manifest["provider_id"], str) or not manifest["provider_id"].strip():
+            raise ProviderAdapterQualificationError("provider_id is invalid")
+        if type(manifest["is_local"]) is not bool or type(manifest["supports_source_code"]) is not bool:
+            raise ProviderAdapterQualificationError("provider capability flags are invalid")
+        model_ids = manifest["model_ids"]
+        if (
+            not model_ids
+            or len(model_ids) != len(set(model_ids))
+            or any(not isinstance(item, str) or not re.fullmatch(r"[A-Za-z0-9._-]{1,128}", item) for item in model_ids)
+        ):
+            raise ProviderAdapterQualificationError("model_ids are invalid")
+        classifications = manifest["eligible_classifications"]
+        if (
+            not isinstance(classifications, list)
+            or len(classifications) != len(set(classifications))
+            or any(item not in _CLASSIFICATIONS for item in classifications)
+        ):
+            raise ProviderAdapterQualificationError("eligible_classifications are invalid")
+        attestation = manifest["attestation"]
+        if not isinstance(attestation, dict) or set(attestation) != _ATTESTATION_KEYS:
+            raise ProviderAdapterQualificationError("attestation schema is invalid")
+        if (
+            attestation["status"] != "approved"
+            or attestation["algorithm"] != "Ed25519"
+            or not isinstance(attestation["signer_id"], str)
+            or not _SIGNER.fullmatch(attestation["signer_id"])
+            or not isinstance(attestation["signature"], str)
+            or not isinstance(attestation["signature_digest"], str)
+            or not _HEX.fullmatch(attestation["signature_digest"])
+        ):
+            raise ProviderAdapterQualificationError("attestation metadata is invalid")
+        if hashlib.sha256(_decode_signature(attestation["signature"])).hexdigest() != attestation["signature_digest"]:
+            raise ProviderAdapterQualificationError("attestation signature digest mismatch")
+
+        report_digest = manifest["report_digest"]
+        if not isinstance(report_digest, str) or not _HEX.fullmatch(report_digest):
+            raise ProviderAdapterQualificationError("report_digest is invalid")
+        unsigned_report = dict(manifest)
+        unsigned_report.pop("report_digest")
+        canonical = json.dumps(
+            unsigned_report, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+        ).encode("utf-8")
+        if hashlib.sha256(canonical).hexdigest() != report_digest:
+            raise ProviderAdapterQualificationError("provider adapter manifest digest mismatch")
+
+        issued = _parse_timestamp(manifest["issued_at"])
+        expires = _parse_timestamp(manifest["expires_at"])
+        now = datetime.now(timezone.utc)
+        if (
+            issued > now + timedelta(minutes=5)
+            or expires <= now
+            or expires <= issued
+            or expires - issued > timedelta(days=self.maximum_manifest_age_days)
+        ):
+            raise ProviderAdapterQualificationError("provider adapter attestation is expired or outside its validity window")
+
+
+def _decode_signature(value: str) -> bytes:
+    import base64
+    import binascii
+
+    try:
+        decoded = base64.b64decode(value, validate=True)
+    except (binascii.Error, ValueError) as error:
+        raise ProviderAdapterQualificationError("attestation signature encoding is invalid") from error
+    if len(decoded) != 64:
+        raise ProviderAdapterQualificationError("Ed25519 signature must contain 64 bytes")
+    return decoded
+
+
+def _parse_timestamp(value: Any) -> datetime:
+    if not isinstance(value, str):
+        raise ProviderAdapterQualificationError("attestation timestamps must be ISO-8601 strings")
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError as error:
+        raise ProviderAdapterQualificationError("attestation timestamp is invalid") from error
+    if parsed.tzinfo is None:
+        raise ProviderAdapterQualificationError("attestation timestamp must include a timezone")
+    return parsed.astimezone(timezone.utc)
+
+
+def _unique_pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ProviderAdapterQualificationError(f"duplicate JSON key: {key}")
+        result[key] = value
+    return result

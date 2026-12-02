@@ -384,6 +384,7 @@ def resource_aware_status() -> dict[str, Any]:
         "selection": "deterministic_capability_and_resource_fit",
         "preference": "qualified_local_first",
         "qualification": "trusted_verifier_required",
+        "adapter_qualification": "independent_ed25519_manifest_gate_available_unconfigured",
         "host_binding": "local_candidates_bound_to_host_fingerprint",
         "privacy": "task_and_provider_classification_enforced",
         "remote_fallback": "exact_per_attempt_egress_approval",
