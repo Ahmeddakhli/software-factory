@@ -371,13 +371,13 @@ _MIGRATIONS = {
         role_id TEXT NOT NULL,
         executor_id TEXT,
         executor_kind TEXT CHECK (executor_kind IS NULL OR executor_kind IN ('agent', 'worker', 'tool')),
-        status TEXT NOT NULL CHECK (status IN ('Prepared', 'BlockedUnassigned', 'BlockedDependency')),
+        status TEXT NOT NULL CHECK (status IN ('Prepared', 'BlockedUnassigned', 'BlockedUnqualified', 'BlockedDependency')),
         task_digest TEXT NOT NULL CHECK (length(task_digest) = 64),
         task_json TEXT NOT NULL,
         created_at TEXT NOT NULL,
         UNIQUE (plan_id, task_id),
         CHECK ((executor_id IS NULL AND executor_kind IS NULL AND status = 'BlockedUnassigned')
-            OR (executor_id IS NOT NULL AND executor_kind IS NOT NULL AND status IN ('Prepared', 'BlockedDependency')))
+            OR (executor_id IS NOT NULL AND executor_kind IS NOT NULL AND status IN ('Prepared', 'BlockedUnqualified', 'BlockedDependency')))
     );
     CREATE INDEX idx_workforce_delegations_plan
         ON workforce_delegations(plan_id, created_at, task_id);
