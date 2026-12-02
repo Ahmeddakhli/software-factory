@@ -676,8 +676,12 @@ def validate_verification_evidence(
         path = _text(item["path"], f"{where}.path", 512)
         if path.startswith("/") or "\\" in path or "\x00" in path:
             raise SDDContractError(f"{where}.path must be a safe relative POSIX path")
+        raw_parts = path.split("/")
         parsed = PurePosixPath(path)
-        if any(part in {"", ".", ".."} for part in parsed.parts) or (parsed.parts and parsed.parts[0].endswith(":")):
+        if (
+            any(part in {"", ".", ".."} for part in raw_parts)
+            or (parsed.parts and parsed.parts[0].endswith(":"))
+        ):
             raise SDDContractError(f"{where}.path must not contain traversal or drive prefixes")
         if path in seen_paths:
             raise SDDContractError(f"duplicate changed file path: {path}")
