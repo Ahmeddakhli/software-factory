@@ -40,6 +40,7 @@ def request_demo_worker_approval(
     *,
     work_item: dict[str, Any],
     patch_artifact_digest: str,
+    artifact_store: ArtifactStore,
     worker_id: str = DEMO_WORKER_ID,
 ) -> dict[str, Any]:
     """Create a pending worker.execute approval and its exact dispatch contract."""
@@ -55,6 +56,12 @@ def request_demo_worker_approval(
         raise GeminiDispatchError("patch artifact digest must be lowercase SHA-256")
     if worker_id != DEMO_WORKER_ID:
         raise GeminiDispatchError("only the fixed gemini-demo-worker is allowed")
+    if not isinstance(artifact_store, ArtifactStore):
+        raise GeminiDispatchError("an ArtifactStore is required to verify the staged patch")
+    try:
+        artifact_store.verify(patch_artifact_digest)
+    except Exception as error:
+        raise GeminiDispatchError("staged patch artifact is missing or invalid") from error
 
     dispatch_id = str(uuid.uuid4())
     attempt_id = str(uuid.uuid4())
