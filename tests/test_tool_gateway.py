@@ -650,3 +650,34 @@ def test_replayed_capability_never_reaches_runtime(tmp_path):
     assert replay["authorized"] is False
     assert replay["executed"] is False
     assert runtime.calls.__len__() == 1
+
+
+def test_process_exec_handoff_is_exactly_scoped_and_bounded(tmp_path):
+    database = tmp_path / "factory.sqlite3"
+    _item, attempt, lease = make_running_attempt(database)
+    argv = ["python", "-m", "pytest"]
+    resource = resource_for_argv(argv)
+    issued = _issue_for_execution(database, attempt, lease, "process.exec", resource)
+    runtime = FakeQualifiedToolRuntime(
+        result=ToolExecutionResult(
+            operation="process.exec", resource=resource,
+            exit_code=0, stdout=b"2 passed",
+        )
+    )
+
+    result = execute_tool_call(
+        database,
+        runtime=runtime,
+        capability_token=issued["capability_token"],
+        attempt_id=attempt["attempt_id"],
+        worker_id="implementer-01",
+        lease_token=lease["lease_token"],
+        fencing_token=lease["fencing_token"],
+        operation="process.exec",
+        resource=resource,
+    )
+
+    assert result["status"] == "Succeeded"
+    assert result["stdout"] == b"2 passed"
+    assert runtime.calls[0]["resource"] == resource
+    assert runtime.calls[0]["payload"] is None
