@@ -47,6 +47,9 @@ def make_runtime(tmp_path, *, enabled=True):
 def make_contract(digest):
     return {
         "project_id": DEMO_PROJECT_ID,
+        "work_item_id": "00000000-0000-4000-8000-000000000001",
+        "worker_id": "gemini-demo-worker",
+        "role": "implementer",
         "task_digest": digest,
         "capabilities": {
             "filesystem": {
