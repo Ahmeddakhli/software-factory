@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator
 
-SCHEMA_VERSION = 9
+SCHEMA_VERSION = 10
 
 _MIGRATIONS = {
     1: """
@@ -395,6 +395,40 @@ _MIGRATIONS = {
     BEFORE DELETE ON workforce_delegations
     BEGIN SELECT RAISE(ABORT, 'workforce delegations are immutable'); END;
     """,
+    10: """
+    CREATE TABLE workforce_delegation_events (
+        event_id TEXT PRIMARY KEY,
+        delegation_id TEXT NOT NULL REFERENCES workforce_delegations(delegation_id),
+        event_type TEXT NOT NULL CHECK (event_type IN (
+            'WorkforceDispatchBound', 'WorkforceDelegationCompleted'
+        )),
+        attempt_id TEXT NOT NULL REFERENCES dispatch_attempts(attempt_id),
+        verification_id TEXT REFERENCES verification_runs(verification_id),
+        contract_digest TEXT NOT NULL CHECK (length(contract_digest) = 64),
+        payload_json TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        CHECK (
+            (event_type = 'WorkforceDispatchBound' AND verification_id IS NULL)
+            OR
+            (event_type = 'WorkforceDelegationCompleted' AND verification_id IS NOT NULL)
+        )
+    );
+    CREATE INDEX idx_workforce_delegation_events_delegation
+        ON workforce_delegation_events(delegation_id, created_at, event_id);
+    CREATE UNIQUE INDEX idx_workforce_delegation_one_dispatch
+        ON workforce_delegation_events(delegation_id)
+        WHERE event_type = 'WorkforceDispatchBound';
+    CREATE UNIQUE INDEX idx_workforce_delegation_one_completion
+        ON workforce_delegation_events(delegation_id)
+        WHERE event_type = 'WorkforceDelegationCompleted';
+
+    CREATE TRIGGER workforce_delegation_events_no_update
+    BEFORE UPDATE ON workforce_delegation_events
+    BEGIN SELECT RAISE(ABORT, 'workforce delegation events are append-only'); END;
+    CREATE TRIGGER workforce_delegation_events_no_delete
+    BEFORE DELETE ON workforce_delegation_events
+    BEGIN SELECT RAISE(ABORT, 'workforce delegation events are append-only'); END;
+    """
 }
 
 

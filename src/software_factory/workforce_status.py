@@ -23,6 +23,7 @@ def workforce_status() -> dict[str, Any]:
         "role_context_mapping": "available",
         "adapter_registry": "metadata_only",
         "dispatch_contract_bridge": "contract_preparation_only",
+        "delegation_lifecycle": "append_only_evidence_gated",
         "execution_enabled": False,
         "readiness": {
             "agent_invocation": {
@@ -42,8 +43,8 @@ def workforce_status() -> dict[str, Any]:
                 "capability_tokens": gateway["capability_tokens"],
             },
             "dependent_task_release": {
-                "status": "blocked",
-                "reason": "No trusted delegation completion lifecycle currently releases downstream tasks.",
+                "status": "blocked_until_trusted_verifier",
+                "reason": "Append-only delegation lifecycle is implemented, but downstream release requires a trusted passing verification; the trusted verifier remains disabled and fixture evidence is rejected.",
             },
         },
         "network_requests_performed": False,

@@ -192,3 +192,26 @@ sf workforce status
 ```
 
 The status command is read-only. It reports planning/persistence/context/contract preparation availability separately from live invocation. Agent invocation remains disabled because provider invocation is not enabled generically; Worker execution remains disabled until G-A/G-B runtime qualification; Tool invocation remains disabled until a lease-bound Tool Gateway execution adapter exists; downstream tasks remain blocked until trusted delegation completion evidence can release dependencies.
+
+
+## Append-only delegation lifecycle v1
+
+Schema v10 adds an append-only event stream for binding a persisted Worker delegation to an already-created Factory dispatch attempt and recording trusted completion.
+
+Commands:
+
+```bash
+sf --db ~/.software-factory/factory.sqlite3 workforce lifecycle --plan-id PLAN_UUID
+sf --db ~/.software-factory/factory.sqlite3 workforce bind-attempt \
+  --plan-id PLAN_UUID --delegation-id DELEGATION_UUID --attempt-id ATTEMPT_UUID
+sf --db ~/.software-factory/factory.sqlite3 workforce complete-delegation \
+  --plan-id PLAN_UUID --delegation-id DELEGATION_UUID --verification-id VERIFICATION_UUID
+```
+
+The binding operation is deliberately downstream of normal dispatch creation. It accepts only an existing attempt whose contract digest, project, WorkItem, WorkItem version, Worker identity, role mapping, and task digest exactly match the immutable delegation. It creates no approval, attempt, lease, capability, or process.
+
+Completion is accepted only when the bound attempt is Succeeded and the referenced verification is trusted, passing, bound to the same attempt and contract digest, and contains passing non-fixture evidence for every WorkItem acceptance criterion. Fixture verification can never release a dependent task.
+
+The lifecycle view is a projection over immutable plan/delegation rows, append-only lifecycle events, dispatch attempts, and verification evidence. A downstream task is reported ReadyForDispatch only after every declared prerequisite has a recorded trusted completion. The underlying persisted delegation envelope is never updated.
+
+Important current limitation: the trusted verification adapter remains disabled. The lifecycle and rejection gates are implemented, but no dependent task can become trusted-complete until an independently qualified verifier writes trusted evidence. Agent and Tool delegations also remain outside the process-Worker dispatch bridge. Live invocation remains disabled.

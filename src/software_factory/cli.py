@@ -23,6 +23,11 @@ from software_factory.workforce_persistence import (
 )
 from software_factory.workforce_dispatch import prepare_dispatch_contract
 from software_factory.workforce_status import workforce_status
+from software_factory.workforce_lifecycle import (
+    bind_dispatch_attempt,
+    get_workforce_plan_lifecycle,
+    record_delegation_completion,
+)
 from software_factory.context import build_context, context_builder_status
 from software_factory.skills import skill_status, verify_inventory, write_inventory
 from software_factory.aca_sandbox_plan import TIERS, SandboxCostRates, build_aca_sandbox_plan, validate_aca_sandbox_plan
@@ -504,6 +509,16 @@ def build_parser() -> argparse.ArgumentParser:
     workforce_list.add_argument("--work-item", help="Filter by registered WorkItem ID")
     workforce_show = workforce_commands.add_parser("show", help="Show one persisted Workforce plan and its delegations")
     workforce_show.add_argument("--plan-id", required=True)
+    workforce_lifecycle = workforce_commands.add_parser("lifecycle", help="Show evidence-derived delegation lifecycle")
+    workforce_lifecycle.add_argument("--plan-id", required=True)
+    workforce_bind = workforce_commands.add_parser("bind-attempt", help="Bind an existing exact dispatch attempt to a Worker delegation")
+    workforce_bind.add_argument("--plan-id", required=True)
+    workforce_bind.add_argument("--delegation-id", required=True)
+    workforce_bind.add_argument("--attempt-id", required=True)
+    workforce_complete = workforce_commands.add_parser("complete-delegation", help="Record completion backed by trusted passing verification")
+    workforce_complete.add_argument("--plan-id", required=True)
+    workforce_complete.add_argument("--delegation-id", required=True)
+    workforce_complete.add_argument("--verification-id", required=True)
     workforce_dispatch = workforce_commands.add_parser("dispatch-contract", help="Prepare a validated dispatch contract without creating an attempt")
     workforce_dispatch.add_argument("--file", type=Path, required=True)
     return parser
@@ -546,6 +561,40 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.command == "workforce" and args.workforce_command == "show":
             print(json.dumps(get_workforce_plan(args.db, plan_id=args.plan_id), ensure_ascii=False, indent=2))
+            return 0
+
+        if args.command == "workforce" and args.workforce_command == "lifecycle":
+            print(json.dumps(
+                get_workforce_plan_lifecycle(args.db, plan_id=args.plan_id),
+                ensure_ascii=False,
+                indent=2,
+            ))
+            return 0
+
+        if args.command == "workforce" and args.workforce_command == "bind-attempt":
+            print(json.dumps(
+                bind_dispatch_attempt(
+                    args.db,
+                    plan_id=args.plan_id,
+                    delegation_id=args.delegation_id,
+                    attempt_id=args.attempt_id,
+                ),
+                ensure_ascii=False,
+                indent=2,
+            ))
+            return 0
+
+        if args.command == "workforce" and args.workforce_command == "complete-delegation":
+            print(json.dumps(
+                record_delegation_completion(
+                    args.db,
+                    plan_id=args.plan_id,
+                    delegation_id=args.delegation_id,
+                    verification_id=args.verification_id,
+                ),
+                ensure_ascii=False,
+                indent=2,
+            ))
             return 0
 
         if args.command == "workforce" and args.workforce_command == "dispatch-contract":
