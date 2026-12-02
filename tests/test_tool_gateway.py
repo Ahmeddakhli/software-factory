@@ -711,3 +711,37 @@ def test_execution_handoff_requires_the_current_lease_bearer(tmp_path):
     assert result["reason"] == "dispatch_lease_token_mismatch"
     assert runtime.calls == []
     assert list_capabilities(database, attempt_id=attempt["attempt_id"])[0]["status"] == "Issued"
+
+
+def test_runtime_exception_message_is_not_persisted_in_tool_audit(tmp_path):
+    database = tmp_path / "factory.sqlite3"
+    _item, attempt, lease = make_running_attempt(database)
+    issued = _issue_for_execution(database, attempt, lease, "filesystem.read", "src/routes.py")
+
+    class RaisingRuntime(FakeQualifiedToolRuntime):
+        def execute_tool(self, **kwargs):
+            self.calls.append(kwargs)
+            raise RuntimeError("secret workspace path and bearer-token-value")
+
+    runtime = RaisingRuntime()
+    with pytest.raises(RuntimeError, match="secret workspace path"):
+        execute_tool_call(
+            database,
+            runtime=runtime,
+            capability_token=issued["capability_token"],
+            attempt_id=attempt["attempt_id"],
+            worker_id="implementer-01",
+            lease_token=lease["lease_token"],
+            fencing_token=lease["fencing_token"],
+            operation="filesystem.read",
+            resource="src/routes.py",
+        )
+
+    with session(database) as connection:
+        event = connection.execute(
+            "SELECT event_type, payload_json FROM events WHERE aggregate_type = 'ToolExecution'"
+        ).fetchone()
+    assert event["event_type"] == "ToolExecutionFailed"
+    assert "RuntimeError" in event["payload_json"]
+    assert "secret workspace path" not in event["payload_json"]
+    assert "bearer-token-value" not in event["payload_json"]
