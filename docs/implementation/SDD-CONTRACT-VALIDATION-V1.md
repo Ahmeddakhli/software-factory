@@ -9,6 +9,7 @@ The first implementation slice provides strict, bounded validation for two decla
 
 - `specification`: versioned project/WorkItem scope, goals and non-goals, typed requirements, acceptance criteria, measurable success criteria, assumptions, dependencies, and unresolved questions.
 - `task_dag`: versioned task records bound to one specification and WorkItem, with requirement/acceptance traceability, executor role, risk, verification method, explicit dependencies, and a cycle-free dependency graph.
+- `technical_plan`: a specification-bound design with affected components, data changes, security controls, runtime/isolation requirements, model-egress and cost declarations, verification strategy, rollout/recovery, alternatives, and a non-approval policy-check state.
 
 The validator uses only the Python standard library. Unknown fields are rejected so an artifact cannot smuggle in undeclared control fields such as `status`, `dispatch`, `approval`, or arbitrary agent instructions.
 
@@ -55,8 +56,8 @@ Validation does not:
 - invoke a model, tool, shell, or project code;
 - execute verification or claim acceptance.
 
-The `parallelizable` field is descriptive planning metadata only. The existing Coordinator remains the sole dispatch authority. A valid artifact is not an authorization to execute it.
+The `parallelizable` field is descriptive planning metadata only. The existing Coordinator remains the sole dispatch authority. A valid artifact is not an authorization to execute it. A plan's `policy_check.status` cannot be `approved`; approval remains an authoritative Factory/owner workflow outside this artifact.
 
 ## Deferred contracts
 
-Technical Plan, Clarification/Decision Log, Analysis/Readiness Report, and Verification Evidence schemas are not implemented in this slice. They remain design targets and must not be represented as validated v1 artifacts until their own schemas and tests exist.
+Clarification/Decision Log, Analysis/Readiness Report, and Verification Evidence schemas are not implemented in this slice. They remain design targets and must not be represented as validated v1 artifacts until their own schemas and tests exist.
