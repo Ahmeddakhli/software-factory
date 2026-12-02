@@ -285,3 +285,15 @@ def test_agent_invocation_rejects_work_item_state_changed_after_plan_persistence
     with pytest.raises(WorkforceAgentInvocationError, match="state or version changed"):
         invoke(fixture)
     assert fixture["adapter"].calls == []
+
+
+
+def test_agent_cannot_use_context_built_for_a_more_privileged_role(tmp_path):
+    fixture = build_ready_delegation(tmp_path)
+    wrong_context = dict(fixture["context"])
+    wrong_context["role"] = "implementer"
+
+    with pytest.raises(WorkforceAgentInvocationError, match="role-filtered context"):
+        invoke(fixture, context=wrong_context)
+
+    assert fixture["adapter"].calls == []
