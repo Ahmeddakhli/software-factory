@@ -58,7 +58,7 @@ def invoke_workforce_agent(
     executor_qualification_verifier: Callable[[dict[str, Any]], bool],
     model_qualification_verifier: Callable[[dict[str, Any]], bool],
     adapter_qualification_verifier: Callable[[dict[str, Any]], bool],
-    estimated_cost_microusd: int = 0,
+    estimated_cost_microusd: int,
     broker: Any = None,
     remote_approval_id: str | None = None,
     timeout_seconds: int = 60,
