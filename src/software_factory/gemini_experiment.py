@@ -8,6 +8,8 @@ separate subsequent step; this module never executes generated code.
 from __future__ import annotations
 
 import hashlib
+import json
+import re
 from typing import Any
 
 from software_factory import service
@@ -160,7 +162,7 @@ def invoke_approved_gemini_and_stage_patch(
     context = _validated_context(context_result)
     if not isinstance(task, str) or not task.strip() or len(task) > 2000:
         raise GeminiExperimentError("task must contain 1-2000 characters")
-    if not isinstance(adapter, object) or getattr(adapter, "descriptor", None) != provider:
+    if not callable(getattr(adapter, "invoke", None)) or getattr(adapter, "descriptor", None) != provider:
         raise GeminiExperimentError("Gemini adapter and provider descriptor do not match")
     if (
         type(estimated_cost_microusd) is not int
@@ -282,19 +284,37 @@ def _validated_context(context_result: dict[str, Any]) -> dict[str, Any]:
     }.issubset(context_result):
         raise GeminiExperimentError("a complete Context Builder result is required")
     context = context_result["context"]
+    if not isinstance(context, dict):
+        raise GeminiExperimentError("context is outside the fixed demo project/source boundary")
+    work_item = context.get("work_item")
+    sources = context.get("sources")
     if (
         context_result["project_id"] != DEMO_PROJECT_ID
-        or not isinstance(context, dict)
         or context.get("schema_version") != 1
         or context.get("contains_source_code") is not True
         or context.get("data_classification") != "internal"
         or context_result["contains_source_code"] is not True
         or context_result["data_classification"] != "internal"
-        or context_result["work_item_id"] != context.get("work_item", {}).get("work_item_id")
-        or context.get("work_item", {}).get("project_id") != DEMO_PROJECT_ID
-        or len(context.get("sources", [])) != 1
-        or context["sources"][0].get("source_id") != DEMO_SOURCE_ID
-        or context["sources"][0].get("contains_source_code") is not True
+        or not isinstance(work_item, dict)
+        or context_result["work_item_id"] != work_item.get("work_item_id")
+        or work_item.get("project_id") != DEMO_PROJECT_ID
+        or not isinstance(sources, list)
+        or len(sources) != 1
+        or not isinstance(sources[0], dict)
+        or sources[0].get("source_id") != DEMO_SOURCE_ID
+        or sources[0].get("project_id", DEMO_PROJECT_ID) != DEMO_PROJECT_ID
+        or sources[0].get("contains_source_code") is not True
+        or sources[0].get("classification") != "internal"
+        or not isinstance(sources[0].get("content"), str)
+        or not isinstance(sources[0].get("digest"), str)
+        or hashlib.sha256(sources[0]["content"].encode("utf-8")).hexdigest() != sources[0]["digest"]
+        or not isinstance(context_result.get("context_digest"), str)
+        or not re.fullmatch(r"[0-9a-f]{64}", context_result["context_digest"])
+        or hashlib.sha256(json.dumps(
+            context, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+        ).encode("utf-8")).hexdigest() != context_result["context_digest"]
+        or type(context_result.get("budget_bytes_used")) is not int
+        or context_result["budget_bytes_used"] < 1
     ):
         raise GeminiExperimentError("context is outside the fixed demo project/source boundary")
     return context
