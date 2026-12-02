@@ -92,6 +92,7 @@ def test_worker_approval_is_pending_and_dispatch_requires_human_approval(tmp_pat
         database,
         work_item=item,
         patch_artifact_digest=digest,
+        artifact_store=store,
     )
 
     assert pending["requires_human_approval"] is True
@@ -164,6 +165,7 @@ def test_dispatch_runtime_failure_restores_source_and_blocks_work_item(tmp_path,
     result = run_approved_demo_dispatch(
         database,
         artifact_store=store,
+        work_item_id=item["work_item_id"],
         demo_mode_enabled=True,
         demo_root=root,
     )
