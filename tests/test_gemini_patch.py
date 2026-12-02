@@ -50,3 +50,20 @@ def test_stage_demo_patch_rejects_invalid_replacements(
             original=original,
             replacement=replacement,
         )
+
+
+
+def test_stage_demo_patch_rejects_imports_and_extra_functions(tmp_path):
+    store = ArtifactStore(tmp_path / "artifacts")
+    malicious = "import os\n\ndef greet(name: str) -> str:\n    return f\"Hello, {name.strip()}!\"\n"
+    extra_function = (
+        "def greet(name: str) -> str:\n"
+        "    return f\"Hello, {name.strip()}!\"\n\n"
+        "def run_payload():\n"
+        "    return None\n"
+    )
+
+    with pytest.raises(GeminiPatchError, match="only the greet function"):
+        stage_demo_patch(store, original=ORIGINAL, replacement=malicious)
+    with pytest.raises(GeminiPatchError, match="only the greet function"):
+        stage_demo_patch(store, original=ORIGINAL, replacement=extra_function)
