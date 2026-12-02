@@ -400,3 +400,91 @@ def verify_sdd_revision_chain(
         "errors": errors, "approval_performed": False,
         "dispatch_performed": False, "execution_performed": False,
     }
+
+
+def get_sdd_revision_review_status(
+    database_path: str | Path, *, revision_id: str,
+) -> dict[str, Any]:
+    """Return a read-only trust and approval summary for one immutable SDD revision."""
+    revision = get_sdd_revision(database_path, revision_id=revision_id)
+    with session(database_path) as connection:
+        rows = connection.execute(
+            """SELECT a.approval_id, a.status, a.version, a.subject_digest,
+                      a.expires_at, a.created_at, a.updated_at,
+                      rb.identity_kind AS reviewer_identity_kind,
+                      rb.subject_id AS reviewer_subject_id,
+                      rb.claims_digest AS reviewer_claims_digest,
+                      CASE WHEN rb.identity_kind = 'externally_attested'
+                                  AND author.subject_id IS NOT NULL
+                                  AND rb.subject_id <> author.subject_id
+                           THEN 1 ELSE 0 END AS independent_reviewer
+               FROM approvals a
+               JOIN sdd_revision_approval_bindings b ON b.approval_id = a.approval_id
+               LEFT JOIN sdd_revision_approval_reviewer_bindings rb
+                 ON rb.approval_id = a.approval_id
+                AND rb.decision_version = (
+                    SELECT MAX(history.decision_version)
+                    FROM sdd_revision_approval_reviewer_bindings history
+                    WHERE history.approval_id = a.approval_id
+                )
+               LEFT JOIN sdd_revision_principal_bindings author
+                 ON author.revision_id = b.revision_id
+               WHERE b.revision_id = ?
+               ORDER BY a.updated_at, a.created_at, a.approval_id""",
+            (revision_id,),
+        ).fetchall()
+
+    evidence_linked = (
+        revision["artifact_type"] != "verification_evidence"
+        or revision.get("evidence_binding_kind") == "explicit_revision_link"
+    )
+    approvals = []
+    for row in rows:
+        item = dict(row)
+        if item["reviewer_identity_kind"] is None and item["status"] in {
+            "Approved", "Denied", "Revoked",
+        }:
+            item["reviewer_identity_kind"] = "caller_asserted"
+        item["trusted_review"] = bool(item.pop("independent_reviewer")) and evidence_linked
+        approvals.append(item)
+
+    latest = approvals[-1] if approvals else None
+    if latest is None:
+        review_state = "unreviewed"
+    elif latest["status"] == "Pending":
+        review_state = "pending"
+    elif latest["status"] == "Approved":
+        review_state = "trusted_reviewed" if latest["trusted_review"] else "approved_untrusted"
+    elif latest["status"] == "Denied":
+        review_state = "denied"
+    elif latest["status"] == "Revoked":
+        review_state = "revoked"
+    else:
+        review_state = "expired"
+
+    return {
+        "revision_id": revision["revision_id"],
+        "project_id": revision["project_id"],
+        "work_item_id": revision["work_item_id"],
+        "artifact_type": revision["artifact_type"],
+        "artifact_id": revision["artifact_id"],
+        "artifact_digest": revision["artifact_digest"],
+        "actor_identity_kind": revision["actor_identity_kind"],
+        "author_subject_id": revision.get("identity_subject_id"),
+        "evidence_binding_kind": revision.get("evidence_binding_kind"),
+        "evidence_for_revision_id": revision.get("evidence_for_revision_id"),
+        "specification_digest": revision.get("specification_digest"),
+        "review_state": review_state,
+        "trusted_review": bool(latest and latest["trusted_review"]),
+        "reviewer_identity_kind": latest["reviewer_identity_kind"] if latest else None,
+        "reviewer_subject_id": latest["reviewer_subject_id"] if latest else None,
+        "approval_history": approvals,
+        "read_only": True,
+        "approval_performed": False,
+        "dispatch_performed": False,
+        "execution_performed": False,
+        "limitations": [
+            "Caller-asserted identities are not authenticated reviewer evidence.",
+            "A trusted review proves configured principal-attestation checks and revision binding, not that project code executed or runtime isolation was achieved.",
+        ],
+    }

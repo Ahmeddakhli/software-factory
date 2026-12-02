@@ -37,7 +37,7 @@ from software_factory.sdd_contracts import validate_sdd_artifact
 from software_factory.sdd_preview import preview_sdd_bundle
 from software_factory.sdd_revision_registry import (
     register_sdd_revision, list_sdd_revisions, get_sdd_revision,
-    verify_sdd_revision_chain,
+    verify_sdd_revision_chain, get_sdd_revision_review_status,
 )
 from software_factory.aca_sandbox_plan import TIERS, SandboxCostRates, build_aca_sandbox_plan, validate_aca_sandbox_plan
 from software_factory.aca_sandbox_canary import (
@@ -466,6 +466,12 @@ def build_parser() -> argparse.ArgumentParser:
     sdd_verify.add_argument("--work-item-id", required=True)
     sdd_verify.add_argument("--artifact-type", required=True)
     sdd_verify.add_argument("--artifact-id", required=True)
+
+    sdd_review_status = sdd_commands.add_parser(
+        "review-status",
+        help="Inspect author identity, evidence binding, and reviewer trust for one revision",
+    )
+    sdd_review_status.add_argument("--revision-id", required=True)
 
     model = commands.add_parser("model", help="Inspect or select a model route without invoking a provider")
     model_commands = model.add_subparsers(dest="model_command", required=True)
@@ -1181,6 +1187,13 @@ def main(argv: list[str] | None = None) -> int:
             )
             print(json.dumps(result, ensure_ascii=False, indent=2))
             return 0 if result["valid"] else 1
+
+        if args.command == "sdd" and args.sdd_command == "review-status":
+            result = get_sdd_revision_review_status(
+                args.db, revision_id=args.revision_id,
+            )
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+            return 0
 
         if args.command == "sdd" and args.sdd_command == "validate":
             artifact = _load_json_object(args.artifact_file)
