@@ -428,8 +428,7 @@ _MIGRATIONS = {
     CREATE TRIGGER workforce_delegation_events_no_delete
     BEFORE DELETE ON workforce_delegation_events
     BEGIN SELECT RAISE(ABORT, 'workforce delegation events are append-only'); END;
-    """
-
+    """,
     11: """
     CREATE TABLE sdd_artifact_revisions (
         revision_id TEXT PRIMARY KEY,
