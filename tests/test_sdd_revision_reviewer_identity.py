@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import sqlite3
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -312,14 +313,35 @@ def test_reviewer_binding_is_append_only_and_decision_event_is_atomic(tmp_path, 
         reviewer_attestation=reviewer_assertion,
         reviewer_gate=reviewer_gate,
     )
+    revoke_gate, revoke_assertion = _identity(
+        tmp_path, name="reviewer-revoke", subject="reviewer-3", role="reviewer",
+    )
+    service.decide_approval(
+        database,
+        approval_id=approval["approval_id"],
+        decision="Revoked",
+        expected_version=1,
+        reviewer_id="reviewer-3",
+        reviewer_attestation=revoke_assertion,
+        reviewer_gate=revoke_gate,
+    )
     with connect(database) as connection:
-        with pytest.raises(Exception, match="append-only"):
+        history = connection.execute(
+            """SELECT decision_version, decision_status
+               FROM sdd_revision_approval_reviewer_bindings
+               WHERE approval_id = ? ORDER BY decision_version""",
+            (approval["approval_id"],),
+        ).fetchall()
+        assert [(row["decision_version"], row["decision_status"]) for row in history] == [
+            (1, "Approved"), (2, "Revoked"),
+        ]
+        with pytest.raises(sqlite3.IntegrityError, match="append-only"):
             connection.execute(
                 """UPDATE sdd_revision_approval_reviewer_bindings
                    SET artifact_digest = ? WHERE approval_id = ?""",
                 ("0" * 64, approval["approval_id"]),
             )
-        with pytest.raises(Exception, match="append-only"):
+        with pytest.raises(sqlite3.IntegrityError, match="append-only"):
             connection.execute(
                 "DELETE FROM sdd_revision_approval_reviewer_bindings WHERE approval_id = ?",
                 (approval["approval_id"],),
