@@ -127,7 +127,7 @@ _MAX_AUTONOMY_BY_RISK = {
 _INDEPENDENCE_CONFLICTS = {
     frozenset(("developer", "qa_engineer")),\n    frozenset(("developer", "code_reviewer")),
     frozenset(("developer", "security_reviewer")),
-    frozenset(("architect", "security_reviewer")),
+    frozenset(("architect", "security_reviewer")),\n    frozenset(("architect", "code_reviewer")),\n    frozenset(("qa_engineer", "code_reviewer")),\n    frozenset(("security_reviewer", "code_reviewer")),
 }
 
 
