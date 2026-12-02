@@ -7,7 +7,7 @@ import pytest
 
 from software_factory import service
 from software_factory.db import connect
-from software_factory.sdd_contracts import (
+from test_sdd_verification_evidence import (
     analysis_report,
     evidence,
     specification,
