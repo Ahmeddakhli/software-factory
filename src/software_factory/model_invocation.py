@@ -8,8 +8,11 @@ and adapter digest passed an injected trusted qualification verifier.
 from __future__ import annotations
 
 import hashlib
+import inspect
 import json
+import os
 import re
+import stat
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
@@ -34,6 +37,39 @@ class ModelInvocationError(RuntimeError):
     """Raised when an authorized provider invocation cannot be completed safely."""
 
 
+def compute_adapter_source_digest(adapter_or_class: Any) -> str:
+    """Hash the Python source module that defines a provider adapter."""
+    adapter_class = adapter_or_class if inspect.isclass(adapter_or_class) else type(adapter_or_class)
+    try:
+        source_name = inspect.getsourcefile(adapter_class)
+    except (TypeError, OSError):
+        source_name = None
+    if not isinstance(source_name, str) or not source_name:
+        raise ValueError("provider adapter must have an inspectable Python source file")
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        descriptor = os.open(source_name, flags)
+    except OSError as error:
+        raise ValueError("provider adapter source file could not be opened safely") from error
+    try:
+        metadata = os.fstat(descriptor)
+        if not stat.S_ISREG(metadata.st_mode) or metadata.st_size > 4 * 1024 * 1024:
+            raise ValueError("provider adapter source must be a regular file no larger than 4 MiB")
+        digest = hashlib.sha256()
+        total = 0
+        while True:
+            chunk = os.read(descriptor, 64 * 1024)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > 4 * 1024 * 1024:
+                raise ValueError("provider adapter source exceeds the 4 MiB digest limit")
+            digest.update(chunk)
+        return digest.hexdigest()
+    finally:
+        os.close(descriptor)
+
+
 @dataclass(frozen=True)
 class QualifiedProviderBinding:
     adapter: ModelProviderAdapter
@@ -44,6 +80,8 @@ class QualifiedProviderBinding:
             raise ValueError("adapter_digest must be a lowercase SHA-256 digest")
         if not callable(getattr(self.adapter, "invoke", None)):
             raise ValueError("provider adapter must implement invoke(request)")
+        if compute_adapter_source_digest(self.adapter) != self.adapter_digest:
+            raise ValueError("adapter_digest does not match the loaded provider adapter source")
 
 
 ProviderAdapterVerifier = Callable[[dict[str, Any]], bool]
@@ -94,6 +132,10 @@ def invoke_resource_aware_model(
         if binding.adapter.descriptor != candidate.provider:
             raise ModelInvocationError(
                 f"provider adapter descriptor mismatch for {candidate.provider.provider_id}"
+            )
+        if compute_adapter_source_digest(binding.adapter) != binding.adapter_digest:
+            raise ModelInvocationError(
+                f"provider adapter source changed after binding for {candidate.provider.provider_id}"
             )
         claim = {
             "provider_id": candidate.provider.provider_id,
