@@ -17,6 +17,7 @@ from typing import Any
 from software_factory.db import session
 from software_factory.sdd_contracts import validate_sdd_artifact
 from software_factory.service import _append_event, _now
+from software_factory.principal_attestation import TrustedPrincipalAttestationGate
 
 _MAX_CONTENT_BYTES = 256 * 1024
 _MAX_PROVENANCE_BYTES = 8 * 1024
@@ -80,6 +81,8 @@ def register_sdd_revision(
     decision_log: Mapping[str, Any] | None = None,
     analysis_report: Mapping[str, Any] | None = None,
     workforce_plan: Mapping[str, Any] | None = None,
+    principal_attestation: Mapping[str, Any] | None = None,
+    principal_gate: TrustedPrincipalAttestationGate | None = None,
 ) -> dict[str, Any]:
     """Validate and append one immutable revision against the current WorkItem version."""
     if not isinstance(artifact, Mapping):
@@ -102,6 +105,14 @@ def register_sdd_revision(
     actor_id = _bounded_text(actor_id, "actor_id", 128)
     actor_role = _bounded_text(actor_role, "actor_role", 64)
     provenance_value = _provenance(provenance)
+    if (principal_attestation is None) != (principal_gate is None):
+        raise SDDRevisionError('principal_attestation and principal_gate must be supplied together')
+    verified_principal = None
+    if principal_attestation is not None:
+        try:
+            verified_principal = principal_gate.verify(dict(principal_attestation), expected_subject_id=actor_id, required_role=actor_role)
+        except (TypeError, ValueError) as error:
+            raise SDDRevisionError(f'revision author identity verification failed: {error}') from error
     content_json = _canonical(normalized)
     if len(content_json.encode("utf-8")) > _MAX_CONTENT_BYTES:
         raise SDDRevisionError("artifact exceeds the 256 KiB revision limit")
