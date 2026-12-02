@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator
 
-SCHEMA_VERSION = 10
+SCHEMA_VERSION = 11
 
 _MIGRATIONS = {
     1: """
@@ -428,7 +428,45 @@ _MIGRATIONS = {
     CREATE TRIGGER workforce_delegation_events_no_delete
     BEFORE DELETE ON workforce_delegation_events
     BEGIN SELECT RAISE(ABORT, 'workforce delegation events are append-only'); END;
-    """
+    """,
+    11: """
+    CREATE TABLE sdd_artifact_revisions (
+        revision_id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL REFERENCES projects(project_id),
+        work_item_id TEXT NOT NULL REFERENCES work_items(work_item_id),
+        work_item_version INTEGER NOT NULL CHECK (work_item_version >= 0),
+        artifact_type TEXT NOT NULL CHECK (artifact_type IN (
+            'specification', 'technical_plan', 'task_dag', 'decision_log',
+            'analysis_report', 'verification_evidence', 'workforce_binding'
+        )),
+        artifact_id TEXT NOT NULL,
+        schema_version INTEGER NOT NULL CHECK (schema_version > 0),
+        revision_number INTEGER NOT NULL CHECK (revision_number > 0),
+        artifact_digest TEXT NOT NULL CHECK (length(artifact_digest) = 64),
+        previous_revision_digest TEXT CHECK (
+            previous_revision_digest IS NULL OR length(previous_revision_digest) = 64
+        ),
+        content_json TEXT NOT NULL,
+        provenance_json TEXT NOT NULL,
+        actor_id TEXT NOT NULL,
+        actor_role TEXT NOT NULL,
+        actor_identity_kind TEXT NOT NULL DEFAULT 'caller_asserted'
+            CHECK (actor_identity_kind = 'caller_asserted'),
+        created_at TEXT NOT NULL,
+        UNIQUE (work_item_id, artifact_type, artifact_id, revision_number),
+        UNIQUE (work_item_id, artifact_type, artifact_id, artifact_digest)
+    );
+    CREATE INDEX idx_sdd_revisions_artifact_chain
+        ON sdd_artifact_revisions(work_item_id, artifact_type, artifact_id, revision_number);
+    CREATE INDEX idx_sdd_revisions_project
+        ON sdd_artifact_revisions(project_id, created_at, revision_id);
+    CREATE TRIGGER sdd_artifact_revisions_no_update
+    BEFORE UPDATE ON sdd_artifact_revisions
+    BEGIN SELECT RAISE(ABORT, 'SDD artifact revisions are append-only'); END;
+    CREATE TRIGGER sdd_artifact_revisions_no_delete
+    BEFORE DELETE ON sdd_artifact_revisions
+    BEGIN SELECT RAISE(ABORT, 'SDD artifact revisions are append-only'); END;
+    """,
 }
 
 

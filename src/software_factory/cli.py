@@ -35,6 +35,10 @@ from software_factory.spec_kit_preview import preview_spec_kit_feature
 from software_factory.spec_kit_mapping import validate_spec_kit_mapping
 from software_factory.sdd_contracts import validate_sdd_artifact
 from software_factory.sdd_preview import preview_sdd_bundle
+from software_factory.sdd_revision_registry import (
+    register_sdd_revision, list_sdd_revisions, get_sdd_revision,
+    verify_sdd_revision_chain,
+)
 from software_factory.aca_sandbox_plan import TIERS, SandboxCostRates, build_aca_sandbox_plan, validate_aca_sandbox_plan
 from software_factory.aca_sandbox_canary import (
     AcaSandboxGACanary,
@@ -435,6 +439,28 @@ def build_parser() -> argparse.ArgumentParser:
     sdd_preview.add_argument("--decision-log-file", type=Path)
     sdd_preview.add_argument("--verification-evidence-file", type=Path)
     sdd_preview.add_argument("--workforce-binding-file", type=Path)
+
+    sdd_register = sdd_commands.add_parser("register-revision", help="Validate and append an immutable SDD artifact revision")
+    sdd_register.add_argument("--artifact-file", type=Path, required=True)
+    sdd_register.add_argument("--actor-id", required=True)
+    sdd_register.add_argument("--actor-role", required=True)
+    sdd_register.add_argument("--provenance-file", type=Path)
+    sdd_register.add_argument("--specification-file", type=Path)
+    sdd_register.add_argument("--technical-plan-file", type=Path)
+    sdd_register.add_argument("--task-dag-file", type=Path)
+    sdd_register.add_argument("--decision-log-file", type=Path)
+    sdd_register.add_argument("--analysis-report-file", type=Path)
+    sdd_register.add_argument("--workforce-plan-file", type=Path)
+
+    sdd_list = sdd_commands.add_parser("list-revisions", help="List SDD revision metadata without artifact contents")
+    sdd_list.add_argument("--work-item-id", required=True)
+    sdd_list.add_argument("--artifact-type")
+    sdd_list.add_argument("--artifact-id")
+
+    sdd_verify = sdd_commands.add_parser("verify-revisions", help="Verify an SDD artifact's digest chain")
+    sdd_verify.add_argument("--work-item-id", required=True)
+    sdd_verify.add_argument("--artifact-type", required=True)
+    sdd_verify.add_argument("--artifact-id", required=True)
 
     model = commands.add_parser("model", help="Inspect or select a model route without invoking a provider")
     model_commands = model.add_subparsers(dest="model_command", required=True)
@@ -1096,6 +1122,58 @@ def main(argv: list[str] | None = None) -> int:
             )
             print(json.dumps(result, ensure_ascii=False, indent=2))
             return 0
+
+        if args.command == "sdd" and args.sdd_command == "register-revision":
+            result = register_sdd_revision(
+                args.db, _load_json_object(args.artifact_file),
+                actor_id=args.actor_id, actor_role=args.actor_role,
+                provenance=(
+                    _load_json_object(args.provenance_file)
+                    if args.provenance_file is not None else None
+                ),
+                specification=(
+                    _load_json_object(args.specification_file)
+                    if args.specification_file is not None else None
+                ),
+                technical_plan=(
+                    _load_json_object(args.technical_plan_file)
+                    if args.technical_plan_file is not None else None
+                ),
+                task_dag=(
+                    _load_json_object(args.task_dag_file)
+                    if args.task_dag_file is not None else None
+                ),
+                decision_log=(
+                    _load_json_object(args.decision_log_file)
+                    if args.decision_log_file is not None else None
+                ),
+                analysis_report=(
+                    _load_json_object(args.analysis_report_file)
+                    if args.analysis_report_file is not None else None
+                ),
+                workforce_plan=(
+                    _load_json_object(args.workforce_plan_file)
+                    if args.workforce_plan_file is not None else None
+                ),
+            )
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+            return 0
+
+        if args.command == "sdd" and args.sdd_command == "list-revisions":
+            result = list_sdd_revisions(
+                args.db, work_item_id=args.work_item_id,
+                artifact_type=args.artifact_type, artifact_id=args.artifact_id,
+            )
+            print(json.dumps({"revisions": result}, ensure_ascii=False, indent=2))
+            return 0
+
+        if args.command == "sdd" and args.sdd_command == "verify-revisions":
+            result = verify_sdd_revision_chain(
+                args.db, work_item_id=args.work_item_id,
+                artifact_type=args.artifact_type, artifact_id=args.artifact_id,
+            )
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+            return 0 if result["valid"] else 1
 
         if args.command == "sdd" and args.sdd_command == "validate":
             artifact = _load_json_object(args.artifact_file)
