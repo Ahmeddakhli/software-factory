@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-import re
 from typing import Any, Mapping
 
 from software_factory.sdd_preview import preview_sdd_bundle
+from software_factory.sdd_contracts import validate_specification, validate_task_dag
 from software_factory.spec_kit_preview import preview_spec_kit_feature
 
 
@@ -53,9 +53,11 @@ def validate_spec_kit_mapping(
         if entry["path"] != source_file["path"] or entry["sha256"] != source_file["sha256"]:
             raise SpecKitMappingError(f"source digest does not match current Spec Kit file: {name}")
 
-    spec = _object(data["specification"], "specification")
+    spec = validate_specification(_object(data["specification"], "specification"))
     plan = _object(data["technical_plan"], "technical_plan")
-    dag = _object(data["task_dag"], "task_dag")
+    dag = validate_task_dag(
+        _object(data["task_dag"], "task_dag"), specification=spec
+    )
     analysis = _object(data["analysis_report"], "analysis_report")
     decision_log = _optional_object(data["decision_log"], "decision_log")
     evidence = _optional_object(data["verification_evidence"], "verification_evidence")
