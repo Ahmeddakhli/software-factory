@@ -102,7 +102,8 @@ def test_qualified_candidates_are_assigned_by_role_and_reviewer_is_independent()
         "code_reviewer": "reviewer-1",
     }
     assert plan["team_fully_staffed"] is True
-    assert plan["execution_ready"] is False\n    assert plan["staffing_complete"] is True
+    assert plan["execution_ready"] is False
+    assert plan["staffing_complete"] is True
     assert plan["execution_enabled"] is False
 
 
@@ -169,7 +170,8 @@ def test_executor_cannot_be_reused_for_architect_and_security_review():
 
     assigned = {entry["role_id"]: entry["executor_id"] for entry in plan["assignments"]}
     assert assigned["architect"] == "architect-security"
-    assert assigned["security_reviewer"] is None\n    assert assigned["code_reviewer"] is None
+    assert assigned["security_reviewer"] is None
+    assert assigned["code_reviewer"] is None
 
 
 def test_candidate_order_does_not_change_plan_digest():
