@@ -31,6 +31,7 @@ from software_factory.workforce_lifecycle import (
 from software_factory.context import build_context, context_builder_status
 from software_factory.skills import skill_status, verify_inventory, write_inventory
 from software_factory.spec_kit import inventory_scaffold, verify_inventory as verify_spec_kit_inventory
+from software_factory.spec_kit_preview import preview_spec_kit_feature
 from software_factory.sdd_contracts import validate_sdd_artifact
 from software_factory.sdd_preview import preview_sdd_bundle
 from software_factory.aca_sandbox_plan import TIERS, SandboxCostRates, build_aca_sandbox_plan, validate_aca_sandbox_plan
