@@ -131,10 +131,7 @@ class ExperimentalGeminiDemoRuntime:
             raise ValueError("staged replacement exceeds the size limit")
         if hashlib.sha256(replacement_bytes).hexdigest() != patch["replacement_sha256"]:
             raise ValueError("staged replacement digest mismatch")
-        try:
-            ast.parse(replacement)
-        except SyntaxError:
-            raise ValueError("staged replacement is not valid Python syntax") from None
+        _validate_demo_greet_source(replacement)
 
         target = self.demo_root / TARGET_RELATIVE
         parent = target.parent
@@ -214,3 +211,63 @@ def _bounded_text(value: str | bytes | None) -> str:
     if not isinstance(value, str):
         return ""
     return value[-MAX_OUTPUT_BYTES:]
+
+
+
+def _validate_demo_greet_source(source: str) -> None:
+    """Reject imports, extra code, and any edit beyond the fixed greeting change."""
+    try:
+        module = ast.parse(source)
+    except SyntaxError:
+        raise ValueError("staged replacement is not valid Python syntax") from None
+
+    body = list(module.body)
+    if body and isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant) and isinstance(body[0].value.value, str):
+        body.pop(0)
+    if len(body) != 1 or not isinstance(body[0], ast.FunctionDef):
+        raise ValueError("staged replacement must contain only the greet function")
+    function = body[0]
+    args = function.args
+    if (
+        function.name != "greet"
+        or function.decorator_list
+        or function.type_comment is not None
+        or args.posonlyargs
+        or len(args.args) != 1
+        or args.args[0].arg != "name"
+        or not isinstance(args.args[0].annotation, ast.Name)
+        or args.args[0].annotation.id != "str"
+        or args.vararg is not None
+        or args.kwonlyargs
+        or args.kw_defaults
+        or args.kwarg is not None
+        or args.defaults
+        or not isinstance(function.returns, ast.Name)
+        or function.returns.id != "str"
+    ):
+        raise ValueError("staged replacement changes the fixed greet function signature")
+
+    statements = list(function.body)
+    if statements and isinstance(statements[0], ast.Expr) and isinstance(statements[0].value, ast.Constant) and isinstance(statements[0].value.value, str):
+        statements.pop(0)
+    if len(statements) != 1 or not isinstance(statements[0], ast.Return):
+        raise ValueError("greet must contain only its fixed return expression")
+    value = statements[0].value
+    if not isinstance(value, ast.JoinedStr) or len(value.values) != 3:
+        raise ValueError("greet must return the fixed greeting format")
+    prefix, formatted, suffix = value.values
+    if (
+        not isinstance(prefix, ast.Constant) or prefix.value != "Hello, "
+        or not isinstance(formatted, ast.FormattedValue)
+        or formatted.conversion != -1
+        or formatted.format_spec is not None
+        or not isinstance(formatted.value, ast.Call)
+        or formatted.value.args
+        or formatted.value.keywords
+        or not isinstance(formatted.value.func, ast.Attribute)
+        or formatted.value.func.attr != "strip"
+        or not isinstance(formatted.value.func.value, ast.Name)
+        or formatted.value.func.value.id != "name"
+        or not isinstance(suffix, ast.Constant) or suffix.value != "!"
+    ):
+        raise ValueError("greet must return Hello, name.strip(), with the fixed format")
