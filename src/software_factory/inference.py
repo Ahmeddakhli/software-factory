@@ -388,5 +388,6 @@ def resource_aware_status() -> dict[str, Any]:
         "privacy": "task_and_provider_classification_enforced",
         "remote_fallback": "exact_per_attempt_egress_approval",
         "automatic_remote_fallback": False,
-        "provider_invocation": "disabled",
+        "invocation_gateway": "qualified_adapter_contract_available",
+        "provider_invocation": "disabled_until_qualified_provider_adapter",
     }
