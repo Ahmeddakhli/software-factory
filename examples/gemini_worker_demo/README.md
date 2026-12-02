@@ -13,7 +13,7 @@ tracked file, command-line argument, or chat message. Rebuild/restart the
 Codespace after adding the secret.
 
 Optionally set `GEMINI_MODEL` to a model available to the API key. The default
-is `gemini-2.5-flash`.
+is `gemini-3.5-flash-lite`.
 
 ## Run
 
