@@ -28,7 +28,7 @@ def validate_spec_kit_mapping(
         "analysis_report", "decision_log", "verification_evidence",
         "workforce_binding",
     }, "mapping")
-    if data["schema_version"] != 1 or data["artifact_type"] != "spec_kit_mapping":
+    if type(data["schema_version"]) is not int or data["schema_version"] != 1 or data["artifact_type"] != "spec_kit_mapping":
         raise SpecKitMappingError("unsupported Spec Kit mapping schema")
     _text(data["artifact_id"], "artifact_id", 256)
 
@@ -139,7 +139,7 @@ def _validate_source_mappings(
         record = _object(item, where)
         _exact_keys(record, {"source_kind", "source_id", "factory_kind", "factory_id"}, where)
         source_kind = record["source_kind"]
-        if source_kind not in source_sets:
+        if not isinstance(source_kind, str) or source_kind not in source_sets:
             raise SpecKitMappingError(f"{where}.source_kind is unsupported")
         _text(record["source_id"], f"{where}.source_id", 128)
         _text(record["factory_id"], f"{where}.factory_id", 128)
