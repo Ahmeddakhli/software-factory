@@ -1,4 +1,7 @@
 import hashlib
+from pathlib import Path
+import subprocess
+import sys
 
 import pytest
 
@@ -249,3 +252,24 @@ def test_cost_cap_and_provider_terms_fail_closed_before_approval(tmp_path):
             cost_cap_microusd=1000,
         )
     assert service.list_projects(database)[0]["project_id"] == DEMO_PROJECT_ID
+
+
+
+def test_factory_runner_help_is_available_without_api_secrets():
+    runner = (
+        Path(__file__).resolve().parents[1]
+        / "examples"
+        / "gemini_worker_demo"
+        / "run_factory_experiment.py"
+    )
+    result = subprocess.run(
+        [sys.executable, str(runner), "--help"],
+        capture_output=True,
+        text=True,
+        timeout=10,
+        check=False,
+    )
+
+    assert result.returncode == 0
+    assert "--estimated-cost-microusd" in result.stdout
+    assert "--enable-unisolated-demo" in result.stdout
