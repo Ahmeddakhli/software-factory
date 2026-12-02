@@ -30,6 +30,7 @@ from software_factory.workforce_lifecycle import (
 )
 from software_factory.context import build_context, context_builder_status
 from software_factory.skills import skill_status, verify_inventory, write_inventory
+from software_factory.spec_kit import inventory_scaffold, verify_inventory as verify_spec_kit_inventory
 from software_factory.aca_sandbox_plan import TIERS, SandboxCostRates, build_aca_sandbox_plan, validate_aca_sandbox_plan
 from software_factory.aca_sandbox_canary import (
     AcaSandboxGACanary,
@@ -392,6 +393,15 @@ def build_parser() -> argparse.ArgumentParser:
     skill_verify.add_argument("--root", type=Path, required=True)
     skill_verify.add_argument("--manifest", type=Path, required=True)
     skill_commands.add_parser("status", help="Show skill trust and execution defaults")
+
+    spec_kit = commands.add_parser("spec-kit", help="Inventory pinned Spec Kit scaffolds without executing them")
+    spec_kit_commands = spec_kit.add_subparsers(dest="spec_kit_command", required=True)
+    spec_kit_inventory = spec_kit_commands.add_parser("inventory", help="Create a read-only, digest-pinned scaffold inventory")
+    spec_kit_inventory.add_argument("--root", type=Path, required=True)
+    spec_kit_inventory.add_argument("--output", type=Path, required=True)
+    spec_kit_verify = spec_kit_commands.add_parser("verify", help="Verify a scaffold against a prior inventory")
+    spec_kit_verify.add_argument("--root", type=Path, required=True)
+    spec_kit_verify.add_argument("--manifest", type=Path, required=True)
 
     model = commands.add_parser("model", help="Inspect or select a model route without invoking a provider")
     model_commands = model.add_subparsers(dest="model_command", required=True)
@@ -986,6 +996,27 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "skill" and args.skill_command == "status":
             print(json.dumps(skill_status(), ensure_ascii=False, indent=2))
             return 0
+
+        if args.command == "spec-kit" and args.spec_kit_command == "inventory":
+            root = _resolve_cli_file_path(args.root)
+            output = _prepare_new_cli_output_path(args.output)
+            result = inventory_scaffold(root)
+            _write_new_json_file(output, result)
+            print(json.dumps({
+                "inventory_file": str(output),
+                "file_count": result["file_count"],
+                "total_bytes": result["total_bytes"],
+                "adoption": result["adoption"],
+                "execution_performed": result["execution_performed"],
+            }, ensure_ascii=False, indent=2))
+            return 0
+
+        if args.command == "spec-kit" and args.spec_kit_command == "verify":
+            root = _resolve_cli_file_path(args.root)
+            manifest = _load_json_object(args.manifest, max_bytes=2 * 1024 * 1024)
+            result = verify_spec_kit_inventory(root, manifest)
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+            return 0 if result["valid"] else 1
 
         if args.command == "model" and args.model_command == "route":
             with args.request_file.open("r", encoding="utf-8") as stream:
