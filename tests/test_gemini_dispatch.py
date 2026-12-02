@@ -125,6 +125,7 @@ def test_dispatch_uses_factory_coordinator_and_leaves_work_item_in_review(tmp_pa
     result = run_approved_demo_dispatch(
         database,
         artifact_store=store,
+        work_item_id=item["work_item_id"],
         demo_mode_enabled=True,
         demo_root=root,
     )
@@ -177,6 +178,7 @@ def test_dispatch_runtime_requires_explicit_demo_mode(tmp_path):
         run_approved_demo_dispatch(
             database,
             artifact_store=store,
+            work_item_id=item["work_item_id"],
             demo_mode_enabled=False,
             demo_root=tmp_path,
         )
@@ -185,6 +187,12 @@ def test_dispatch_runtime_requires_explicit_demo_mode(tmp_path):
         database, attempt_id=attempt["attempt_id"]
     )
     assert stored["status"] == "Created"
+    with service.session(database) as connection:
+        work_item = connection.execute(
+            "SELECT status FROM work_items WHERE work_item_id = ?",
+            (item["work_item_id"],),
+        ).fetchone()
+    assert work_item["status"] == "Ready"
     assert service.list_approvals(
         database, work_item_id=item["work_item_id"]
     )[0]["status"] == "Consumed"
