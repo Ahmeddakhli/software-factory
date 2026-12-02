@@ -55,13 +55,12 @@ def validate_specification(value: Mapping[str, Any]) -> dict[str, Any]:
             raise SDDContractError(f"duplicate requirement id: {item['id']}")
         requirement_ids.add(item["id"])
         _text(item["statement"], f"{where}.statement", _MAX_TEXT)
-        if item["kind"] not in _REQUIREMENT_KINDS:
-            raise SDDContractError(f"{where}.kind is unsupported")
-        if item["priority"] not in _PRIORITIES:
-            raise SDDContractError(f"{where}.priority is unsupported")
+        _enum(item["kind"], _REQUIREMENT_KINDS, f"{where}.kind")
+        _enum(item["priority"], _PRIORITIES, f"{where}.priority")
 
     criteria = _records(data["acceptance_criteria"], "acceptance_criteria", minimum=1)
     criterion_ids: set[str] = set()
+    criterion_requirements: dict[str, set[str]] = {}
     covered_requirements: set[str] = set()
     for index, item in enumerate(criteria):
         where = f"acceptance_criteria[{index}]"
@@ -71,6 +70,7 @@ def validate_specification(value: Mapping[str, Any]) -> dict[str, Any]:
             raise SDDContractError(f"duplicate acceptance criterion id: {item['id']}")
         criterion_ids.add(item["id"])
         refs = _reference_list(item["requirement_ids"], f"{where}.requirement_ids", requirement_ids)
+        criterion_requirements[item["id"]] = refs
         covered_requirements.update(refs)
         for field in ("given", "when", "then", "verification_method"):
             _text(item[field], f"{where}.{field}", _MAX_TEXT)
@@ -129,16 +129,20 @@ def validate_task_dag(
         _text(item["title"], f"{where}.title", 256)
         _text(item["outcome"], f"{where}.outcome", _MAX_TEXT)
         req_refs = _reference_list(item["requirement_ids"], f"{where}.requirement_ids", requirement_ids, allow_empty=True)
-        _reference_list(item["acceptance_criteria_ids"], f"{where}.acceptance_criteria_ids", criterion_ids, allow_empty=True)
+        ac_refs = _reference_list(item["acceptance_criteria_ids"], f"{where}.acceptance_criteria_ids", criterion_ids, allow_empty=True)
         rationale = item["technical_enabler_rationale"]
         if not req_refs:
+            if ac_refs:
+                raise SDDContractError(f"{where}.acceptance_criteria_ids must be empty for an unlinked technical enabler")
             _text(rationale, f"{where}.technical_enabler_rationale", _MAX_TEXT)
         elif rationale is not None:
             _text(rationale, f"{where}.technical_enabler_rationale", _MAX_TEXT, allow_empty=True)
-        if item["executor_role"] not in _EXECUTOR_ROLES:
-            raise SDDContractError(f"{where}.executor_role is unsupported")
-        if item["risk_level"] not in _RISK_LEVELS:
-            raise SDDContractError(f"{where}.risk_level is unsupported")
+        _enum(item["executor_role"], _EXECUTOR_ROLES, f"{where}.executor_role")
+        _enum(item["risk_level"], _RISK_LEVELS, f"{where}.risk_level")
+        if req_refs:
+            linked_requirements = set().union(*(criterion_requirements[criterion_id] for criterion_id in ac_refs))
+            if not req_refs <= linked_requirements:
+                raise SDDContractError(f"{where}.acceptance_criteria_ids do not cover its requirement_ids")
         _text(item["verification_method"], f"{where}.verification_method", _MAX_TEXT)
         if type(item["parallelizable"]) is not bool:
             raise SDDContractError(f"{where}.parallelizable must be a boolean")
@@ -199,6 +203,11 @@ def _header(data: dict[str, Any], kind: str) -> None:
             _artifact_id(data[field], field)
     if kind == "task_dag":
         _artifact_id(data["specification_id"], "specification_id")
+
+
+def _enum(value: Any, allowed: set[str], where: str) -> None:
+    if not isinstance(value, str) or value not in allowed:
+        raise SDDContractError(f"{where} is unsupported")
 
 
 def _artifact_id(value: Any, where: str) -> None:
