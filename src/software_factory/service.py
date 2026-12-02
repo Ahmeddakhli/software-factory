@@ -479,9 +479,12 @@ def decide_approval(
         connection.execute("BEGIN IMMEDIATE")
         row = connection.execute(
             """
-            SELECT approval_id, work_item_id, action, subject_digest,
-                   scope_json, status, expires_at, version
-            FROM approvals WHERE approval_id = ?
+            SELECT a.approval_id, a.work_item_id, a.action, a.subject_digest,
+                   a.scope_json, a.status, a.expires_at, a.version,
+                   b.revision_id
+            FROM approvals a
+            LEFT JOIN sdd_revision_approval_bindings b ON b.approval_id = a.approval_id
+            WHERE a.approval_id = ?
             """,
             (approval_id,),
         ).fetchone()
@@ -533,6 +536,8 @@ def decide_approval(
                 "action": row["action"],
                 "status": status,
                 "version": next_version,
+                "revision_id": row["revision_id"],
+                "subject_digest": row["subject_digest"] if row["revision_id"] else None,
             },
             created_at=now,
         )
@@ -630,11 +635,13 @@ def list_approvals(
     with session(database_path) as connection:
         rows = connection.execute(
             """
-            SELECT approval_id, work_item_id, action, subject_digest,
-                   scope_json, status, expires_at, created_at, updated_at, version
-            FROM approvals
-            WHERE work_item_id = ?
-            ORDER BY created_at, approval_id
+            SELECT a.approval_id, a.work_item_id, a.action, a.subject_digest,
+                   a.scope_json, a.status, a.expires_at, a.created_at, a.updated_at,
+                   a.version, b.revision_id
+            FROM approvals a
+            LEFT JOIN sdd_revision_approval_bindings b ON b.approval_id = a.approval_id
+            WHERE a.work_item_id = ?
+            ORDER BY a.created_at, a.approval_id
             """,
             (work_item_id,),
         ).fetchall()
