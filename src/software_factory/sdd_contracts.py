@@ -440,7 +440,7 @@ def validate_analysis_report(
         if item["id"] in approval_ids:
             raise SDDContractError(f"duplicate approval requirement id: {item['id']}")
         approval_ids.add(item["id"])
-        _enum(item["kind"], {"owner_decision", "independent_review", "security_review", "release"}, f"{where}.kind")
+        _enum(item["kind"], {"owner_decision", "independent_review", "security_review", "model_egress", "release"}, f"{where}.kind")
         _text(item["reason"], f"{where}.reason", _MAX_TEXT)
         _enum(item["owner_role"], _EXECUTOR_ROLES, f"{where}.owner_role")
         source_question_id = item["source_question_id"]
@@ -463,6 +463,10 @@ def validate_analysis_report(
         item["kind"] in {"independent_review", "security_review"} for item in approvals
     ):
         raise SDDContractError("approval_requirements must include the required independent review")
+    if plan["model_and_egress"]["remote_egress"] == "approval_required" and not any(
+        item["kind"] == "model_egress" for item in approvals
+    ):
+        raise SDDContractError("approval_requirements must include the required model egress approval")
 
     _enum(data["runtime_gate"], {"not_required", "external_qualification_required", "blocked"}, "runtime_gate")
     isolation = plan["runtime_requirements"]["required_isolation"]
