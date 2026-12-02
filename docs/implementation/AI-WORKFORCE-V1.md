@@ -135,3 +135,25 @@ Plan and delegation records are append-only and immutable. Replanning requires a
 ### Dispatch boundary
 
 A Prepared delegation is a durable, qualified *proposal*, not an execution authorization. It is not a DispatchRequest and does not create worker.execute approval, a lease, capability tokens, or a Coordinator attempt. The next integration must map role contracts to the existing dispatch schema and obtain existing policy/approval/runtime gates. Do not call a model or worker from this persistence module.
+
+
+## Dispatch contract bridge v1
+
+The next bridge maps one persisted, ready Worker delegation to the existing Dispatch Contract schema:
+
+```bash
+sf --db ~/.software-factory/factory.sqlite3 workforce dispatch-contract --file dispatch-request.json
+```
+
+The input file binds plan ID, delegation ID, Worker ID, dispatch/attempt UUIDs, exact policy digest, approval IDs, timestamps, capabilities, limits, and optional immutable workspace descriptor.
+
+The bridge:
+- verifies the persisted plan and delegation membership/digests;
+- accepts only a Prepared delegation assigned to an executor of kind worker;
+- requires worker_id to equal the qualified executor ID;
+- maps Workforce roles to the existing planner/implementer/verifier/reviewer dispatch roles;
+- validates the result through the existing strict dispatch contract validator.
+
+It prints a validated contract only. It does not persist a dispatch attempt, consume approvals, claim a lease, issue capabilities, invoke a Worker, or start the Coordinator. The normal Dispatch Store remains responsible for consuming exact approvals, and the existing Coordinator remains the sole dispatch authority.
+
+A delegation with dependencies remains BlockedDependency even when its upstream tasks are assigned. Assignment is not task completion; downstream delegation is not released until a future lifecycle integration records verified prerequisite completion.
