@@ -812,6 +812,14 @@ def validate_workforce_binding(
         ) or len(dependencies) != len(set(dependencies)):
             raise SDDContractError("Workforce plan task dependencies must be unique non-empty IDs")
         plan_task_by_id[task_id] = item
+    workforce_graph = {
+        task_id: list(item["depends_on"])
+        for task_id, item in plan_task_by_id.items()
+    }
+    for task_id, parents in workforce_graph.items():
+        if any(parent not in workforce_graph for parent in parents):
+            raise SDDContractError(f"Workforce plan task {task_id} depends on an unknown task")
+    _assert_acyclic(workforce_graph)
 
     delegations = _records(plan_record["delegations"], "workforce_plan.delegations", minimum=1)
     delegation_by_id: dict[str, dict[str, Any]] = {}
