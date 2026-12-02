@@ -236,7 +236,7 @@ def record_delegation_completion(
         if (
             verification["work_item_id"] != delegation["work_item_id"]
             or verification["attempt_id"] != binding["attempt_id"]
-            or verification["work_item_version"] != delegation["work_item_version"]
+            or verification["work_item_version"] < delegation["work_item_version"]
             or verification["contract_digest"] != binding["contract_digest"]
             or verification["verifier_kind"] != "trusted"
             or verification["trusted"] != 1
@@ -404,7 +404,7 @@ def _completed_task_ids(connection, plan_id: str) -> set[str]:
           AND vr.attempt_id = e.attempt_id
           AND vr.contract_digest = e.contract_digest
           AND vr.work_item_id = p.work_item_id
-          AND vr.work_item_version = p.work_item_version
+          AND vr.work_item_version >= p.work_item_version
           AND vr.verifier_kind = 'trusted' AND vr.trusted = 1
           AND vr.result_status = 'Passed'
         """,
