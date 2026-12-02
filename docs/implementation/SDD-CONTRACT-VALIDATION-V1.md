@@ -31,7 +31,7 @@ sf sdd validate \
   --specification-file ./specification.json
 ```
 
-The same `--specification-file` option is required for `technical_plan` and `decision_log` artifacts. An `analysis_report` additionally requires `--technical-plan-file` and `--task-dag-file`; supply `--decision-log-file` when the report references a clarification log.
+The same `--specification-file` option is required for `technical_plan` and `decision_log` artifacts. An `analysis_report` additionally requires `--technical-plan-file` and `--task-dag-file`; supply `--decision-log-file` when the report references a clarification log. The report's artifact IDs and coverage are checked against those exact inputs.
 
 CLI JSON inputs are confined to the current working directory, must be regular non-symlink files, reject duplicate JSON object keys, and are bounded to 64 KiB each. Validation reports whether the artifact is valid; it does not persist or mutate it.
 
