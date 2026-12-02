@@ -1,4 +1,7 @@
 from datetime import date
+from pathlib import Path
+
+import pytest
 
 from software_factory.cli import build_parser, main
 
@@ -370,8 +373,10 @@ def test_sandbox_plan_aca_is_a_side_effect_free_cost_gated_plan(capsys):
     assert payload["side_effects"] is False
     assert payload["provisioning_authorized"] is False
     assert payload["region"] == "uaenorth"
-    assert payload["network"]["default_action"] == "Deny"
-    assert payload["network"]["traffic_inspection"] == "Full"
+    assert payload["network"]["http"]["default_action"] == "Deny"
+    assert payload["network"]["http"]["traffic_inspection"] == "Full"
+    assert payload["network"]["tds"]["default_action"] == "Deny"
+    assert payload["network"]["transport"]["default_action"] == "Deny"
 
 
 def test_sandbox_plan_aca_refuses_budget_overrun_without_azure_side_effects(capsys):
@@ -412,3 +417,165 @@ def test_source_snapshot_project_parser_requires_registered_project_and_immutabl
     assert args.source_command == "snapshot-project"
     assert args.project_id == "transitx"
     assert args.commit == "a" * 40
+
+
+def test_aca_canary_cli_requires_explicit_authorization_and_spend_acknowledgement():
+    import pytest
+
+    with pytest.raises(SystemExit):
+        build_parser().parse_args([
+            "sandbox", "canary-aca",
+            "--plan-file", "plan.json",
+            "--image-attestation", "image.json",
+            "--trust-store", "trust.json",
+            "--subscription-id", "sub",
+            "--resource-group", "rg",
+            "--sandbox-group", "group",
+            "--max-approved-spend-usd", "0.01",
+            "--report-output", "report.json",
+            "--expected-workflow", ".github/workflows/build-worker-image.yml",
+            "--authorize-live-provisioning",
+        ])
+
+
+def test_aca_canary_cli_accepts_both_explicit_live_gates():
+    args = build_parser().parse_args([
+        "sandbox", "canary-aca",
+        "--plan-file", "plan.json",
+        "--image-attestation", "image.json",
+        "--trust-store", "trust.json",
+        "--subscription-id", "sub",
+        "--resource-group", "rg",
+        "--sandbox-group", "group",
+        "--max-approved-spend-usd", "0.01",
+        "--report-output", "report.json",
+        "--expected-workflow", ".github/workflows/build-worker-image.yml",
+        "--authorize-live-provisioning",
+        "--acknowledge-no-provider-spend-cap",
+    ])
+    assert args.sandbox_command == "canary-aca"
+    assert args.authorize_live_provisioning is True
+    assert args.acknowledge_no_provider_spend_cap is True
+
+
+def test_attest_image_cli_requires_explicit_owner_review():
+    import pytest
+
+    with pytest.raises(SystemExit):
+        build_parser().parse_args([
+            "sandbox", "attest-image",
+            "--image-reference", "ghcr.io/example/worker@sha256:" + "a" * 64,
+            "--image-digest", "sha256:" + "a" * 64,
+            "--workflow", ".github/workflows/build-worker-image.yml",
+            "--commit-sha", "a" * 40,
+            "--run-id", "123456",
+            "--output", "image-attestation.json",
+        ])
+
+
+def test_attest_image_cli_writes_owner_reviewed_attestation(tmp_path, monkeypatch, capsys):
+    import json
+    import getpass
+    import software_factory.cli as cli
+
+    monkeypatch.chdir(tmp_path)
+    private_key = tmp_path / "image-key.pem"
+    output = Path("image-attestation.json")
+    monkeypatch.setattr(getpass, "getpass", lambda prompt: "test-passphrase")
+    monkeypatch.setattr(
+        cli,
+        "sign_image_attestation",
+        lambda **kwargs: {
+            "schema_version": 1,
+            "image_reference": kwargs["image_reference"],
+            "image_digest": kwargs["image_digest"],
+            "attestation": {"signer_id": kwargs["signer_id"]},
+        },
+    )
+    digest = "sha256:" + "a" * 64
+    result = main([
+        "sandbox", "attest-image",
+        "--image-reference", "ghcr.io/example/worker@" + digest,
+        "--image-digest", digest,
+        "--workflow", ".github/workflows/build-worker-image.yml",
+        "--commit-sha", "a" * 40,
+        "--run-id", "123456",
+        "--private-key", str(private_key),
+        "--output", str(output),
+        "--reviewed",
+    ])
+    assert result == 0
+    assert json.loads(output.read_text())["attestation"]["signer_id"] == "image-owner"
+    assert "owner_review_confirmed" in capsys.readouterr().out
+
+
+def test_aca_canary_cli_rejects_invalid_plan_before_azure_auth_or_side_effects(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    plan_file = Path("plan.json")
+    plan_file.write_text("{}", encoding="utf-8")
+    report = Path("report.json")
+    result = main([
+        "sandbox", "canary-aca",
+        "--plan-file", str(plan_file),
+        "--image-attestation", "image.json",
+        "--trust-store", "trust.json",
+        "--subscription-id", "sub",
+        "--resource-group", "rg",
+        "--sandbox-group", "group",
+        "--max-approved-spend-usd", "0.01",
+        "--report-output", str(report),
+        "--expected-workflow", ".github/workflows/build-worker-image.yml",
+        "--authorize-live-provisioning",
+        "--acknowledge-no-provider-spend-cap",
+    ])
+    assert result == 2
+    assert not report.exists()
+    assert "missing or unknown fields" in capsys.readouterr().err
+
+
+
+def test_cli_json_file_helpers_reject_traversal_and_symlinks(tmp_path, monkeypatch):
+    import pytest
+    import software_factory.cli as cli
+
+    monkeypatch.chdir(tmp_path)
+    outside = tmp_path.parent / "outside.json"
+    outside.write_text("{}", encoding="utf-8")
+    with pytest.raises(ValueError, match="parent-directory traversal"):
+        cli._load_json_object(Path("../outside.json"))
+    with pytest.raises(ValueError, match="parent-directory traversal"):
+        cli._write_new_json_file(Path("../outside.json"), {"safe": True})
+
+    link = tmp_path / "linked.json"
+    link.symlink_to(outside)
+    with pytest.raises(ValueError, match="symbolic links"):
+        cli._load_json_object(link)
+    with pytest.raises(ValueError, match="symbolic links"):
+        cli._write_new_json_file(link, {"safe": True})
+
+
+def test_cli_output_path_rejects_symlinked_parent_before_creating_directories(tmp_path, monkeypatch):
+    import pytest
+    import software_factory.cli as cli
+
+    monkeypatch.chdir(tmp_path)
+    outside = tmp_path.parent / "outside-output"
+    outside.mkdir()
+    link = tmp_path / "linked-dir"
+    link.symlink_to(outside, target_is_directory=True)
+
+    with pytest.raises(ValueError, match="symbolic links"):
+        cli._prepare_new_cli_output_path(Path("linked-dir/nested/report.json"))
+
+    assert not (outside / "nested").exists()
+
+
+def test_cli_json_file_helpers_allow_only_new_files_inside_working_directory(tmp_path, monkeypatch):
+    import json
+    import software_factory.cli as cli
+
+    monkeypatch.chdir(tmp_path)
+    cli._write_new_json_file(Path("nested/report.json"), {"ok": True})
+    assert json.loads(Path("nested/report.json").read_text(encoding="utf-8")) == {"ok": True}
+    with pytest.raises(ValueError, match="overwrite"):
+        cli._write_new_json_file(Path("nested/report.json"), {"ok": False})
