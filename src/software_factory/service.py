@@ -555,6 +555,8 @@ def consume_approval(
 ) -> dict[str, Any]:
     """Consume an approved operation once, only for its exact action, digest, and scope."""
     approval_id = _required(approval_id, "approval id")
+    if action == "sdd.artifact.approve":
+        raise ValueError("SDD revision approvals are review decisions, not consumable operation capabilities")
     if not isinstance(subject_digest, str) or not _APPROVAL_DIGEST.fullmatch(subject_digest):
         raise ValueError("subject digest must be a lowercase SHA-256 hex digest")
 
