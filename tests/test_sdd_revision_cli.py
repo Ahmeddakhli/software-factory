@@ -30,7 +30,8 @@ def _spec(work_item_id):
     }
 
 
-def test_sdd_revision_cli_register_list_and_verify(tmp_path, capsys):
+def test_sdd_revision_cli_register_list_and_verify(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
     database = tmp_path / "factory.sqlite3"
     service.initialize(database)
     service.register_project(
