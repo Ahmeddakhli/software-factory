@@ -417,6 +417,9 @@ def validate_analysis_report(
     all_requirements = {item["id"] for item in spec["requirements"]}
     all_criteria = {item["id"] for item in spec["acceptance_criteria"]}
     missing_coverage = (all_requirements - task_requirements) | (all_criteria - task_criteria)
+    critical_task_ids = {
+        item["id"] for item in dag["tasks"] if item["risk_level"] == "critical"
+    }
 
     open_question_ids = (
         {item["id"] for item in decisions["open_questions"]}
@@ -451,8 +454,8 @@ def validate_analysis_report(
         recorded_decisions = {
             item["source_question_id"] for item in approvals if item["kind"] == "owner_decision"
         }
-        if not required_decisions <= recorded_decisions:
-            raise SDDContractError("approval_requirements must include every approval-required clarification ID")
+        if required_decisions != recorded_decisions:
+            raise SDDContractError("owner-decision approval requirements must exactly match approval-required clarification IDs")
     elif any(item["kind"] == "owner_decision" for item in approvals):
         raise SDDContractError("owner_decision approval requirements need the matching decision log")
     if plan["policy_check"]["independent_review_required"] and not any(
@@ -502,6 +505,12 @@ def validate_analysis_report(
         for item in findings
     ):
         raise SDDContractError("missing task coverage requires a traceability blocker finding referencing each missing ID")
+    if critical_task_ids and not any(
+        item["category"] in {"security", "consistency"} and item["severity"] == "blocker"
+        and critical_task_ids <= set(item["references"])
+        for item in findings
+    ):
+        raise SDDContractError("critical-risk tasks require a security or consistency blocker finding referencing each task")
     blocking_open_questions = {
         item["id"] for item in spec["unresolved_questions"]
         if item["id"] in open_question_ids and item["blocking"]
@@ -548,8 +557,10 @@ def validate_analysis_report(
     _enum(data["readiness"], {"ready", "ready_with_warnings", "blocked"}, "readiness")
     if data["readiness"] != expected_readiness:
         raise SDDContractError("readiness does not match finding severities")
-    if data["readiness"] == "ready" and (blocking_open_questions or approvals or missing_coverage):
-        raise SDDContractError("analysis cannot be ready with blocking questions, approvals, or missing coverage")
+    if data["readiness"] == "ready" and (
+        blocking_open_questions or approvals or missing_coverage or critical_task_ids
+    ):
+        raise SDDContractError("analysis cannot be ready with blocking questions, approvals, missing coverage, or critical-risk tasks")
     return dict(data)
 
 
