@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 
 import pytest
 
 from software_factory import service
 from software_factory.db import connect
+from software_factory.cli import main
 from software_factory.sdd_revision_registry import register_sdd_revision
 
 
@@ -248,3 +250,40 @@ def test_sdd_approval_request_and_binding_roll_back_with_event_failure(tmp_path,
         assert connection.execute(
             "SELECT COUNT(*) FROM sdd_revision_approval_bindings"
         ).fetchone()[0] == 0
+
+
+def test_revision_bound_approval_cli_uses_existing_approval_decision_flow(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    database = tmp_path / "factory.sqlite3"
+    item = _setup(database)
+    revision = register_sdd_revision(
+        database, _spec(item["work_item_id"]),
+        actor_id="author", actor_role="product_owner",
+    )
+    scope = {
+        "project_id": "review-demo",
+        "work_item_id": item["work_item_id"],
+        "revision_id": revision["revision_id"],
+        "artifact_type": "specification",
+        "artifact_id": "review.spec",
+        "revision_number": "1",
+    }
+    args = ["--db", str(database), "approval", "request",
+            "--work-item", item["work_item_id"],
+            "--action", "sdd.artifact.approve",
+            "--digest", revision["artifact_digest"],
+            "--sdd-revision", revision["revision_id"]]
+    for key, value in scope.items():
+        args.extend(["--scope", f"{key}={value}"])
+    assert main(args) == 0
+    output = capsys.readouterr().out
+    approval_id = re.search(r"Approval requested: ([0-9a-f-]{36})", output).group(1)
+
+    assert main([
+        "--db", str(database), "approval", "approve",
+        "--id", approval_id, "--expected-version", "0",
+    ]) == 0
+    assert "Approved" in capsys.readouterr().out
+    listed = service.list_approvals(database, work_item_id=item["work_item_id"])
+    assert listed[0]["revision_id"] == revision["revision_id"]
+    assert listed[0]["status"] == "Approved"
