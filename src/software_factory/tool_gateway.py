@@ -298,7 +298,9 @@ def tool_gateway_status() -> dict[str, Any]:
         "fencing_revocation": "automatic",
         "authorized_operations": sorted(_OPERATIONS),
         "network_model_git_deployment": "denied_by_dispatch_schema_v1",
-        "tool_execution": "not_implemented",
+        "execution_handoff_contract": "available",
+        "tool_execution": "disabled_until_independent_runtime_qualification",
+        "execution_backend": "injected_qualified_sandbox_only",
         "worker_execution_enabled": False,
     }
 
