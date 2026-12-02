@@ -7,6 +7,7 @@ WorkItems, approve gates, schedule tasks, dispatch agents, or execute code.
 from __future__ import annotations
 
 import re
+from pathlib import PurePosixPath
 from datetime import datetime
 from collections.abc import Mapping
 from typing import Any
@@ -593,6 +594,152 @@ def validate_analysis_report(
     return dict(data)
 
 
+def validate_verification_evidence(
+    value: Mapping[str, Any],
+    *,
+    specification: Mapping[str, Any],
+    technical_plan: Mapping[str, Any],
+    task_dag: Mapping[str, Any],
+    analysis_report: Mapping[str, Any],
+    decision_log: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Validate a verification record without accepting it as trusted gate evidence."""
+    spec = validate_specification(specification)
+    plan = validate_technical_plan(technical_plan, specification=spec)
+    dag = validate_task_dag(task_dag, specification=spec)
+    analysis = validate_analysis_report(
+        analysis_report, specification=spec, technical_plan=plan,
+        task_dag=dag, decision_log=decision_log,
+    )
+    if analysis["readiness"] == "blocked":
+        raise SDDContractError("verification evidence cannot bind to a blocked analysis report")
+
+    data = _object(value, "verification_evidence")
+    _exact_keys(data, {
+        "schema_version", "artifact_type", "artifact_id", "project_id",
+        "work_item_id", "specification_id", "task_dag_id", "analysis_report_id",
+        "task_ids", "command", "environment", "source_revision", "changed_files",
+        "started_at", "finished_at", "exit_code", "execution_classification",
+        "project_code_executed", "runtime_qualification_status",
+        "runtime_qualification_ref", "acceptance_criteria_covered",
+        "acceptance_criteria_not_covered", "result", "output_reference",
+        "output_sha256", "verifier_id", "verifier_role", "limitations",
+    }, "verification_evidence")
+    _header(data, "verification_evidence")
+    if data["project_id"] != spec["project_id"] or data["work_item_id"] != spec["work_item_id"]:
+        raise SDDContractError("verification_evidence project or WorkItem does not match specification")
+    if data["specification_id"] != spec["artifact_id"]:
+        raise SDDContractError("verification_evidence.specification_id does not match specification")
+    if data["task_dag_id"] != dag["artifact_id"]:
+        raise SDDContractError("verification_evidence.task_dag_id does not match task DAG")
+    if data["analysis_report_id"] != analysis["artifact_id"]:
+        raise SDDContractError("verification_evidence.analysis_report_id does not match analysis report")
+
+    task_ids = _id_list(data["task_ids"], "task_ids")
+    if not task_ids or len(task_ids) != len(set(task_ids)):
+        raise SDDContractError("task_ids must contain unique task identifiers")
+    known_tasks = {item["id"] for item in dag["tasks"]}
+    if not set(task_ids) <= known_tasks:
+        raise SDDContractError("verification_evidence references unknown task IDs")
+    task_criteria = {
+        criterion_id
+        for task in dag["tasks"] if task["id"] in set(task_ids)
+        for criterion_id in task["acceptance_criteria_ids"]
+    }
+    all_criteria = {item["id"] for item in spec["acceptance_criteria"]}
+    covered = _reference_list(
+        data["acceptance_criteria_covered"], "acceptance_criteria_covered",
+        all_criteria, allow_empty=True,
+    )
+    not_covered = _reference_list(
+        data["acceptance_criteria_not_covered"], "acceptance_criteria_not_covered",
+        all_criteria, allow_empty=True,
+    )
+    if covered & not_covered or covered | not_covered != all_criteria:
+        raise SDDContractError("covered and not-covered acceptance criteria must partition the specification")
+    if not covered <= task_criteria:
+        raise SDDContractError("covered acceptance criteria must belong to the selected tasks")
+
+    _text(data["command"], "command", 2_048)
+    environment = _object(data["environment"], "environment")
+    _exact_keys(environment, {"os", "runtime", "runner"}, "environment")
+    for field in ("os", "runtime", "runner"):
+        _text(environment[field], f"environment.{field}", 128)
+    revision = data["source_revision"]
+    if not isinstance(revision, str) or not re.fullmatch(r"[0-9a-f]{40}", revision):
+        raise SDDContractError("source_revision must be a full lowercase Git commit SHA")
+    changed_files = _records(data["changed_files"], "changed_files")
+    seen_paths: set[str] = set()
+    for index, item in enumerate(changed_files):
+        where = f"changed_files[{index}]"
+        _exact_keys(item, {"path", "sha256"}, where)
+        _text(item["path"], f"{where}.path", 512)
+        path = item["path"]
+        if path.startswith("/") or "\\" in path or "\x00" in path:
+            raise SDDContractError(f"{where}.path must be a safe relative POSIX path")
+        raw_parts = path.split("/")
+        parsed = PurePosixPath(path)
+        if (
+            any(part in {"", ".", ".."} for part in raw_parts)
+            or (parsed.parts and parsed.parts[0].endswith(":"))
+        ):
+            raise SDDContractError(f"{where}.path must not contain traversal or drive prefixes")
+        if path in seen_paths:
+            raise SDDContractError(f"duplicate changed file path: {path}")
+        seen_paths.add(path)
+        if not isinstance(item["sha256"], str) or not re.fullmatch(r"[0-9a-f]{64}", item["sha256"]):
+            raise SDDContractError(f"{where}.sha256 must be a lowercase SHA-256 digest")
+
+    _text(data["started_at"], "started_at", 64)
+    _text(data["finished_at"], "finished_at", 64)
+    try:
+        started = datetime.fromisoformat(data["started_at"])
+        finished = datetime.fromisoformat(data["finished_at"])
+    except ValueError as error:
+        raise SDDContractError("verification timestamps must be ISO-8601 with timezone") from error
+    if started.tzinfo is None or finished.tzinfo is None:
+        raise SDDContractError("verification timestamps must include explicit timezones")
+    if finished < started:
+        raise SDDContractError("finished_at must not precede started_at")
+    if type(data["exit_code"]) is not int:
+        raise SDDContractError("exit_code must be an integer")
+    _enum(data["execution_classification"], {"fixture", "real"}, "execution_classification")
+    if type(data["project_code_executed"]) is not bool:
+        raise SDDContractError("project_code_executed must be a boolean")
+    _enum(
+        data["runtime_qualification_status"],
+        {"not_required", "not_qualified", "reference_only"},
+        "runtime_qualification_status",
+    )
+    qualification_ref = data["runtime_qualification_ref"]
+    if data["project_code_executed"]:
+        if data["execution_classification"] != "real":
+            raise SDDContractError("project code execution cannot be classified as fixture")
+        if data["runtime_qualification_status"] != "reference_only":
+            raise SDDContractError("project code execution requires an external qualification reference")
+        _text(qualification_ref, "runtime_qualification_ref", 512)
+    elif data["runtime_qualification_status"] == "reference_only":
+        _text(qualification_ref, "runtime_qualification_ref", 512)
+    elif qualification_ref is not None:
+        raise SDDContractError("runtime_qualification_ref must be null without a qualification reference")
+
+    expected_result = (
+        "failed" if data["exit_code"] != 0
+        else "partial" if not_covered
+        else "passed"
+    )
+    _enum(data["result"], {"passed", "failed", "partial"}, "result")
+    if data["result"] != expected_result:
+        raise SDDContractError("result does not match exit_code and acceptance-criteria coverage")
+    _text(data["output_reference"], "output_reference", 512)
+    if not isinstance(data["output_sha256"], str) or not re.fullmatch(r"[0-9a-f]{64}", data["output_sha256"]):
+        raise SDDContractError("output_sha256 must be a lowercase SHA-256 digest")
+    _text(data["verifier_id"], "verifier_id", 128)
+    _enum(data["verifier_role"], {"verifier", "security_reviewer", "human_owner"}, "verifier_role")
+    _string_list(data["limitations"], "limitations", minimum=1)
+    return dict(data)
+
+
 def validate_sdd_artifact(
     value: Mapping[str, Any],
     *,
@@ -600,6 +747,7 @@ def validate_sdd_artifact(
     technical_plan: Mapping[str, Any] | None = None,
     task_dag: Mapping[str, Any] | None = None,
     decision_log: Mapping[str, Any] | None = None,
+    analysis_report: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Dispatch validation by artifact_type; unknown types fail closed."""
     data = _object(value, "artifact")
@@ -626,6 +774,14 @@ def validate_sdd_artifact(
         return validate_analysis_report(
             data, specification=specification, technical_plan=technical_plan,
             task_dag=task_dag, decision_log=decision_log,
+        )
+    if kind == "verification_evidence":
+        if any(item is None for item in (specification, technical_plan, task_dag, analysis_report)):
+            raise SDDContractError("verification_evidence validation requires its specification, technical plan, task DAG, and analysis report")
+        return validate_verification_evidence(
+            data, specification=specification, technical_plan=technical_plan,
+            task_dag=task_dag, analysis_report=analysis_report,
+            decision_log=decision_log,
         )
     raise SDDContractError("unsupported SDD artifact_type")
 

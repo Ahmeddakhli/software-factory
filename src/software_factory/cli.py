@@ -412,6 +412,7 @@ def build_parser() -> argparse.ArgumentParser:
     sdd_validate.add_argument("--technical-plan-file", type=Path)
     sdd_validate.add_argument("--task-dag-file", type=Path)
     sdd_validate.add_argument("--decision-log-file", type=Path)
+    sdd_validate.add_argument("--analysis-report-file", type=Path)
 
     model = commands.add_parser("model", help="Inspect or select a model route without invoking a provider")
     model_commands = model.add_subparsers(dest="model_command", required=True)
@@ -1046,10 +1047,14 @@ def main(argv: list[str] | None = None) -> int:
                 _load_json_object(args.decision_log_file)
                 if args.decision_log_file is not None else None
             )
+            analysis_report = (
+                _load_json_object(args.analysis_report_file)
+                if args.analysis_report_file is not None else None
+            )
             result = validate_sdd_artifact(
                 artifact, specification=specification,
                 technical_plan=technical_plan, task_dag=task_dag,
-                decision_log=decision_log,
+                decision_log=decision_log, analysis_report=analysis_report,
             )
             print(json.dumps({
                 "valid": True,

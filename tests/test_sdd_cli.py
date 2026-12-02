@@ -47,3 +47,16 @@ def test_sdd_cli_requires_specification_for_task_dag(tmp_path, monkeypatch, caps
     assert main(["sdd", "validate", "--artifact-file", "task-dag.json"]) == 2
     assert "requires its specification" in capsys.readouterr().err
 
+
+
+def test_sdd_cli_requires_linked_analysis_inputs_for_verification_evidence(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    artifact = tmp_path / "verification.json"
+    artifact.write_text(json.dumps({
+        "schema_version": 1,
+        "artifact_type": "verification_evidence",
+        "artifact_id": "demo.verify.v1",
+    }), encoding="utf-8")
+
+    assert main(["sdd", "validate", "--artifact-file", "verification.json"]) == 2
+    assert "requires its specification, technical plan, task DAG, and analysis report" in capsys.readouterr().err
