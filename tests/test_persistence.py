@@ -2,7 +2,7 @@ import sqlite3
 
 import pytest
 
-from software_factory import service
+from software_factory import db, service
 from software_factory.db import SCHEMA_VERSION, connect, session
 
 
@@ -486,3 +486,98 @@ def test_concurrent_work_item_transitions_allow_only_one_version_winner(tmp_path
     current = service.list_work_items(database, project_id="alpha")[0]
     assert current["version"] == 1
     assert current["status"] in {"Clarifying", "Blocked"}
+
+
+
+def test_interrupted_migration_rolls_back_ddl_and_schema_version(tmp_path, monkeypatch):
+    database = tmp_path / "factory.sqlite3"
+    initialized = connect(database)
+    initialized.execute("DROP TRIGGER workforce_delegation_events_no_update")
+    initialized.execute("DROP TRIGGER workforce_delegation_events_no_delete")
+    initialized.execute("DROP INDEX idx_workforce_delegation_events_delegation")
+    initialized.execute("DROP INDEX idx_workforce_delegation_one_dispatch")
+    initialized.execute("DROP INDEX idx_workforce_delegation_one_completion")
+    initialized.execute("DROP TABLE workforce_delegation_events")
+    initialized.execute("DELETE FROM schema_migrations WHERE version = 10")
+    initialized.commit()
+    initialized.close()
+
+    original_migration = db._MIGRATIONS[10]
+    monkeypatch.setitem(
+        db._MIGRATIONS,
+        10,
+        """
+        CREATE TABLE migration_probe (probe_id TEXT PRIMARY KEY);
+        INSERT INTO table_that_does_not_exist VALUES ('interrupt');
+        """,
+    )
+
+    with pytest.raises(sqlite3.OperationalError, match="no such table"):
+        connect(database)
+
+    check = sqlite3.connect(database)
+    try:
+        assert check.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'migration_probe'"
+        ).fetchone() is None
+        assert check.execute(
+            "SELECT MAX(version) FROM schema_migrations"
+        ).fetchone()[0] == 9
+    finally:
+        check.close()
+
+    monkeypatch.setitem(db._MIGRATIONS, 10, original_migration)
+    recovered = connect(database)
+    try:
+        assert recovered.execute(
+            "SELECT MAX(version) FROM schema_migrations"
+        ).fetchone()[0] == SCHEMA_VERSION
+        assert recovered.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'workforce_delegation_events'"
+        ).fetchone() is not None
+    finally:
+        recovered.close()
+
+
+def test_sqlite_writer_lock_times_out_after_busy_timeout(tmp_path):
+    import subprocess
+    import sys
+    import time
+
+    database = tmp_path / "factory.sqlite3"
+    service.initialize(database)
+    lock_holder = connect(database)
+    lock_holder.execute("BEGIN IMMEDIATE")
+    script = """
+import sys
+from software_factory import service
+
+print("writer-ready", flush=True)
+service.register_project(
+    sys.argv[1],
+    project_id="must-time-out",
+    name="Must time out",
+    repository="owner/must-time-out",
+)
+"""
+    writer = subprocess.Popen(
+        [sys.executable, "-c", script, str(database)],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        assert writer.stdout is not None
+        assert writer.stdout.readline().strip() == "writer-ready"
+        time.sleep(5.25)
+        lock_holder.rollback()
+        stdout, stderr = writer.communicate(timeout=5)
+    finally:
+        lock_holder.close()
+        if writer.poll() is None:
+            writer.kill()
+            writer.communicate()
+
+    assert writer.returncode != 0, f"unexpected success: {stdout}"
+    assert "database is locked" in stderr.lower()
+    assert service.list_projects(database) == []
