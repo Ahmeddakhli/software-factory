@@ -5,7 +5,7 @@
 
 ## Scope
 
-The first implementation slice provides strict, bounded validation for three declarative artifacts:
+The first implementation slice provides strict, bounded validation for four declarative artifacts:
 
 - `specification`: versioned project/WorkItem scope, goals and non-goals, typed requirements, acceptance criteria, measurable success criteria, assumptions, dependencies, and unresolved questions.
 - `task_dag`: versioned task records bound to one specification and WorkItem, with requirement/acceptance traceability, executor role, risk, verification method, explicit dependencies, and a cycle-free dependency graph.
@@ -37,7 +37,7 @@ CLI JSON inputs are confined to the current working directory, must be regular n
 ## Validation invariants in v1
 
 1. Exact field sets and schema version are required.
-2. Stable IDs use typed prefixes: `REQ`, `AC`, `SC`, `ASM`, `DEP`, `Q`, and `TASK`, `COMP`, `DATA`, `ALT`, and `DEC`.
+2. Stable IDs use typed prefixes: `REQ`, `AC`, `SC`, `ASM`, `DEP`, `Q`, `TASK`, `COMP`, `DATA`, `ALT`, and `DEC`.
 3. Requirement IDs and criterion IDs are unique.
 4. Every specification requirement has at least one acceptance criterion.
 5. Every task requirement reference and acceptance criterion reference resolves to the supplied specification.
