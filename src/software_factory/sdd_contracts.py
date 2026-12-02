@@ -112,6 +112,10 @@ def validate_task_dag(
     tasks = _records(data["tasks"], "tasks", minimum=1)
     requirement_ids = {item["id"] for item in spec["requirements"]}
     criterion_ids = {item["id"] for item in spec["acceptance_criteria"]}
+    criterion_requirements = {
+        item["id"]: set(item["requirement_ids"])
+        for item in spec["acceptance_criteria"]
+    }
     task_ids: set[str] = set()
     dependencies: dict[str, list[str]] = {}
     for index, item in enumerate(tasks):
