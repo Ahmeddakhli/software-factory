@@ -68,7 +68,7 @@ def test_inventory_detects_content_and_tree_drift(tmp_path):
     (root / ".specify" / "templates" / "spec-template.md").write_text("# Changed", encoding="utf-8")
     report = verify_inventory(root, manifest)
     assert report["valid"] is False
-    assert report["changed_fields"] == ["files"]
+    assert report["changed_fields"] == ["total_bytes", "files"]
 
 
 def test_inventory_rejects_symlinked_files_and_directories(tmp_path):
