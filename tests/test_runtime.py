@@ -132,7 +132,7 @@ def test_fixture_failure_is_recorded(tmp_path):
     assert result["status"] == "Failed"
     stored = dispatch_store.get_dispatch_attempt(database, attempt_id=attempt["attempt_id"])
     assert stored["status"] == "Failed"
-    assert stored["failure_reason"] == "2 tests failed"
+    assert stored["failure_reason"] == "runtime exited with code 1"
 
 
 def test_unknown_fixture_fails_attempt_without_running_project_code(tmp_path):
@@ -147,7 +147,8 @@ def test_unknown_fixture_fails_attempt_without_running_project_code(tmp_path):
     )
 
     assert result["status"] == "Failed"
-    assert "unknown fixture" in result["error"]
+    assert result["error_type"] == "ValueError"
+    assert "error" not in result
     assert dispatch_store.get_dispatch_attempt(database, attempt_id=attempt["attempt_id"])["status"] == "Failed"
 
 
