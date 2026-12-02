@@ -198,3 +198,18 @@ def test_gemini_adapter_rejects_source_code_when_provider_terms_disallow_it():
         adapter.invoke(request())
 
     assert transport.calls == []
+
+
+def test_gemini_adapter_rejects_context_digest_mismatch_before_transport():
+    transport = FakeGeminiTransport(response())
+    adapter = GeminiTextModelAdapter(
+        descriptor=descriptor(),
+        model_id="gemini-3.5-flash-lite",
+        api_key="test-secret-key",
+        transport=transport,
+    )
+
+    with pytest.raises(GeminiTextAdapterError, match="digest mismatch"):
+        adapter.invoke(request(context_digest="f" * 64))
+
+    assert transport.calls == []
