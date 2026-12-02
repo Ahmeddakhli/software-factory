@@ -124,15 +124,16 @@ def register_sdd_revision(
                ORDER BY revision_number DESC LIMIT 1""",
             (work_item_id, artifact_type, artifact_id),
         ).fetchone()
-        if latest is not None and latest["artifact_digest"] == artifact_digest:
+        existing_digest = connection.execute(
+            """SELECT revision_id, revision_number FROM sdd_artifact_revisions
+               WHERE work_item_id = ? AND artifact_type = ? AND artifact_id = ?
+                 AND artifact_digest = ?""",
+            (work_item_id, artifact_type, artifact_id, artifact_digest),
+        ).fetchone()
+        if existing_digest is not None:
             return {
-                "revision_id": connection.execute(
-                    """SELECT revision_id FROM sdd_artifact_revisions
-                       WHERE work_item_id = ? AND artifact_type = ? AND artifact_id = ?
-                         AND artifact_digest = ?""",
-                    (work_item_id, artifact_type, artifact_id, artifact_digest),
-                ).fetchone()["revision_id"],
-                "revision_number": latest["revision_number"],
+                "revision_id": existing_digest["revision_id"],
+                "revision_number": existing_digest["revision_number"],
                 "artifact_digest": artifact_digest,
                 "idempotent_replay": True,
                 "approval_performed": False,
