@@ -107,17 +107,36 @@ class ProviderAdapterAttestationGate:
             return False
 
     def _load_manifest(self) -> dict[str, Any]:
-        path = self.manifest_path
-        if path.is_symlink() or not path.is_file() or path.stat().st_size > 64 * 1024:
-            raise ProviderAdapterQualificationError("provider adapter manifest must be a regular file <=64 KiB")
-        file_stat = path.stat()
-        parent_stat = path.parent.stat()
-        if stat.S_IMODE(file_stat.st_mode) & 0o022 or stat.S_IMODE(parent_stat.st_mode) & 0o022:
-            raise ProviderAdapterQualificationError("manifest and parent directory must not be group/world writable")
-        if hasattr(os, "geteuid") and file_stat.st_uid != os.geteuid():
-            raise ProviderAdapterQualificationError("manifest must be owned by the current user")
+        path = self.manifest_path.absolute()
+        if path.is_symlink() or not path.exists():
+            raise ProviderAdapterQualificationError("provider adapter manifest must be a regular file")
+        parent = path.parent
+        if parent.resolve(strict=True) != parent:
+            raise ProviderAdapterQualificationError("manifest parent path must not contain symlinks")
+        parent_stat = parent.stat()
+        if stat.S_IMODE(parent_stat.st_mode) & 0o022:
+            raise ProviderAdapterQualificationError("manifest parent directory must not be group/world writable")
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
         try:
-            value = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique_pairs)
+            descriptor = os.open(path, flags)
+        except OSError as error:
+            raise ProviderAdapterQualificationError("provider adapter manifest could not be opened safely") from error
+        try:
+            file_stat = os.fstat(descriptor)
+            if not stat.S_ISREG(file_stat.st_mode) or file_stat.st_size > 64 * 1024:
+                raise ProviderAdapterQualificationError("provider adapter manifest must be a regular file <=64 KiB")
+            if stat.S_IMODE(file_stat.st_mode) & 0o022:
+                raise ProviderAdapterQualificationError("manifest must not be group/world writable")
+            if hasattr(os, "geteuid") and file_stat.st_uid != os.geteuid():
+                raise ProviderAdapterQualificationError("manifest must be owned by the current user")
+            with os.fdopen(descriptor, "r", encoding="utf-8", closefd=False) as stream:
+                raw = stream.read(64 * 1024 + 1)
+        finally:
+            os.close(descriptor)
+        if len(raw.encode("utf-8")) > 64 * 1024:
+            raise ProviderAdapterQualificationError("provider adapter manifest exceeds 64 KiB")
+        try:
+            value = json.loads(raw, object_pairs_hook=_unique_pairs)
         except (UnicodeDecodeError, json.JSONDecodeError) as error:
             raise ProviderAdapterQualificationError("provider adapter manifest JSON is invalid") from error
         if not isinstance(value, dict) or set(value) != _MANIFEST_KEYS:
