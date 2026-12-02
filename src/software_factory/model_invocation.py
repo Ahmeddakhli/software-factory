@@ -97,6 +97,7 @@ def invoke_resource_aware_model(
             )
         claim = {
             "provider_id": candidate.provider.provider_id,
+            "model_id": candidate.model_id,
             "adapter_digest": binding.adapter_digest,
             "is_local": candidate.provider.is_local,
             "terms_version": candidate.provider.terms_version,
