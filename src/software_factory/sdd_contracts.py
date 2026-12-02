@@ -360,7 +360,189 @@ def validate_decision_log(
     return dict(data)
 
 
-def validate_sdd_artifact(value: Mapping[str, Any], *, specification: Mapping[str, Any] | None = None) -> dict[str, Any]:
+def validate_analysis_report(
+    value: Mapping[str, Any],
+    *,
+    specification: Mapping[str, Any],
+    technical_plan: Mapping[str, Any],
+    task_dag: Mapping[str, Any],
+    decision_log: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Validate a cross-artifact readiness report; never grant gate authority."""
+    spec = validate_specification(specification)
+    plan = validate_technical_plan(technical_plan, specification=spec)
+    dag = validate_task_dag(task_dag, specification=spec)
+    decisions = (
+        validate_decision_log(decision_log, specification=spec)
+        if decision_log is not None else None
+    )
+    data = _object(value, "analysis_report")
+    _exact_keys(data, {
+        "schema_version", "artifact_type", "artifact_id", "project_id",
+        "work_item_id", "specification_id", "technical_plan_id", "task_dag_id",
+        "decision_log_id", "readiness", "coverage", "unresolved_question_ids",
+        "approval_requirements", "runtime_gate", "model_egress_gate",
+        "findings", "checked_at", "limitations",
+    }, "analysis_report")
+    _header(data, "analysis_report")
+    if data["project_id"] != spec["project_id"] or data["work_item_id"] != spec["work_item_id"]:
+        raise SDDContractError("analysis_report project or WorkItem does not match specification")
+    if data["specification_id"] != spec["artifact_id"]:
+        raise SDDContractError("analysis_report.specification_id does not match specification")
+    if data["technical_plan_id"] != plan["artifact_id"]:
+        raise SDDContractError("analysis_report.technical_plan_id does not match technical plan")
+    if data["task_dag_id"] != dag["artifact_id"]:
+        raise SDDContractError("analysis_report.task_dag_id does not match task DAG")
+    expected_decision_id = decisions["artifact_id"] if decisions is not None else None
+    if data["decision_log_id"] != expected_decision_id:
+        raise SDDContractError("analysis_report.decision_log_id does not match supplied decision log")
+
+    task_requirements = set()
+    task_criteria = set()
+    for task in dag["tasks"]:
+        task_requirements.update(task["requirement_ids"])
+        task_criteria.update(task["acceptance_criteria_ids"])
+    coverage = _object(data["coverage"], "coverage")
+    _exact_keys(coverage, {"requirement_ids", "acceptance_criteria_ids"}, "coverage")
+    reported_requirements = _reference_list(
+        coverage["requirement_ids"], "coverage.requirement_ids",
+        {item["id"] for item in spec["requirements"]}, allow_empty=True,
+    )
+    reported_criteria = _reference_list(
+        coverage["acceptance_criteria_ids"], "coverage.acceptance_criteria_ids",
+        {item["id"] for item in spec["acceptance_criteria"]}, allow_empty=True,
+    )
+    if reported_requirements != task_requirements or reported_criteria != task_criteria:
+        raise SDDContractError("analysis_report coverage must exactly match task DAG traceability")
+    all_requirements = {item["id"] for item in spec["requirements"]}
+    all_criteria = {item["id"] for item in spec["acceptance_criteria"]}
+    missing_coverage = (all_requirements - task_requirements) | (all_criteria - task_criteria)
+
+    open_question_ids = (
+        {item["id"] for item in decisions["open_questions"]}
+        if decisions is not None
+        else {item["id"] for item in spec["unresolved_questions"]}
+    )
+    reported_open = set(_id_list(data["unresolved_question_ids"], "unresolved_question_ids"))
+    if reported_open != open_question_ids:
+        raise SDDContractError("analysis_report unresolved questions do not match specification/decision log")
+
+    approvals = _records(data["approval_requirements"], "approval_requirements")
+    approval_ids: set[str] = set()
+    for index, item in enumerate(approvals):
+        where = f"approval_requirements[{index}]"
+        _exact_keys(item, {"id", "kind", "reason", "owner_role"}, where)
+        _stable_id(item["id"], f"{where}.id", "APR")
+        if item["id"] in approval_ids:
+            raise SDDContractError(f"duplicate approval requirement id: {item['id']}")
+        approval_ids.add(item["id"])
+        _enum(item["kind"], {"owner_decision", "independent_review", "security_review", "release"}, f"{where}.kind")
+        _text(item["reason"], f"{where}.reason", _MAX_TEXT)
+        _enum(item["owner_role"], _EXECUTOR_ROLES, f"{where}.owner_role")
+    if decisions is not None:
+        required_decisions = {
+            item["question_id"] for item in decisions["decisions"] if item["approval_required"]
+        }
+        recorded_decisions = {
+            item["reason"] for item in approvals if item["kind"] == "owner_decision"
+        }
+        if required_decisions and not any(
+            question_id in reason for question_id in required_decisions for reason in recorded_decisions
+        ):
+            raise SDDContractError("approval_requirements must include approval-required clarification IDs")
+    if plan["policy_check"]["independent_review_required"] and not any(
+        item["kind"] in {"independent_review", "security_review"} for item in approvals
+    ):
+        raise SDDContractError("approval_requirements must include the required independent review")
+
+    _enum(data["runtime_gate"], {"not_required", "external_qualification_required", "blocked"}, "runtime_gate")
+    isolation = plan["runtime_requirements"]["required_isolation"]
+    if isolation == "none" and data["runtime_gate"] != "not_required":
+        raise SDDContractError("runtime_gate must be not_required when the plan declares no isolation requirement")
+    if isolation != "none" and data["runtime_gate"] == "not_required":
+        raise SDDContractError("runtime_gate cannot be not_required when isolation is required")
+    expected_egress = {
+        "not_required": "not_required",
+        "denied": "denied",
+        "approval_required": "approval_required",
+    }[plan["model_and_egress"]["remote_egress"]]
+    _enum(data["model_egress_gate"], {"not_required", "approval_required", "denied"}, "model_egress_gate")
+    if data["model_egress_gate"] != expected_egress:
+        raise SDDContractError("model_egress_gate does not match technical plan")
+
+    findings = _records(data["findings"], "findings")
+    finding_ids: set[str] = set()
+    severities: set[str] = set()
+    for index, item in enumerate(findings):
+        where = f"findings[{index}]"
+        _exact_keys(item, {"id", "category", "severity", "summary", "references"}, where)
+        _stable_id(item["id"], f"{where}.id", "FIND")
+        if item["id"] in finding_ids:
+            raise SDDContractError(f"duplicate finding id: {item['id']}")
+        finding_ids.add(item["id"])
+        _enum(item["category"], {
+            "traceability", "ambiguity", "security", "privacy", "cost",
+            "runtime", "verification", "approval", "consistency",
+        }, f"{where}.category")
+        _enum(item["severity"], {"info", "warning", "blocker"}, f"{where}.severity")
+        severities.add(item["severity"])
+        _text(item["summary"], f"{where}.summary", _MAX_TEXT)
+        _id_list(item["references"], f"{where}.references")
+
+    _text(data["checked_at"], "checked_at", 64)
+    _string_list(data["limitations"], "limitations")
+    if missing_coverage and not any(
+        item["category"] == "traceability" and item["severity"] == "blocker"
+        for item in findings
+    ):
+        raise SDDContractError("missing task coverage requires a traceability blocker finding")
+    if open_question_ids and not any(
+        item["category"] == "ambiguity" and item["severity"] == "blocker"
+        for item in findings
+    ) and any(item["blocking"] for item in spec["unresolved_questions"] if item["id"] in open_question_ids):
+        raise SDDContractError("open blocking questions require an ambiguity blocker finding")
+    if approvals and not any(
+        item["category"] == "approval" and item["severity"] == "blocker"
+        for item in findings
+    ):
+        raise SDDContractError("pending approval requirements require an approval blocker finding")
+    if data["runtime_gate"] != "not_required" and not any(
+        item["category"] == "runtime" and item["severity"] == "blocker"
+        for item in findings
+    ):
+        raise SDDContractError("runtime qualification gate requires a runtime blocker finding")
+    if data["model_egress_gate"] != "not_required" and not any(
+        item["category"] in {"privacy", "security"} and item["severity"] == "blocker"
+        for item in findings
+    ):
+        raise SDDContractError("model egress gate requires a security or privacy blocker finding")
+    if plan["policy_check"]["status"] == "blocked" and not any(
+        item["category"] == "consistency" and item["severity"] == "blocker"
+        for item in findings
+    ):
+        raise SDDContractError("blocked technical plan requires a consistency blocker finding")
+
+    expected_readiness = (
+        "blocked" if "blocker" in severities
+        else "ready_with_warnings" if "warning" in severities
+        else "ready"
+    )
+    _enum(data["readiness"], {"ready", "ready_with_warnings", "blocked"}, "readiness")
+    if data["readiness"] != expected_readiness:
+        raise SDDContractError("readiness does not match finding severities")
+    if data["readiness"] == "ready" and (open_question_ids or approvals or missing_coverage):
+        raise SDDContractError("analysis cannot be ready with open questions, approvals, or missing coverage")
+    return dict(data)
+
+
+def validate_sdd_artifact(
+    value: Mapping[str, Any],
+    *,
+    specification: Mapping[str, Any] | None = None,
+    technical_plan: Mapping[str, Any] | None = None,
+    task_dag: Mapping[str, Any] | None = None,
+    decision_log: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
     """Dispatch validation by artifact_type; unknown types fail closed."""
     data = _object(value, "artifact")
     kind = data.get("artifact_type")
@@ -380,6 +562,13 @@ def validate_sdd_artifact(value: Mapping[str, Any], *, specification: Mapping[st
         if specification is None:
             raise SDDContractError("decision_log validation requires its specification")
         return validate_decision_log(data, specification=specification)
+    if kind == "analysis_report":
+        if any(item is None for item in (specification, technical_plan, task_dag)):
+            raise SDDContractError("analysis_report validation requires its specification, technical plan, and task DAG")
+        return validate_analysis_report(
+            data, specification=specification, technical_plan=technical_plan,
+            task_dag=task_dag, decision_log=decision_log,
+        )
     raise SDDContractError("unsupported SDD artifact_type")
 
 
