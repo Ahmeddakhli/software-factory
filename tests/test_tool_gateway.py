@@ -398,7 +398,7 @@ def test_tool_gateway_status_is_authorization_only():
     assert status["token_storage"] == "sha256_hash_only"
     assert status["token_replay"] == "denied_single_use"
     assert status["fencing_revocation"] == "automatic"
-    assert status["tool_execution"] == "not_implemented"
+    assert status["execution_handoff_contract"] == "available"\n    assert status["tool_execution"] == "disabled_until_independent_runtime_qualification"
     assert status["worker_execution_enabled"] is False
 
 
@@ -436,7 +436,7 @@ def test_capability_token_expiry_is_enforced_before_lease_expiry(tmp_path, monke
 def test_tool_gateway_status_cli_is_authorization_only(capsys):
     assert main(["tool", "status"]) == 0
     status = json.loads(capsys.readouterr().out)
-    assert status["tool_execution"] == "not_implemented"
+    assert status["execution_handoff_contract"] == "available"\n    assert status["tool_execution"] == "disabled_until_independent_runtime_qualification"
     assert status["worker_execution_enabled"] is False
 
 
