@@ -17,6 +17,7 @@ from software_factory.runtime import ExecutionResult, FixtureRuntime, runtime_st
 from software_factory.coordinator import Coordinator, coordinator_status
 from software_factory.models import ModelProviderDescriptor, ModelEgressBroker, model_route_status, route as model_route
 from software_factory.inference import resource_aware_status
+from software_factory.workforce import list_roles, plan_workforce
 from software_factory.context import build_context, context_builder_status
 from software_factory.skills import skill_status, verify_inventory, write_inventory
 from software_factory.aca_sandbox_plan import TIERS, SandboxCostRates, build_aca_sandbox_plan, validate_aca_sandbox_plan
@@ -486,6 +487,12 @@ def build_parser() -> argparse.ArgumentParser:
     run_next.add_argument("--fixtures-file", type=Path, required=True)
     run_next.add_argument("--lease-seconds", type=int, default=60)
     coordinator_commands.add_parser("status", help="Show Coordinator execution boundaries")
+
+    workforce = commands.add_parser("workforce", help="Plan a hybrid AI Workforce team without executing it")
+    workforce_commands = workforce.add_subparsers(dest="workforce_command", required=True)
+    workforce_commands.add_parser("roles", help="List built-in Workforce role contracts")
+    workforce_plan = workforce_commands.add_parser("plan", help="Compose a role-based team and task plan from JSON")
+    workforce_plan.add_argument("--file", type=Path, required=True)
     return parser
 
 
@@ -494,6 +501,24 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     try:
+        if args.command == "workforce" and args.workforce_command == "roles":
+            print(json.dumps(list_roles(), ensure_ascii=False, indent=2))
+            return 0
+
+        if args.command == "workforce" and args.workforce_command == "plan":
+            request = _load_json_object(args.file)
+            allowed = {"work_item", "task_type", "risk", "requested_autonomy"}
+            if set(request) - allowed or not {"work_item", "task_type", "risk"}.issubset(request):
+                raise ValueError("Workforce plan file must contain work_item, task_type, risk, and optional requested_autonomy")
+            result = plan_workforce(
+                request["work_item"],
+                task_type=request["task_type"],
+                risk=request["risk"],
+                requested_autonomy=request.get("requested_autonomy", "L1"),
+            )
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+            return 0
+
         if args.command == "init":
             path = service.initialize(args.db)
             print(f"Factory initialized: {path}")
