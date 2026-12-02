@@ -10,7 +10,7 @@ import hashlib
 import json
 import uuid
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from software_factory.db import session
 from software_factory.service import _append_event, _now
@@ -25,9 +25,29 @@ def persist_workforce_plan(
     plan: dict[str, Any],
     *,
     expected_work_item_version: int | None = None,
+    qualification_verifier: Callable[[dict[str, Any]], bool] | None = None,
 ) -> dict[str, Any]:
     """Persist an immutable plan and role-scoped delegation envelopes atomically."""
     normalized = _validate_plan(plan)
+    for assignment in normalized["assignments"]:
+        if assignment["assignment_status"] == "assigned":
+            if qualification_verifier is None:
+                raise WorkforcePersistenceError(
+                    "assigned executors require a trusted qualification_verifier at persistence time"
+                )
+            claim = {
+                "executor_id": assignment["executor_id"],
+                "executor_kind": assignment["executor_kind"],
+                "role_id": assignment["role_id"],
+                "qualification_digest": assignment["qualification_digest"],
+                "project_id": normalized["project_id"],
+                "work_item_id": normalized["work_item_id"],
+            }
+            if qualification_verifier(claim) is not True:
+                raise WorkforcePersistenceError(
+                    f"executor qualification failed at persistence time: "
+                    f"{assignment['executor_id']} / {assignment['role_id']}"
+                )
     if expected_work_item_version is not None and (
         type(expected_work_item_version) is not int or expected_work_item_version < 0
     ):
@@ -275,12 +295,17 @@ def _validate_plan(plan: Any) -> dict[str, Any]:
         executor_kind = assignment.get("executor_kind")
         if status not in {"assigned", "unassigned"}:
             raise WorkforcePersistenceError("assignment_status must be assigned or unassigned")
+        qualification_digest = assignment.get("qualification_digest")
         if status == "assigned":
             if not isinstance(executor_id, str) or not executor_id.strip():
                 raise WorkforcePersistenceError("assigned roles require an executor_id")
             if executor_kind not in {"agent", "worker", "tool"}:
                 raise WorkforcePersistenceError("assigned roles require a valid executor_kind")
-        elif executor_id is not None or executor_kind is not None:
+            if not isinstance(qualification_digest, str) or len(qualification_digest) != 64 or any(
+                char not in "0123456789abcdef" for char in qualification_digest
+            ):
+                raise WorkforcePersistenceError("assigned roles require a lowercase SHA-256 qualification_digest")
+        elif executor_id is not None or executor_kind is not None or qualification_digest is not None:
             raise WorkforcePersistenceError("unassigned roles must not name an executor")
         assignment_by_role[role_id] = assignment
     if set(assignment_by_role) != set(roles):
