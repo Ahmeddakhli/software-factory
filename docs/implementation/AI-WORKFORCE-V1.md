@@ -67,3 +67,37 @@ The GitHub Actions Factory CI workflow runs the full suite on the implementation
 - Runtime isolation qualification and capability-token enforcement.
 
 Do not enable execution by changing the output flags. Execution requires a separate implementation that integrates existing Policy, Approval, Context, Resource-Aware Inference, Tool Gateway, Coordinator, and qualified Runtime boundaries.
+
+
+## CLI
+
+List roles:
+
+```bash
+sf workforce roles
+```
+
+Create a JSON input file (inside the current working directory):
+
+```json
+{
+  "work_item": {
+    "work_item_id": "work-123",
+    "project_id": "transitx",
+    "title": "Fix booking validation",
+    "description": "Reject invalid booking input.",
+    "acceptance_criteria": ["Invalid input is rejected"]
+  },
+  "task_type": "bugfix",
+  "risk": "low",
+  "requested_autonomy": "L1"
+}
+```
+
+Generate a plan:
+
+```bash
+sf workforce plan --file workforce.json
+```
+
+The CLI deliberately does not accept executor candidates because it has no configured trusted qualification registry. It therefore produces an unstaffed plan and never dispatches it.
