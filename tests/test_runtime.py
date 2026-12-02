@@ -3,7 +3,7 @@ import uuid
 
 import pytest
 
-from software_factory import dispatch_store, service
+from software_factory import dispatch_store, lease_validation, service
 from software_factory.runtime import (
     ExecutionResult,
     FixtureRuntime,
@@ -181,3 +181,87 @@ def test_runtime_status_reports_local_sandbox_disabled():
     assert status["local_sandbox_runtime"] == "disabled"
     assert status["local_sandbox_qualification"] == "not_qualified"
     assert status["execution_performed"] is False
+
+
+
+class RecordingRuntime:
+    runtime_name = "recording-test"
+
+    def __init__(self):
+        self.calls = 0
+
+    def assert_qualified(self):
+        return None
+
+    def execute(self, contract, *, fixture_id=None):
+        self.calls += 1
+        return ExecutionResult(exit_code=0)
+
+
+def _claim_for_direct_supervisor_call(database, attempt):
+    return dispatch_store.claim_dispatch_attempt(
+        database,
+        attempt_id=attempt["attempt_id"],
+        worker_id="implementer-01",
+        lease_seconds=30,
+    )
+
+
+def test_direct_supervisor_call_rejects_forged_lease_before_runtime(tmp_path):
+    database = tmp_path / "factory.sqlite3"
+    attempt = make_attempt(database)
+    lease = _claim_for_direct_supervisor_call(database, attempt)
+    runtime = RecordingRuntime()
+    supervisor = RuntimeSupervisor(str(database), runtime)
+
+    forged = dict(lease, lease_token="not-the-issued-bearer-token")
+    with pytest.raises(ValueError, match="lease token mismatch"):
+        supervisor.run_claimed_attempt(
+            attempt_id=attempt["attempt_id"],
+            worker_id="implementer-01",
+            lease=forged,
+        )
+
+    assert runtime.calls == 0
+    assert dispatch_store.get_dispatch_attempt(database, attempt_id=attempt["attempt_id"])["status"] == "Running"
+
+
+def test_direct_supervisor_call_rejects_wrong_worker_before_runtime(tmp_path):
+    database = tmp_path / "factory.sqlite3"
+    attempt = make_attempt(database)
+    lease = _claim_for_direct_supervisor_call(database, attempt)
+    runtime = RecordingRuntime()
+    supervisor = RuntimeSupervisor(str(database), runtime)
+
+    with pytest.raises(ValueError, match="lease does not match"):
+        supervisor.run_claimed_attempt(
+            attempt_id=attempt["attempt_id"],
+            worker_id="different-worker",
+            lease=lease,
+        )
+
+    assert runtime.calls == 0
+
+
+def test_direct_supervisor_call_rejects_expired_lease_before_runtime(tmp_path, monkeypatch):
+    database = tmp_path / "factory.sqlite3"
+    attempt = make_attempt(database)
+    base = datetime.now(timezone.utc)
+    monkeypatch.setattr(dispatch_store, "_now", lambda: base.isoformat())
+    lease = _claim_for_direct_supervisor_call(database, attempt)
+    monkeypatch.setattr(
+        lease_validation,
+        "_now",
+        lambda: (base + timedelta(seconds=31)).isoformat(),
+    )
+    runtime = RecordingRuntime()
+    supervisor = RuntimeSupervisor(str(database), runtime)
+
+    with pytest.raises(ValueError, match="dispatch lease has expired"):
+        supervisor.run_claimed_attempt(
+            attempt_id=attempt["attempt_id"],
+            worker_id="implementer-01",
+            lease=lease,
+        )
+
+    assert runtime.calls == 0
