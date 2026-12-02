@@ -215,3 +215,31 @@ Completion is accepted only when the bound attempt is Succeeded and the referenc
 The lifecycle view is a projection over immutable plan/delegation rows, append-only lifecycle events, dispatch attempts, and verification evidence. A downstream task is reported ReadyForDispatch only after every declared prerequisite has a recorded trusted completion. The underlying persisted delegation envelope is never updated.
 
 Important current limitation: the trusted verification adapter remains disabled. The lifecycle and rejection gates are implemented, but no dependent task can become trusted-complete until an independently qualified verifier writes trusted evidence. Agent and Tool delegations also remain outside the process-Worker dispatch bridge. Live invocation remains disabled.
+
+
+## Resource-aware Agent invocation v1
+
+The module `software_factory.workforce_agent_invocation` adds a bounded API for
+invoking a prepared Agent delegation through the existing model gateway.
+
+Before any model invocation it reloads the plan and delegation from the
+Factory database, verifies the immutable plan digest and current WorkItem
+version/state, checks the Prepared delegation and exact Agent assignment,
+re-runs the trusted Agent qualification verifier, and binds the role-filtered
+context to the delegation's project, WorkItem, role, and acceptance criteria.
+
+The role maps to a model task type (for example Product Analyst → analysis,
+Architect → design, Developer → code, QA → test). Model selection and provider
+qualification remain owned by Resource-Aware Inference and the independent
+provider-adapter attestation gate. Remote calls still require the exact
+one-time Model Egress Broker approval scoped to the delegation ID and context.
+
+The Agent returns bounded text only. The module does not issue tool
+capabilities, dispatch a Worker, start a process, change WorkItem state, or
+complete/release a delegation. It appends metadata-only invocation events;
+response text is returned to the caller and is not persisted in the audit event.
+
+The implementation is an API seam, not a default-enabled Agent registry or
+CLI. The Workforce status remains disabled until trusted executor/model
+qualification and provider attestation are configured. Tests use fake local
+providers only; no live model request or network access occurs.
