@@ -136,6 +136,8 @@ def execute_tool_call(
         worker_id=worker_id,
         operation=operation,
         resource=resource,
+        lease_token=lease_token,
+        fencing_token=fencing_token,
     )
     if authorization.get("authorized") is not True:
         return {
