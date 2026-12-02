@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import sqlite3
+
 import pytest
 
 from software_factory import service
@@ -120,6 +122,11 @@ def sdd_bundle(item):
     }
 
 
+def checkpoint_database(database):
+    with sqlite3.connect(database) as connection:
+        connection.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+
+
 def create_binding(database, item, bundle):
     work_item_input = {
         "work_item_id": item["work_item_id"], "project_id": item["project_id"],
@@ -134,6 +141,7 @@ def create_binding(database, item, bundle):
         database, plan, expected_work_item_version=item["version"],
     )
     stored = get_workforce_plan(database, plan_id=persisted["plan_id"])
+    checkpoint_database(database)
     delegations = stored["delegations"]
     bindings = []
     for sdd_task, delegation in zip(bundle["task_dag"]["tasks"], delegations, strict=True):
@@ -193,6 +201,7 @@ def test_workforce_binding_rejects_stale_work_item_version(tmp_path):
         database, work_item_id=item["work_item_id"],
         target_status="Ready", expected_version=item["version"],
     )
+    checkpoint_database(database)
     with pytest.raises(ValueError, match="Workforce plan is stale"):
         preview_sdd_bundle(database, **bundle, workforce_binding=binding)
 
