@@ -1,11 +1,12 @@
 from __future__ import annotations
 
-import os
+import json
 
 import pytest
 
 from software_factory import service
 from software_factory.sdd_preview import preview_sdd_bundle
+from software_factory.cli import main
 
 
 def make_bundle(work_item_id: str):
@@ -102,7 +103,7 @@ def test_sdd_preview_binds_bundle_to_existing_work_item_read_only(tmp_path):
     assert database.stat().st_mtime_ns == before
 
 
-def test_sdd_preview_rejects_work_item_or_project_mismatch(tmp_path):
+def test_sdd_preview_rejects_unknown_work_item(tmp_path):
     database = tmp_path / "factory.sqlite3"
     service.initialize(database)
     service.register_project(
@@ -146,4 +147,40 @@ def test_sdd_preview_refuses_wal_sidecar_without_opening_database(tmp_path):
     before = database.stat().st_mtime_ns
     with pytest.raises(ValueError, match="WAL sidecar"):
         preview_sdd_bundle(database, **bundle)
+    assert database.stat().st_mtime_ns == before
+
+
+def test_sdd_preview_cli_is_read_only_and_reports_artifact_links(tmp_path, capsys):
+    database = tmp_path / "factory.sqlite3"
+    service.initialize(database)
+    service.register_project(
+        database, project_id="demo", name="Demo Project",
+        repository="https://github.com/example/demo",
+    )
+    item = service.create_work_item(
+        database, project_id="demo", title="Demo WorkItem",
+        description="A preview test.", acceptance_criteria=["Return matching data."],
+    )
+    bundle = make_bundle(item["work_item_id"])
+    files = {}
+    for name, artifact in bundle.items():
+        path = tmp_path / f"{name}.json"
+        path.write_text(json.dumps(artifact), encoding="utf-8")
+        files[name] = path
+    before = database.stat().st_mtime_ns
+
+    result = main([
+        "--db", str(database), "sdd", "preview",
+        "--specification-file", str(files["specification"]),
+        "--technical-plan-file", str(files["technical_plan"]),
+        "--task-dag-file", str(files["task_dag"]),
+        "--analysis-report-file", str(files["analysis_report"]),
+    ])
+
+    assert result == 0
+    output = json.loads(capsys.readouterr().out)
+    assert output["preview_only"] is True
+    assert output["dispatch_performed"] is False
+    assert output["work_item"]["work_item_id"] == item["work_item_id"]
+    assert output["artifacts"]["analysis_report"] == "demo.analysis.v1"
     assert database.stat().st_mtime_ns == before
