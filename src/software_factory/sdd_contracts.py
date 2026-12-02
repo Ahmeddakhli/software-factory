@@ -349,10 +349,10 @@ def validate_decision_log(
             raise SDDContractError(f"{where}.blocking does not match the specification")
 
     all_questions = set(source_questions)
-    if resolved_questions | open_ids != all_questions or resolved_questions & open_ids:
-        raise SDDContractError("decision_log must account for every specification question exactly once")
     if not questions_that_must_remain_open <= open_ids:
         raise SDDContractError("recommendations and approval-required decisions must remain open")
+    if resolved_questions | open_ids != all_questions or resolved_questions & open_ids:
+        raise SDDContractError("decision_log must account for every specification question exactly once")
     for question_id in resolved_questions - open_ids:
         decision = next(item for item in decisions if item["question_id"] == question_id)
         if decision["decision_source"] != "owner_input" or decision["approval_required"]:
