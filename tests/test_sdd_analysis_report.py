@@ -154,3 +154,25 @@ def test_analysis_report_rejects_unknown_authority_fields():
             report, specification=specification(),
             technical_plan=technical_plan(), task_dag=task_dag(),
         )
+
+
+
+def test_analysis_report_requires_critical_risk_blocker():
+    dag = task_dag()
+    dag["tasks"][0]["risk_level"] = "critical"
+    report = analysis_report()
+    with pytest.raises(SDDContractError, match="critical-risk tasks require"):
+        validate_analysis_report(
+            report, specification=specification(),
+            technical_plan=technical_plan(), task_dag=dag,
+        )
+    report["readiness"] = "blocked"
+    report["findings"] = [{
+        "id": "FIND-001", "category": "security", "severity": "blocker",
+        "summary": "Critical-risk task requires independent risk treatment.",
+        "references": ["TASK-001"],
+    }]
+    assert validate_analysis_report(
+        report, specification=specification(),
+        technical_plan=technical_plan(), task_dag=dag,
+    )["readiness"] == "blocked"
