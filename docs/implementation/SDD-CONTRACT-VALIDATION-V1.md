@@ -13,6 +13,7 @@ The first implementation slice provides strict, bounded validation for four decl
 - `decision_log`: a specification-bound clarification record that accounts for every unresolved question, distinguishes agent recommendations from owner input, and keeps recommendations or approval-required decisions open.
 - `analysis_report`: a cross-artifact readiness assessment bound to the exact specification, technical plan, task DAG, and optional decision log; verifies traceability and requires explicit blockers for unresolved gates.
 - `verification_evidence`: a bounded run record bound to the analysis report and task DAG, with source revision, changed-file digests, command/environment, timezone-aware timestamps, exit status, output reference/digest, and explicit fixture-vs-real classification.
+- `workforce_binding`: a digest-bound one-to-one mapping from SDD task IDs to immutable Workforce delegations, checked against the persisted plan, role mapping, WorkItem version, and dependency ordering.
 
 The validator uses only the Python standard library. Unknown fields are rejected so an artifact cannot smuggle in undeclared control fields such as `status`, `dispatch`, `approval`, or arbitrary agent instructions.
 
@@ -49,7 +50,7 @@ sf --db ~/.software-factory/factory.sqlite3 sdd preview \
   --analysis-report-file ./analysis-report.json
 ```
 
-Optional `--decision-log-file` and `--verification-evidence-file` inputs are accepted. Preview opens the existing Factory database in read-only mode, requires the current schema version, and confirms that the bundle's project and WorkItem IDs match a registered WorkItem. It does not create a database, apply migrations, persist artifacts, or change WorkItem state. Databases with a WAL sidecar are refused rather than risking sidecar writes; checkpoint them separately before preview.
+Optional `--decision-log-file`, `--verification-evidence-file`, and `--workforce-binding-file` inputs are accepted. The Workforce binding file is checked against its persisted immutable plan and delegation rows; every SDD task and every delegation must be mapped exactly once, executor roles must align, and Workforce dependencies must preserve SDD dependency order. Preview opens the existing Factory database in read-only mode, requires the current schema version, and confirms that the bundle's project and WorkItem IDs match a registered WorkItem. It does not create a database, apply migrations, persist artifacts, change WorkItem state, create Workforce plans, or dispatch delegations. Databases with a WAL sidecar are refused rather than risking sidecar writes; checkpoint them separately before preview.
 
 ## Validation invariants in v1
 
@@ -80,4 +81,4 @@ The `parallelizable` field is descriptive planning metadata only. The existing C
 
 ## Deferred contracts
 
-No additional artifact contracts are implemented beyond the six listed above.
+No additional artifact contracts are implemented beyond the seven listed above.
