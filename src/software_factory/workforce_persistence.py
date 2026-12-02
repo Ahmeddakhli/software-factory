@@ -29,25 +29,6 @@ def persist_workforce_plan(
 ) -> dict[str, Any]:
     """Persist an immutable plan and role-scoped delegation envelopes atomically."""
     normalized = _validate_plan(plan)
-    for assignment in normalized["assignments"]:
-        if assignment["assignment_status"] == "assigned":
-            if qualification_verifier is None:
-                raise WorkforcePersistenceError(
-                    "assigned executors require a trusted qualification_verifier at persistence time"
-                )
-            claim = {
-                "executor_id": assignment["executor_id"],
-                "executor_kind": assignment["executor_kind"],
-                "role_id": assignment["role_id"],
-                "qualification_digest": assignment["qualification_digest"],
-                "project_id": normalized["project_id"],
-                "work_item_id": normalized["work_item_id"],
-            }
-            if qualification_verifier(claim) is not True:
-                raise WorkforcePersistenceError(
-                    f"executor qualification failed at persistence time: "
-                    f"{assignment['executor_id']} / {assignment['role_id']}"
-                )
     if expected_work_item_version is not None and (
         type(expected_work_item_version) is not int or expected_work_item_version < 0
     ):
@@ -75,6 +56,28 @@ def persist_workforce_plan(
         criteria = json.loads(item["acceptance_criteria_json"])
         if any(task["acceptance_criteria"] != criteria for task in normalized["tasks"]):
             raise WorkforcePersistenceError("task acceptance criteria do not match the registered WorkItem")
+
+        for assignment in normalized["assignments"]:
+            if assignment["assignment_status"] == "assigned":
+                if qualification_verifier is None:
+                    raise WorkforcePersistenceError(
+                        "assigned executors require a trusted qualification_verifier at persistence time"
+                    )
+                claim = {
+                    "executor_id": assignment["executor_id"],
+                    "executor_kind": assignment["executor_kind"],
+                    "role_id": assignment["role_id"],
+                    "qualification_digest": assignment["qualification_digest"],
+                    "project_id": normalized["project_id"],
+                    "work_item_id": normalized["work_item_id"],
+                    "work_item_version": item["version"],
+                    "plan_digest": normalized["plan_digest"],
+                }
+                if qualification_verifier(claim) is not True:
+                    raise WorkforcePersistenceError(
+                        f"executor qualification failed at persistence time: "
+                        f"{assignment['executor_id']} / {assignment['role_id']}"
+                    )
 
         plan_id = str(uuid.uuid5(
             uuid.NAMESPACE_URL,
