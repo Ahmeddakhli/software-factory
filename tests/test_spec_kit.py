@@ -143,3 +143,15 @@ def test_inventory_verifier_detects_tampered_adoption_policy(tmp_path):
 
     assert report["valid"] is False
     assert report["changed_fields"] == ["adoption"]
+
+
+def test_inventory_verifier_rejects_unknown_manifest_fields(tmp_path):
+    root = tmp_path / "fixture"
+    root.mkdir()
+    manifest = inventory_scaffold(root)
+    manifest["trusted"] = True
+
+    report = verify_inventory(root, manifest)
+
+    assert report["valid"] is False
+    assert report["changed_fields"] == ["trusted"]
