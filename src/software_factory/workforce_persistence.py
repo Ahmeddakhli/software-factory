@@ -306,8 +306,6 @@ def _validate_plan(plan: Any) -> dict[str, Any]:
             raise WorkforcePersistenceError("task dependencies must be non-empty task IDs")
         if any(dependency not in seen_tasks for dependency in task["depends_on"]):
             raise WorkforcePersistenceError("task DAG must be topologically ordered with dependencies before dependents")
-        if task["role_id"] != task.get("role_id") or task["role_id"] not in assignment_by_role:
-            raise WorkforcePersistenceError("task role has no matching assignment")
         seen_tasks.add(task_id)
     if len(seen_tasks) != len(roles) or {task["role_id"] for task in tasks} != set(roles):
         raise WorkforcePersistenceError("each role must map to exactly one delegation task")
