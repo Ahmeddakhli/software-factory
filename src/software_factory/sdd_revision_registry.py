@@ -170,6 +170,19 @@ def register_sdd_revision(
                 _canonical(provenance_value), actor_id, actor_role, created_at,
             ),
         )
+        if verified_principal is not None:
+            connection.execute(
+                """INSERT INTO sdd_revision_principal_bindings(
+                    revision_id, issuer, subject_id, roles_json, authn_context,
+                    assurance_level, signer_id, claims_digest, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    revision_id, verified_principal["issuer"], verified_principal["subject_id"],
+                    _canonical(verified_principal["roles"]), verified_principal["authn_context"],
+                    verified_principal["assurance_level"], verified_principal["signer_id"],
+                    verified_principal["claims_digest"], created_at,
+                ),
+            )
         _append_event(
             connection, aggregate_type="SDDArtifact",
             aggregate_id=f"{work_item_id}:{artifact_type}:{artifact_id}",
@@ -181,6 +194,8 @@ def register_sdd_revision(
                 "revision_number": revision_number, "artifact_digest": artifact_digest,
                 "previous_revision_digest": previous_digest,
                 "actor_id": actor_id, "actor_role": actor_role,
+                "actor_identity_kind": "externally_attested" if verified_principal else "caller_asserted",
+                "actor_identity_claims_digest": verified_principal["claims_digest"] if verified_principal else None,
             },
             created_at=created_at,
         )
@@ -189,6 +204,8 @@ def register_sdd_revision(
         "revision_id": revision_id, "revision_number": revision_number,
         "artifact_type": artifact_type, "artifact_id": artifact_id,
         "artifact_digest": artifact_digest, "previous_revision_digest": previous_digest,
+        "actor_identity_kind": "externally_attested" if verified_principal else "caller_asserted",
+        "actor_identity_claims_digest": verified_principal["claims_digest"] if verified_principal else None,
         "work_item_version": item["version"], "idempotent_replay": False,
         "approval_performed": False, "dispatch_performed": False,
         "execution_performed": False,
