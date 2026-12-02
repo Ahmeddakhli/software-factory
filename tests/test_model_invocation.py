@@ -376,7 +376,7 @@ def test_provider_failure_is_not_retried_or_fallbacked(tmp_path):
             "SELECT event_type, payload_json FROM events WHERE aggregate_type = 'ModelInvocation'"
         ).fetchone()
     assert event["event_type"] == "ModelInvocationFailed"
-    assert '"automatic_retry":false' in event["payload_json"]
+    assert json.loads(event["payload_json"])["automatic_retry"] is False
 
 
 def test_local_invocation_rejects_tampered_context_digest_before_provider_call(tmp_path):
