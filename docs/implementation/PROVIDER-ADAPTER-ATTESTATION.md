@@ -59,3 +59,14 @@ The signer signs the canonical manifest payload excluding `report_digest` and th
 The gate can be passed directly as `adapter_qualification_verifier` to the generic model invocation gateway. It qualifies adapter identity only; the selected model must still pass the Resource-Aware Inference model-qualification verifier, and remote invocation must still consume exact Model Egress Broker approval.
 
 CI uses ephemeral test keys and local temporary files only. No real signing keys, API keys, provider requests, or cloud resources are involved.
+
+
+## Runtime binding integrity
+
+The generic invocation gateway computes SHA-256 over the regular Python source
+module that defines each adapter and requires the supplied binding digest to
+match. It rechecks that digest immediately before adapter qualification and
+routing, before any remote approval can be consumed. Non-source adapters and
+source modules larger than 4 MiB fail closed and require a separately reviewed
+artifact loader. This digest binds the defining source module; it does not by
+itself attest third-party dependencies or the Python interpreter/runtime.
