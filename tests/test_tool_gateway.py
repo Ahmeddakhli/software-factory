@@ -16,6 +16,7 @@ from software_factory.tool_gateway import (
     list_capabilities,
     resource_for_argv,
     tool_gateway_status,
+    verify_active_lease,
 )
 from software_factory.tool_execution import (
     ToolExecutionResult,
@@ -783,3 +784,37 @@ def test_expired_capability_never_reaches_qualified_runtime(tmp_path):
     assert result["reason"] == "capability_expired"
     assert runtime.calls == []
     assert list_capabilities(database, attempt_id=attempt["attempt_id"])[0]["status"] == "Expired"
+
+
+
+def test_runtime_can_revalidate_exact_active_lease_before_each_operation(tmp_path):
+    database = tmp_path / "factory.sqlite3"
+    _item, attempt, lease = make_running_attempt(database)
+
+    result = verify_active_lease(
+        database,
+        attempt_id=attempt["attempt_id"],
+        worker_id="implementer-01",
+        lease_token=lease["lease_token"],
+        fencing_token=lease["fencing_token"],
+    )
+    assert result["active"] is True
+    assert result["attempt_id"] == attempt["attempt_id"]
+    assert result["worker_id"] == "implementer-01"
+
+    with pytest.raises(ToolGatewayError, match="stale dispatch fencing token"):
+        verify_active_lease(
+            database,
+            attempt_id=attempt["attempt_id"],
+            worker_id="implementer-01",
+            lease_token=lease["lease_token"],
+            fencing_token=lease["fencing_token"] + 1,
+        )
+    with pytest.raises(ToolGatewayError, match="dispatch lease token mismatch"):
+        verify_active_lease(
+            database,
+            attempt_id=attempt["attempt_id"],
+            worker_id="implementer-01",
+            lease_token="z" * 64,
+            fencing_token=lease["fencing_token"],
+        )
