@@ -22,7 +22,7 @@ Direct `network.request`, model, Git, and deployment operations remain denied by
 6. Consume the one-time capability through `execute_tool_call`, then execute only its exact operation/resource inside the sandbox.
 7. Delete the sandbox on normal completion, lease revocation/expiry, qualification withdrawal, or error; failure to confirm deletion is a hard cleanup error.
 
-The runtime computes a session deadline as the earlier of the dispatch contract expiry and the attempt's creation time plus its wall-time limit. Process execution is monitored against the live lease; if the lease is revoked or expires while a process is running, the sandbox is deleted to terminate the entire process tree.
+The runtime computes a session deadline as the earlier of the dispatch contract expiry, the wall-time limit, and a conservative CPU-budget wall bound derived from the sandbox's maximum CPU quota. Each process also receives a `prlimit` CPU-time ceiling. Process execution is monitored against the live lease; if the lease is revoked or expires while a process is running, the sandbox is deleted to terminate the entire process tree. The dispatch output budget is cumulative across read and process operations, not reset per tool call.
 
 ## Filesystem operations
 
@@ -38,7 +38,7 @@ The runtime computes a session deadline as the earlier of the dispatch contract 
 - The command runs as UID/GID 65534, with an outer wall-clock timeout and a `prlimit` CPU-time limit.
 - The adapter requires `su`, `prlimit`, `timeout`, and `pkill` in the pinned worker image.
 - After each command, it terminates any leftover `nobody` processes. If the lease is lost during execution, the whole sandbox is deleted.
-- Command output is bounded to 64 KiB per stream and then checked against the dispatch output budget.
+- Command output is bounded to 64 KiB total per call and then checked against the remaining cumulative dispatch output budget.
 
 ## Example wiring
 
