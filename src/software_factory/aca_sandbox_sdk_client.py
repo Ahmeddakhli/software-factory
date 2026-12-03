@@ -380,22 +380,7 @@ class AcaSandboxSDKClient:
         except Exception as error:
             raise AcaSandboxError("Azure sandbox egress policy readback failed") from error
 
-    def _exec(self, sandbox: Any, command: str, *, timeout_seconds: int) -> ExecutionResult:
-        if not isinstance(command, str) or not command.strip() or len(command) > _MAX_COMMAND_CHARS:
-            raise ValueError("sandbox command must be a bounded non-empty string")
-        if type(timeout_seconds) is not int or not 1 <= timeout_seconds <= 600:
-            raise ValueError("sandbox command timeout must be between 1 and 600 seconds")
-        project_command = f"cd /workspace/project && {command}"
-        wrapped = shlex.join([
-            "timeout", "--signal=TERM", "--kill-after=5s",
-            f"{timeout_seconds}s",
-            "setpriv", "--no-new-privs", "--bounding-set=-all",
-            "--inh-caps=-all", "--ambient-caps=-all",
-            "--reuid=10001", "--regid=10001", "--clear-groups", "--",
-            "env", "-i", "HOME=/home/sfproject", "USER=sfproject",
-            "LOGNAME=sfproject", "PATH=/usr/local/bin:/usr/bin:/bin",
-            "TMPDIR=/home/sfproject/.tmp", "sh", "-c", project_command,
-        ])
+    def _run_wrapped(self, sandbox: Any, wrapped: str) -> ExecutionResult:
         try:
             response = sandbox.exec(wrapped)
         except Exception as error:
@@ -408,6 +393,35 @@ class AcaSandboxSDKClient:
         if len(stdout.encode("utf-8")) > _MAX_OUTPUT_BYTES or len(stderr.encode("utf-8")) > _MAX_OUTPUT_BYTES:
             raise AcaSandboxError("Azure sandbox command output exceeded the bounded capture limit")
         return ExecutionResult(exit_code, stdout, stderr)
+
+    def _validate_command(self, command: str, timeout_seconds: int) -> None:
+        if not isinstance(command, str) or not command.strip() or len(command) > _MAX_COMMAND_CHARS:
+            raise ValueError("sandbox command must be a bounded non-empty string")
+        if type(timeout_seconds) is not int or not 1 <= timeout_seconds <= 600:
+            raise ValueError("sandbox command timeout must be between 1 and 600 seconds")
+
+    def _exec(self, sandbox: Any, command: str, *, timeout_seconds: int) -> ExecutionResult:
+        self._validate_command(command, timeout_seconds)
+        wrapped = shlex.join([
+            "timeout", "--signal=TERM", "--kill-after=5s",
+            f"{timeout_seconds}s", "sh", "-c", command,
+        ])
+        return self._run_wrapped(sandbox, wrapped)
+
+    def _exec_project(self, sandbox: Any, command: str, *, timeout_seconds: int) -> ExecutionResult:
+        self._validate_command(command, timeout_seconds)
+        project_command = f"cd /workspace/project && {command}"
+        wrapped = shlex.join([
+            "timeout", "--signal=TERM", "--kill-after=5s",
+            f"{timeout_seconds}s",
+            "setpriv", "--no-new-privs", "--bounding-set=-all",
+            "--inh-caps=-all", "--ambient-caps=-all",
+            "--reuid=10001", "--regid=10001", "--clear-groups", "--",
+            "env", "-i", "HOME=/home/sfproject", "USER=sfproject",
+            "LOGNAME=sfproject", "PATH=/usr/local/bin:/usr/bin:/bin",
+            "TMPDIR=/home/sfproject/.tmp", "sh", "-c", project_command,
+        ])
+        return self._run_wrapped(sandbox, wrapped)
 
     def _python_json(self, sandbox: Any, script: str, *, timeout_seconds: int = 60) -> dict[str, Any]:
         command = shlex.join(["python3", "-I", "-c", script])
@@ -527,7 +541,7 @@ class AcaSandboxSDKClient:
             raise AcaSandboxError("sandbox workspace extraction evidence is invalid") from error
 
     def execute(self, sandbox_id: str, command: str, *, timeout_seconds: int) -> ExecutionResult:
-        return self._exec(self._sandbox(sandbox_id), command, timeout_seconds=timeout_seconds)
+        return self._exec_project(self._sandbox(sandbox_id), command, timeout_seconds=timeout_seconds)
 
     def collect_build_output(
         self,
