@@ -385,6 +385,10 @@ class CloudflarePagesClient:
             raise CloudflarePagesError("exact deployment approval could not be consumed") from error
         if not isinstance(authorization, dict) or authorization.get("consumed") is not True:
             raise CloudflarePagesError("deployment approval was not consumed")
+        if authorization.get("idempotent") is True:
+            raise CloudflarePagesError(
+                "approval already has a deployment run; refusing a duplicate provider deployment"
+            )
 
         provider_environment = "preview" if environment == "preview" else "production"
         upload_token = self.get_upload_token(project)
