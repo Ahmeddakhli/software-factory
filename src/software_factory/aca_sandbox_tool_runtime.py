@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import json
 import queue
-import shlex
 import threading
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -293,15 +292,14 @@ class AcaSandboxToolRuntime:
                 raise ValueError("process.exec resource is not canonical JSON argv") from error
             if not isinstance(argv, list) or not argv or any(not isinstance(part, str) for part in argv):
                 raise ValueError("process.exec resource must be a non-empty string argv array")
-            command = shlex.join(argv)
             result_queue: queue.Queue[tuple[bool, Any]] = queue.Queue(maxsize=1)
             active_sandbox_id = self.sandbox_id
 
             def run_sandbox_command() -> None:
                 try:
-                    result_queue.put((True, self.client.execute(
+                    result_queue.put((True, self.client.execute_argv(
                         active_sandbox_id,
-                        command,
+                        argv,
                         timeout_seconds=min(60, self.spec.max_runtime_seconds),
                         cpu_seconds=self.cpu_seconds,
                         max_output_bytes=min(effective_output_limit, 64 * 1024),
