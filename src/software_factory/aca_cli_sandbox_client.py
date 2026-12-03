@@ -29,9 +29,6 @@ from software_factory.aca_sandbox_runtime import (
 from software_factory.workspace_extract import safe_extract_workspace_archive
 
 ACA_CLI_EXPECTED_VERSION = "aca 1.0.0-preview.5"
-ACA_CLI_LINUX_X64_ARCHIVE_SHA256 = (
-    "9c2619f5dc3cb33b99a81e60284614d2ec1016eafb132a803f5678860407355a"
-)
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 _RESOURCE_ID = re.compile(
     r"^/subscriptions/[^/]+/resourceGroups/[^/]+/providers/Microsoft\.App/"
