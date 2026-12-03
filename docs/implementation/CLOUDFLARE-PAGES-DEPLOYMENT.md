@@ -1,0 +1,41 @@
+# Cloudflare Pages static/SPA provider adapter
+
+The first provider adapter accepts **prebuilt static/SPA output only**. It does not run a project build, package manager, Git command, or shell process. The caller must have obtained the output from a separately qualified Worker and verified its immutable build artifact digest.
+
+## Current implementation
+
+- Scans the output directory and rejects symlinks, special files, unsafe paths, .env* files, private-key files, missing root index.html, files above 25 MiB, more than 20,000 files, or more than 100 MiB total.
+- Builds a deterministic SHA-256 content manifest. Cloudflare's Direct Upload API uses its provider content hash as the asset key; SHA-256 remains the Factory-side integrity digest.
+- Requests a short-lived project upload JWT, checks which assets are missing, uploads only missing assets in bounded batches, and creates a deployment from the prebuilt manifest.
+- Requires an exact one-time Factory approval before any provider request. The approval binds project, WorkItem, environment, provider project, branch, commit SHA, artifact digest, plan digest, and previous deployment ID.
+- Polls deployment status, performs HTTPS health checks only on the returned pages.dev URL, and can roll back staging/production when a previously successful deployment ID is supplied and the new health check fails.
+- Preview, staging, and production are mapped to three distinct, pre-created Pages projects. Staging uses that project's production deployment environment; Preview uses preview; Production uses production.
+
+## Create an approval before deployment
+
+Use plan_static(...) to produce a deterministic approval request without network access. The returned action, subject_digest, and scope are the exact values to pass to the existing approval service or CLI. Do not edit any scope field after the plan is produced.
+
+The approval request uses:
+- action: deploy.preview, deploy.staging, or deploy.production
+- digest: the plan SHA-256
+- scope: every exact field returned by plan_static(...), including project_id and work_item_id
+
+The DatabaseApprovalAuthorizer consumes the approval atomically through Factory's exact action/digest/scope checks. An expired, denied, revoked, mismatched, or already-consumed approval stops before the first provider API request.
+
+## Explicit limitations
+
+- No CLI deployment command or automatic project provisioning is enabled.
+- No persistent deployment-run/promotion ledger is implemented yet. The current provider client can validate an exact approval and perform health-check/rollback steps, but it does not yet independently prove that Production uses the exact artifact that passed Staging. Do not enable automatic promotion until the persistent deployment broker is implemented.
+- A successful API upload is not a successful release. Require provider status success and a healthy HTTPS check.
+- If Production health fails and no previous successful deployment ID is supplied, the result is recovery_required; the adapter does not pretend rollback happened.
+- Live deployment remains disabled until the isolated build runtime, persistent deployment broker, promotion ledger, operator-configured projects, and a disposable end-to-end rollback drill are qualified.
+
+## Owner setup requirements
+
+1. Create three separate Cloudflare Pages Direct Upload projects manually: Preview, Staging, and Production. Do not enable automatic Git deployments.
+2. Verify the account plan and limits. Do not upgrade or bind paid Workers/Functions automatically.
+3. Create a narrowly scoped Cloudflare API token with Pages Write and the required read access. Supply it only to the trusted deployment broker, never to Worker/project code.
+4. Keep the API token in the approved secret source; never commit it or include it in the Factory backup.
+5. Configure the project names and account ID only after reviewing the target account and confirming the projects are disposable for the first drill.
+
+The adapter intentionally does not create or delete Cloudflare projects and does not provision any cloud resources.
