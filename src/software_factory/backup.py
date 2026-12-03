@@ -107,6 +107,27 @@ def _require_crypto() -> Any:
     return AESGCM
 
 
+def _read_regular_file_no_follow(path: Path, maximum_bytes: int) -> bytes:
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        descriptor = os.open(path, flags)
+    except OSError as error:
+        raise BackupError("input must be a regular, non-symlink file") from error
+    try:
+        metadata = os.fstat(descriptor)
+        if not stat.S_ISREG(metadata.st_mode):
+            raise BackupError("input must be a regular, non-symlink file")
+        if metadata.st_size > maximum_bytes:
+            raise BackupError("input exceeds its configured size limit")
+        with os.fdopen(descriptor, "rb", closefd=False) as stream:
+            data = stream.read(maximum_bytes + 1)
+        if len(data) > maximum_bytes or len(data) != metadata.st_size:
+            raise BackupError("input changed while being read or exceeds its size limit")
+        return data
+    finally:
+        os.close(descriptor)
+
+
 def _sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
@@ -163,7 +184,7 @@ def _collect_artifacts(root: Path) -> list[tuple[str, bytes]]:
                 raise BackupError("artifact store contains an invalid digest path")
             if item.stat().st_size > _MAX_ARTIFACT_BYTES:
                 raise BackupError("artifact exceeds the configured per-artifact backup limit")
-            data = item.read_bytes()
+            data = _read_regular_file_no_follow(item, _MAX_ARTIFACT_BYTES)
             if not data or _sha256(data) != digest:
                 raise BackupError("artifact content does not match its content-addressed path")
             total += len(data)
@@ -221,8 +242,10 @@ def create_backup(
         if len(manifest_bytes) > _MAX_MANIFEST_BYTES:
             raise BackupError("backup manifest exceeds its size limit")
 
+        if len(database_bytes) + sum(len(data) for _, data in artifacts) + len(manifest_bytes) > _MAX_BACKUP_BYTES:
+            raise BackupError("uncompressed backup exceeds the configured size limit")
         archive_buffer = BytesIO()
-        with tarfile.open(fileobj=archive_buffer, mode="w:gz") as archive:
+        with tarfile.open(fileobj=archive_buffer, mode="w") as archive:
             info = tarfile.TarInfo("database.sqlite3")
             info.size = len(database_bytes)
             info.mode = 0o600
@@ -277,7 +300,7 @@ def restore_backup(
         raise BackupError("backup input must be a regular, non-symlink file")
     if target.exists() or target.is_symlink() or not target.name:
         raise BackupError("restore destination must be a new directory")
-    encrypted = source.read_bytes()
+    encrypted = _read_regular_file_no_follow(source, _MAX_BACKUP_BYTES)
     if len(encrypted) > _MAX_BACKUP_BYTES or len(encrypted) < len(_MAGIC) + _NONCE_BYTES + 16:
         raise BackupError("encrypted backup has an invalid size")
     if encrypted[:len(_MAGIC)] != _MAGIC:
@@ -295,7 +318,7 @@ def restore_backup(
         raise BackupError("decrypted backup exceeds its size limit")
 
     payloads: dict[str, bytes] = {}
-    with tarfile.open(fileobj=BytesIO(plaintext), mode="r:gz") as archive:
+    with tarfile.open(fileobj=BytesIO(plaintext), mode="r:") as archive:
         members = archive.getmembers()
         if not members or len(members) > _MAX_ARTIFACTS + 2:
             raise BackupError("backup archive contains an invalid number of entries")
