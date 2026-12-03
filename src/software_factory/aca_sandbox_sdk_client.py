@@ -732,7 +732,7 @@ finally:
         }, sort_keys=True, separators=(",", ":")).encode("utf-8")).decode("ascii")
         inner_command = (
             "python3 -c "
-            + shlex.quote("import base64,sys;exec(base64.b64decode(sys.argv[1]))")
+            + shlex.quote("import base64,sys; code=base64.b64decode(sys.argv[1]); payload=sys.argv[2]; sys.argv=[sys.argv[0],payload]; exec(code)")
             + " "
             + shlex.quote(script_encoded)
             + " "
@@ -784,7 +784,7 @@ finally:
         ).decode("ascii")
         inner = (
             "python3 -c "
-            + shlex.quote("import base64,sys;exec(base64.b64decode(sys.argv[1]))")
+            + shlex.quote("import base64,sys; code=base64.b64decode(sys.argv[1]); payload=sys.argv[2]; sys.argv=[sys.argv[0],payload]; exec(code)")
             + " "
             + shlex.quote(encoded_script)
             + " "
