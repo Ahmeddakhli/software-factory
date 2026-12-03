@@ -131,7 +131,7 @@ def readiness_status() -> dict[str, Any]:
     }
 
     return {
-        "report_schema_version": 5,
+        "report_schema_version": 6,
         "assessment": "foundation_available_execution_blocked" if blockers else "operational_gates_available",
         "read_only": True,
         "side_effects_performed": False,
@@ -148,6 +148,7 @@ def readiness_status() -> dict[str, Any]:
             "source_and_workspace_contracts": "available",
             "immutable_delivery_handoff_package": "available",
             "persistent_deployment_ledger_and_broker": "available",
+            "passphrase_protected_owner_approval_identity": "available",
         },
         "subsystems": {
             "backup": backup,
