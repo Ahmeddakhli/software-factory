@@ -87,6 +87,11 @@ from software_factory.review import (
     reviewer_status,
 )
 from software_factory.readiness import readiness_status
+from software_factory.deployment_store import (
+    deployment_ledger_status,
+    get_deployment_run,
+    list_deployment_runs,
+)
 from software_factory.dispatch_store import (
     cancel_dispatch_attempt,
     create_dispatch_attempt,
@@ -230,6 +235,15 @@ def build_parser() -> argparse.ArgumentParser:
     backup_restore.add_argument("--input", type=Path, required=True)
     backup_restore.add_argument("--key-file", type=Path, required=True)
     backup_restore.add_argument("--destination", type=Path, required=True)
+
+    deployment = commands.add_parser("deployment", help="Inspect persistent deployment runs")
+    deployment_commands = deployment.add_subparsers(dest="deployment_command", required=True)
+    deployment_commands.add_parser("status", help="Show deployment ledger and promotion readiness")
+    deployment_list = deployment_commands.add_parser("list", help="List deployment runs for a project")
+    deployment_list.add_argument("--project-id", required=True)
+    deployment_list.add_argument("--environment", choices=("preview", "staging", "production"))
+    deployment_show = deployment_commands.add_parser("show", help="Show one deployment run")
+    deployment_show.add_argument("--deployment-id", required=True)
 
     project = commands.add_parser("project", help="Manage registered projects")
     project_commands = project.add_subparsers(dest="project_command", required=True)
@@ -1529,6 +1543,22 @@ def main(argv: list[str] | None = None) -> int:
             )
             print(json.dumps(result, ensure_ascii=False, indent=2))
             return 0 if result["qualified"] else 1
+
+        if args.command == "deployment" and args.deployment_command == "status":
+            print(json.dumps(deployment_ledger_status(), ensure_ascii=False, indent=2))
+            return 0
+
+        if args.command == "deployment" and args.deployment_command == "list":
+            result = list_deployment_runs(
+                args.db, project_id=args.project_id, environment=args.environment
+            )
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+            return 0
+
+        if args.command == "deployment" and args.deployment_command == "show":
+            result = get_deployment_run(args.db, deployment_id=args.deployment_id)
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+            return 0
 
         if args.command == "tool" and args.tool_command == "status":
             print(json.dumps(tool_gateway_status(), ensure_ascii=False, indent=2))
