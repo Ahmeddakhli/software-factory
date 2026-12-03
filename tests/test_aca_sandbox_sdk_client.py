@@ -58,7 +58,7 @@ class FakeSandbox:
     def exec(self, command):
         self.commands.append(command)
         if command == "id -u; id -u nobody; id -g nobody; command -v su; command -v prlimit; command -v timeout":
-            return SimpleNamespace(exit_code=0, stdout="0\n65534\n65534\n/usr/bin/su\n", stderr="")
+            return SimpleNamespace(exit_code=0, stdout="0\n65534\n65534\n/usr/bin/su\n/usr/bin/prlimit\n/usr/bin/timeout\n", stderr="")
         if "base64.b64decode" in command:
             return SimpleNamespace(
                 exit_code=0,
