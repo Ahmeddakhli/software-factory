@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import base64
 import json
 import subprocess
+import uuid
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -76,7 +79,13 @@ class FakeRunner:
             stdout = (
                 json.dumps(self.transfer_evidence)
                 if "safe_extract_workspace_archive" in command
-                else "build ok"
+                else json.dumps({
+                    "exit_code": 0,
+                    "stdout": "build ok",
+                    "stderr": "",
+                    "timed_out": False,
+                    "output_limited": False,
+                })
             )
             return subprocess.CompletedProcess(
                 argv,
@@ -204,8 +213,37 @@ def test_cli_client_transfers_verified_workspace_and_returns_execution_result(tm
     assert transfer.source_repository == "owner/project"
     assert transfer.source_revision == "b" * 40
 
-    result = client.execute("sandbox-123", "python -V", timeout_seconds=60)
-    assert result == ExecutionResult(0, "build ok", "")
+    runner_payload = {
+        "argv": ["python", "-V"],
+        "allowed_argv": [["python", "-V"]],
+        "limits": {
+            "wall_seconds": 60,
+            "cpu_seconds": 30,
+            "memory_mb": 512,
+            "max_output_bytes": 65536,
+        },
+        "max_processes": 4,
+        "workspace": "/tmp/sf-workspace",
+    }
+    encoded = base64.urlsafe_b64encode(
+        json.dumps(runner_payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).decode("ascii")
+    command = (
+        "PYTHONPATH=/tmp/sf-lib python -m software_factory.sandbox_command_runner "
+        "--payload-base64 " + encoded
+    )
+    result = client.execute("sandbox-123", command, timeout_seconds=60)
+    assert result == ExecutionResult(
+        0,
+        json.dumps({
+            "exit_code": 0,
+            "stdout": "build ok",
+            "stderr": "",
+            "timed_out": False,
+            "output_limited": False,
+        }),
+        "",
+    )
     assert client.delete_sandbox("sandbox-123") is True
     assert any("workspace_extract.py" in str(call[0]) for call in runner.calls)
 
@@ -252,13 +290,14 @@ def test_cli_provider_drives_runtime_lifecycle_without_host_project_execution(tm
         qualification_gate=QualifiedGate(),
         artifact_store=store,
         spec=spec,
-        command_provider=lambda _: "python -V",
+        command_provider=lambda _: ["python", "-V"],
     )
 
-    result = runtime.execute({"workspace": descriptor})
+    result = runtime.execute(_dispatch_contract(descriptor))
     assert result == ExecutionResult(0, "build ok", "")
     assert any(call[0][1:3] == ["sandbox", "apply"] for call in runner.calls)
     assert any("safe_extract_workspace_archive" in " ".join(call[0]) for call in runner.calls)
+    assert any("sandbox_command_runner.py" in " ".join(call[0]) for call in runner.calls)
     assert any(call[0][1:3] == ["sandbox", "delete"] for call in runner.calls)
 
 
@@ -300,3 +339,43 @@ def test_cli_client_fails_closed_when_manifest_schema_has_no_private_disk_id():
     with pytest.raises(AcaSandboxError, match="does not declare a private disk resource ID field"):
         client.create_sandbox(request)
     assert not any(call[0][1:3] == ["sandbox", "apply"] for call in runner.calls)
+
+
+def test_cli_client_rejects_arbitrary_remote_shell_commands():
+    client = _client(FakeRunner())
+    with pytest.raises(AcaSandboxError, match="fixed argv-only sandbox command runner"):
+        client.execute("sandbox-123", "python -V", timeout_seconds=60)
+
+
+def _dispatch_contract(descriptor):
+    now = datetime.now(timezone.utc)
+    return {
+        "schema_version": 1,
+        "dispatch_id": str(uuid.uuid4()),
+        "attempt_id": str(uuid.uuid4()),
+        "project_id": "runtime-project",
+        "work_item_id": str(uuid.uuid4()),
+        "work_item_version": 0,
+        "worker_id": "worker-1",
+        "role": "implementer",
+        "task_digest": "d" * 64,
+        "policy_digest": "e" * 64,
+        "approval_ids": [str(uuid.uuid4())],
+        "created_at": now.isoformat(),
+        "expires_at": (now + timedelta(minutes=10)).isoformat(),
+        "capabilities": {
+            "filesystem": {"read_paths": ["main.py"], "write_paths": ["main.py"]},
+            "process": {"allowed_argv": [["python", "-V"]], "max_processes": 4},
+            "network": "deny",
+            "model": "none",
+            "git": "none",
+            "deployment": "none",
+        },
+        "limits": {
+            "wall_seconds": 60,
+            "cpu_seconds": 30,
+            "memory_mb": 512,
+            "max_output_bytes": 65536,
+        },
+        "workspace": descriptor,
+    }
