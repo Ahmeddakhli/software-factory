@@ -472,6 +472,56 @@ def restore_backup(
 
 
 
+
+
+def verify_backup(
+    backup_path: str | Path,
+    key_path: str | Path,
+) -> dict[str, Any]:
+    """Authenticate and fully validate an existing backup using a supplied recovery key.
+
+    The command restores into a disposable temporary directory, verifies the
+    database and every content-addressed artifact, and removes the restore
+    before returning. It never changes the active Factory instance.
+    """
+    started = time.perf_counter()
+    source = Path(backup_path).expanduser()
+    with tempfile.TemporaryDirectory(prefix="sf-backup-verify-") as temporary:
+        destination = Path(temporary) / "verified-restore"
+        restored = restore_backup(source, key_path, destination)
+
+        database = Path(restored["database_path"])
+        connection = sqlite3.connect(database.as_uri() + "?mode=ro", uri=True, timeout=10)
+        try:
+            integrity = connection.execute("PRAGMA integrity_check").fetchone()
+            violations = connection.execute("PRAGMA foreign_key_check").fetchall()
+            if integrity is None or integrity[0] != "ok" or violations:
+                raise BackupError("verified backup database failed post-restore integrity checks")
+        finally:
+            connection.close()
+
+        artifacts = _collect_artifacts(Path(restored["artifact_root"]))
+        if len(artifacts) != restored["artifact_count"]:
+            raise BackupError("verified backup artifact count changed after restore")
+        artifact_bytes = sum(len(data) for _name, data in artifacts)
+
+        return {
+            "backup_verified": True,
+            "authentication_verified": True,
+            "recovery_key_accepted": True,
+            "cipher": "AES-256-GCM",
+            "database_schema_version": restored["database_schema_version"],
+            "database_digest": restored["database_digest"],
+            "artifact_count": len(artifacts),
+            "artifact_bytes_verified": artifact_bytes,
+            "active_factory_overwritten": False,
+            "temporary_restore_removed": True,
+            "offline_media_attested": False,
+            "offline_recovery_key_verified": False,
+            "rpo_measured": False,
+            "verification_duration_seconds": round(time.perf_counter() - started, 3),
+        }
+
 def run_backup_restore_drill(
     database_path: str | Path,
     artifact_root: str | Path,
