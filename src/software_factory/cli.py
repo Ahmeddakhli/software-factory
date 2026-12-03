@@ -63,6 +63,7 @@ from software_factory.azure_canary import run_azure_code_interpreter_canary
 from software_factory.azure_arm_pool_policy import AzureArmPoolPolicyVerifier, AzureCliTokenProvider
 from software_factory.artifacts import ArtifactStore
 from software_factory.backup import create_backup, create_backup_key, restore_backup
+from software_factory.cloudflare_pages import CloudflarePagesError
 from software_factory.workspace import WorkspaceSnapshotBuilder
 from software_factory.github_source import GitHubAppInstallationTokenProvider, GitHubRepositorySourceProvider
 from software_factory.project_source import ProjectSourceResolver
@@ -1705,7 +1706,7 @@ def main(argv: list[str] | None = None) -> int:
             return 1 if result["status"] == "Failed" else 0
 
         parser.error("Unsupported command")
-    except (ValueError, OSError) as error:
+    except (ValueError, OSError, CloudflarePagesError) as error:
         print(f"Error: {error}", file=sys.stderr)
         return 2
 
