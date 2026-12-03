@@ -872,7 +872,7 @@ _MIGRATIONS = {
         ))
         OR NOT (
             (OLD.status = 'Prepared' AND NEW.status IN ('Deploying', 'Failed', 'RecoveryRequired'))
-            OR (OLD.status = 'Deploying' AND NEW.status IN ('Healthy', 'Failed', 'RecoveryRequired'))
+            OR (OLD.status = 'Deploying' AND NEW.status IN ('Healthy', 'Failed', 'RolledBack', 'RecoveryRequired'))
             OR (OLD.status = 'Healthy' AND NEW.status IN ('RolledBack', 'RecoveryRequired'))
         )
     BEGIN SELECT RAISE(ABORT, 'invalid deployment run state transition or immutable field change'); END;
