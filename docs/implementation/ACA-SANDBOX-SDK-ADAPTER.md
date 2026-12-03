@@ -1,0 +1,59 @@
+# Azure Container Apps Sandbox SDK adapter
+
+The Factory now has a concrete synchronous adapter for the Azure Container Apps Sandbox data-plane SDK:
+
+- `software_factory.aca_sandbox_sdk_client.AcaSandboxSDKClient`
+- Optional dependency extra: `aca-sandbox` (pinned to SDK preview `0.1.0b4`)
+- Supports pinned disk-image verification, ephemeral sandbox creation, deny-all egress policy readback, workspace transfer through the SDK file API, bounded command execution, verified build-output collection, and deletion confirmation.
+
+## Install and authenticate
+
+Use a dedicated Python 3.12+ environment and install only the optional adapter dependencies:
+
+    python -m pip install -e ".[aca-sandbox]"
+
+Authenticate using Azure CLI / DefaultAzureCredential:
+
+    az login
+
+The sandbox group must already exist. The identity must already have the **Container Apps SandboxGroup Data Owner** role scoped to that resource group or sandbox group. This adapter does not create resource groups, sandbox groups, role assignments, disk images, VNets, managed identities, secrets, or volumes.
+
+## Connect to an existing group
+
+    from software_factory.aca_sandbox_sdk_client import AcaSandboxSDKClient
+
+    with AcaSandboxSDKClient.connect(
+        region="uaenorth",
+        subscription_id="YOUR_SUBSCRIPTION_ID",
+        resource_group="YOUR_RESOURCE_GROUP",
+        sandbox_group="YOUR_SANDBOX_GROUP",
+    ) as client:
+        # Pass client to AcaSandboxRuntime only with the independent G-A/G-B gate.
+        ...
+
+Do not put subscription identifiers, tokens, or credentials in a project dispatch contract.
+
+## Runtime safety boundary
+
+The adapter enforces the current isolated pilot profile:
+
+- Pinned disk-image resource ID must belong to the configured subscription/resource group/sandbox group.
+- The actual disk image must be Ready and its OCI base reference must end in the expected immutable SHA-256 digest.
+- CPU/memory must match an approved pilot tier.
+- No VNet connection, inbound ports, managed identity, secrets, volumes, or auto-suspend customization is accepted.
+- HTTP, TDS, and transport egress policies are set to deny-by-default and read back before any project command runs.
+- The sandbox image must contain the pinned Factory workspace/artifact modules and a bounded command-timeout utility.
+- Workspace archives are transferred through the SDK file API and extracted by the trusted Factory safe extractor.
+- Project commands run through a bounded timeout wrapper. Captured stdout/stderr is limited to 1 MiB per stream.
+- Static build output is archived with source repository/commit provenance, capped at 25 MiB, and subsequently verified and filtered by the host before ArtifactStore persistence.
+- Sandbox deletion is confirmed against group inventory.
+
+The adapter uses the Azure SDK's preview surface. Its API may change; keep the version pinned and re-run the canary and qualification suite after any SDK upgrade.
+
+## What remains blocked
+
+This adapter is **not** proof that the current Azure environment is qualified. It does not provision or configure Azure resources and is not wired to a standalone `sf sandbox execute` command. `AcaSandboxRuntime` still calls the independent G-A/G-B qualification gate before it can create a sandbox or execute project code. The gate must receive a signed report from a separately pinned independent reviewer for the exact host, region, image digest, and resource tier.
+
+The current Codespaces environment previously failed the required namespace/isolation probes. Do not execute untrusted project code there or disable the qualification gate to force a run.
+
+The adapter's default egress policy remains deny-all. Dependency installation and arbitrary network access require a separately designed and qualified egress broker; this SDK adapter intentionally does not enable them.
