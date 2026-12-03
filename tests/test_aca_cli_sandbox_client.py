@@ -1,0 +1,201 @@
+from __future__ import annotations
+
+import json
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from software_factory.aca_cli_sandbox_client import (
+    ACA_CLI_EXPECTED_VERSION,
+    AcaCliConfig,
+    AcaCliSandboxClient,
+)
+from software_factory.aca_sandbox_runtime import AcaSandboxError
+from software_factory.artifacts import ArtifactStore
+from software_factory.runtime import ExecutionResult
+from software_factory.workspace import WorkspaceSnapshotBuilder
+
+
+SUBSCRIPTION = "00000000-0000-0000-0000-000000000000"
+DISK_ID = (
+    f"/subscriptions/{SUBSCRIPTION}/resourceGroups/rg/providers/Microsoft.App/"
+    "sandboxGroups/grp/diskImages/worker"
+)
+DIGEST = "sha256:" + "a" * 64
+
+
+class FakeRunner:
+    def __init__(self, *, disk_base=None, transfer_evidence=None, version=None):
+        self.calls = []
+        self.disk_base = disk_base or f"docker.io/library/python:3.12@{DIGEST}"
+        self.transfer_evidence = transfer_evidence or {}
+        self.version = version or ACA_CLI_EXPECTED_VERSION
+        self.manifest = None
+
+    def __call__(self, argv, *, timeout, env):
+        self.calls.append((list(argv), timeout, dict(env)))
+        args = list(argv[1:])
+        if args == ["--version"]:
+            return subprocess.CompletedProcess(argv, 0, self.version + "\n", "")
+        if args[:2] == ["auth", "status"] or args == ["doctor"]:
+            return subprocess.CompletedProcess(argv, 0, "ok", "")
+        if args[:3] == ["sandboxgroup", "disk", "get"]:
+            return subprocess.CompletedProcess(
+                argv,
+                0,
+                json.dumps({
+                    "id": DISK_ID,
+                    "status": {"state": "Ready"},
+                    "image": {"base": self.disk_base},
+                }),
+                "",
+            )
+        if args[:2] == ["sandbox", "validate"]:
+            file_index = args.index("--file") + 1
+            self.manifest = json.loads(Path(args[file_index]).read_text(encoding="utf-8"))
+            return subprocess.CompletedProcess(argv, 0, "valid", "")
+        if args[:2] == ["sandbox", "apply"]:
+            return subprocess.CompletedProcess(argv, 0, json.dumps({"id": "sandbox-123"}), "")
+        if args[:2] == ["sandbox", "get"]:
+            return subprocess.CompletedProcess(argv, 0, json.dumps({"id": "sandbox-123", "state": "Running"}), "")
+        if args[:3] == ["sandbox", "egress", "show"]:
+            return subprocess.CompletedProcess(
+                argv,
+                0,
+                json.dumps({"defaultAction": "Deny", "trafficInspection": "Full", "rules": []}),
+                "",
+            )
+        if args[:3] == ["sandbox", "fs", "mkdir"] or args[:3] == ["sandbox", "fs", "write"]:
+            return subprocess.CompletedProcess(argv, 0, "", "")
+        if args[:2] == ["sandbox", "exec"]:
+            return subprocess.CompletedProcess(
+                argv,
+                0,
+                json.dumps({
+                    "exitCode": 0,
+                    "stdout": json.dumps(self.transfer_evidence),
+                    "stderr": "",
+                }),
+                "",
+            )
+        if args[:2] == ["sandbox", "delete"]:
+            return subprocess.CompletedProcess(argv, 0, "deleted", "")
+        if args[:2] == ["sandbox", "list"]:
+            return subprocess.CompletedProcess(argv, 0, "[]", "")
+        raise AssertionError(f"unexpected ACA CLI argv: {args}")
+
+
+def _client(runner):
+    return AcaCliSandboxClient(
+        AcaCliConfig(
+            subscription_id=SUBSCRIPTION,
+            resource_group="rg",
+            sandbox_group="grp",
+            region="uaenorth",
+        ),
+        runner=runner,
+        sleep=lambda _: None,
+    )
+
+
+def test_cli_client_pins_cli_authenticates_and_verifies_digest_pinned_disk():
+    runner = FakeRunner()
+    client = _client(runner)
+
+    assert client.verify_disk_image(DISK_ID, DIGEST) is True
+    assert [call[0][1:] for call in runner.calls[:3]] == [
+        ["--version"],
+        ["auth", "status"],
+        ["doctor"],
+    ]
+    assert runner.calls[3][0][1:4] == ["sandboxgroup", "disk", "get"]
+
+
+def test_cli_client_rejects_disk_image_without_exact_pinned_oci_digest():
+    runner = FakeRunner(disk_base="docker.io/library/python:3.12")
+    client = _client(runner)
+
+    assert client.verify_disk_image(DISK_ID, DIGEST) is False
+
+
+def test_cli_client_rejects_unpinned_cli_version_before_auth_or_resource_calls():
+    runner = FakeRunner(version="aca 1.0.0-preview.4")
+    client = _client(runner)
+
+    with pytest.raises(AcaSandboxError, match="version mismatch"):
+        client.verify_disk_image(DISK_ID, DIGEST)
+    assert [call[0][1:] for call in runner.calls] == [["--version"]]
+
+
+def test_cli_client_creates_only_deny_egress_sandbox_and_normalizes_policy():
+    runner = FakeRunner()
+    client = _client(runner)
+    client.verify_disk_image(DISK_ID, DIGEST)
+    request = {
+        "disk_image_id": DISK_ID,
+        "cpu_millicores": 250,
+        "memory_mib": 512,
+        "egress_policy": {
+            "http": {"default_action": "Deny", "traffic_inspection": "Full", "rules": []},
+            "tds": {"default_action": "Deny", "rules": []},
+            "transport": {"default_action": "Deny", "rules": []},
+        },
+        "vnet_connection_name": None,
+        "inbound_ports": [],
+        "managed_identity": None,
+        "secrets": [],
+        "volumes": [],
+        "auto_suspend_seconds": None,
+    }
+
+    assert client.create_sandbox(request) == "sandbox-123"
+    assert runner.manifest["disk"] == DISK_ID
+    assert runner.manifest["resources"] == {"cpu": "250m", "memory": "512Mi"}
+    assert runner.manifest["egressPolicy"] == {
+        "defaultAction": "Deny",
+        "trafficInspection": "Full",
+        "rules": [],
+    }
+    assert client.get_sandbox_state("sandbox-123") == "Running"
+    assert client.get_effective_egress_policy("sandbox-123") == {
+        "http": {"default_action": "Deny", "traffic_inspection": "Full", "rules": []},
+        "tds": {"default_action": "Deny", "rules": []},
+        "transport": {"default_action": "Deny", "rules": []},
+    }
+
+
+def test_cli_client_transfers_verified_workspace_and_returns_execution_result(tmp_path):
+    workspace_root = tmp_path / "source-root"
+    workspace_root.mkdir()
+    source = workspace_root / "repo"
+    source.mkdir()
+    (source / "main.py").write_text("print('not executed on host')", encoding="utf-8")
+    store = ArtifactStore(tmp_path / "artifacts")
+    snapshot = WorkspaceSnapshotBuilder(store, allowed_root=workspace_root).build(
+        source,
+        source_revision="b" * 40,
+        source_repository="owner/project",
+    )
+    descriptor = snapshot.to_dispatch_descriptor()
+    archive = store.get_bytes(snapshot.artifact_digest)
+    evidence = {
+        "manifest_digest": descriptor["manifest_digest"],
+        "file_count": descriptor["file_count"],
+        "source_repository": descriptor["source_repository"],
+        "source_revision": descriptor["source_revision"],
+    }
+    runner = FakeRunner(transfer_evidence=evidence)
+    client = _client(runner)
+
+    transfer = client.transfer_workspace("sandbox-123", archive, descriptor)
+    assert transfer.archive_digest == descriptor["artifact_digest"]
+    assert transfer.manifest_digest == descriptor["manifest_digest"]
+    assert transfer.file_count == descriptor["file_count"]
+    assert transfer.source_repository == "owner/project"
+    assert transfer.source_revision == "b" * 40
+
+    result = client.execute("sandbox-123", "python -V", timeout_seconds=60)
+    assert result == ExecutionResult(0, json.dumps(evidence), "")
+    assert client.delete_sandbox("sandbox-123") is True
+    assert any("workspace_extract.py" in str(call[0]) for call in runner.calls)
