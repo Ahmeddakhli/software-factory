@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import json
-
 import pytest
 
 from software_factory import service
@@ -11,7 +9,6 @@ from software_factory.backup import create_backup, create_backup_key, restore_ba
 from software_factory.cloudflare_pages import (
     CloudflarePagesClient,
     CloudflarePagesError,
-    HttpResponse,
     PagesConfig,
 )
 from software_factory.deployment_broker import CloudflarePagesDeploymentBroker
