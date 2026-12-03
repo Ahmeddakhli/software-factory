@@ -126,6 +126,7 @@ class AcaCliSandboxClient:
         self.runner = runner or _default_runner
         self.sleep = sleep
         self._version_verified = False
+        self._verified_images: dict[str, str] = {}
 
     def _environment(self) -> dict[str, str]:
         allowed = (
@@ -238,8 +239,10 @@ class AcaCliSandboxClient:
             if not isinstance(candidate, str):
                 continue
             if candidate.strip().lower().endswith("@sha256:" + expected):
+                self._verified_images[disk_image_id] = expected_digest
                 return True
             if self._normalize_digest(candidate) == expected:
+                self._verified_images[disk_image_id] = expected_digest
                 return True
         return False
 
@@ -247,9 +250,24 @@ class AcaCliSandboxClient:
     def _validate_create_request(request: dict[str, Any]) -> tuple[str, int, int]:
         if not isinstance(request, dict):
             raise AcaSandboxError("sandbox create request must be an object")
+        allowed_keys = {
+            "region", "disk_image_id", "image_digest", "cpu_millicores",
+            "memory_mib", "max_runtime_seconds", "egress_policy",
+            "vnet_connection_name", "inbound_ports", "managed_identity",
+            "secrets", "volumes", "auto_suspend_seconds",
+        }
+        if set(request) != allowed_keys:
+            raise AcaSandboxError("sandbox create request has an unexpected or missing field")
         disk_id = request.get("disk_image_id")
         if not isinstance(disk_id, str) or not _RESOURCE_ID.fullmatch(disk_id):
             raise AcaSandboxError("sandbox create request has an invalid private disk image ID")
+        if not isinstance(request.get("region"), str) or request["region"] != request["region"].lower():
+            raise AcaSandboxError("sandbox create request has an invalid region")
+        if not isinstance(request.get("image_digest"), str) or not request["image_digest"].startswith("sha256:"):
+            raise AcaSandboxError("sandbox create request has an invalid pinned image digest")
+        runtime = request.get("max_runtime_seconds")
+        if type(runtime) is not int or not 1 <= runtime <= 600:
+            raise AcaSandboxError("sandbox create request has an invalid maximum runtime")
         cpu = request.get("cpu_millicores")
         memory = request.get("memory_mib")
         if type(cpu) is not int or type(memory) is not int:
@@ -276,6 +294,10 @@ class AcaCliSandboxClient:
     def create_sandbox(self, create_request: dict[str, Any]) -> str:
         self._ensure_cli_and_auth()
         disk_id, cpu, memory = self._validate_create_request(create_request)
+        if create_request["region"] != self.config.region:
+            raise AcaSandboxError("sandbox create request region does not match the configured provider region")
+        if self._verified_images.get(disk_id) != create_request["image_digest"]:
+            raise AcaSandboxError("sandbox disk image must be verified against its pinned digest before creation")
         attempt_label = uuid.uuid4().hex
         manifest = {
             "disk": disk_id,
