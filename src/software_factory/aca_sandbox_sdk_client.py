@@ -339,9 +339,10 @@ try:
         except FileNotFoundError:
             if operation != "write":
                 raise
-            os.mkdir(component, 0o755, dir_fd=parent_fd)
+            os.mkdir(component, 0o2770, dir_fd=parent_fd)
             next_fd = os.open(component, flags, dir_fd=parent_fd)
-            os.fchown(next_fd, int(args.get("owner_uid", 65534)), int(args.get("owner_gid", 65534)))
+            os.fchown(next_fd, int(args.get("owner_uid", 10001)), int(args.get("owner_gid", 10002)))
+            os.fchmod(next_fd, 0o2770)
         info = os.fstat(next_fd)
         if not stat.S_ISDIR(info.st_mode):
             raise SystemExit("workspace parent is not a directory")
@@ -392,7 +393,7 @@ try:
             source_info = os.fstat(source_fd)
             if (not stat.S_ISREG(source_info.st_mode) or source_info.st_nlink != 1
                     or source_info.st_size > limit
-                    or source_info.st_uid != int(args.get("temp_owner_uid", 0))):
+                    or source_info.st_uid != int(args.get("temp_owner_uid", 10001))):
                 raise SystemExit("write payload is not a bounded regular file")
             chunks = []
             remaining = limit + 1
@@ -416,7 +417,7 @@ try:
             target_fd = os.open(
                 name,
                 os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0),
-                0o644,
+                0o660,
                 dir_fd=parent_fd,
             )
         try:
@@ -428,8 +429,13 @@ try:
             while view:
                 written = os.write(target_fd, view)
                 view = view[written:]
-            os.fchown(target_fd, int(args.get("owner_uid", 65534)), int(args.get("owner_gid", 65534)))
-            os.fchmod(target_fd, 0o644)
+            owner_uid = int(args.get("owner_uid", 10001))
+            owner_gid = int(args.get("owner_gid", 10002))
+            if target_info.st_uid == owner_uid:
+                os.fchown(target_fd, owner_uid, owner_gid)
+                os.fchmod(target_fd, 0o660)
+            elif target_info.st_gid != owner_gid or not target_info.st_mode & 0o020:
+                raise SystemExit("existing workspace file is not writable by the trusted shared group")
             os.fsync(target_fd)
         finally:
             os.close(target_fd)
@@ -634,8 +640,8 @@ flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 
 descriptor = os.open(path, flags)
 try:
     info = os.fstat(descriptor)
-    if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0:
-        raise SystemExit("private runtime path is not a root-owned directory")
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid():
+        raise SystemExit("private runtime path is not supervisor-owned")
     os.fchmod(descriptor, 0o700)
     info = os.fstat(descriptor)
     if stat.S_IMODE(info.st_mode) != 0o700:
@@ -894,7 +900,7 @@ finally:
         result = sandbox.exec(wrapped)
         _run_supervisor_command(
             sandbox,
-            "pkill -TERM -u nobody || true; sleep 0.2; pkill -KILL -u nobody || true",
+            "/opt/software-factory/supervisor/pkill -TERM -u 65534 || true; sleep 0.2; /opt/software-factory/supervisor/pkill -KILL -u 65534 || true",
             purpose="terminate any leftover unprivileged project processes",
         )
         exit_code = _get(result, "exit_code", default=_get(result, "returncode", default=None))
@@ -1093,9 +1099,9 @@ finally:
                 "path": resource,
                 "sha256": digest,
                 "max_bytes": _MAX_TOOL_WRITE_BYTES,
-                "owner_uid": 65534,
-                "owner_gid": 65534,
-                "temp_owner_uid": 0,
+                "owner_uid": 10001,
+                "owner_gid": 10002,
+                "temp_owner_uid": 10001,
             })
         except Exception:
             try:
