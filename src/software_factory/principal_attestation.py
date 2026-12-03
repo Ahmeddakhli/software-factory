@@ -4,7 +4,8 @@ import base64, hashlib, json, re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
-from software_factory.sandbox import SandboxProofError, attestation_signing_payload\nfrom software_factory.principal_trust_store import load_principal_trust_store
+from software_factory.sandbox import SandboxProofError, attestation_signing_payload
+from software_factory.principal_trust_store import load_principal_trust_store
 
 _HEX = re.compile(r"^[0-9a-f]{64}$")
 _ID = re.compile(r"^[A-Za-z0-9._:@/-]{1,256}$")
