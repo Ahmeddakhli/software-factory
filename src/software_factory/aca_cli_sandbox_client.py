@@ -369,16 +369,30 @@ class AcaCliSandboxClient:
 
     def _cleanup_by_attempt_label(self, attempt_label: str) -> None:
         try:
-            items = self._list_items(
-                self._run_json(
-                    ["sandbox", "list", "-l", f"sf-attempt={attempt_label}"],
-                    timeout=30,
+            deadline = time.monotonic() + 5
+            items: list[dict[str, Any]] = []
+            while time.monotonic() <= deadline:
+                items = self._list_items(
+                    self._run_json(
+                        ["sandbox", "list", "-l", f"sf-attempt={attempt_label}"],
+                        timeout=30,
+                    )
                 )
-            )
+                if items:
+                    break
+                self.sleep(0.25)
             for item in items:
                 sandbox_id = item.get("id")
-                if isinstance(sandbox_id, str) and _SANDBOX_ID.fullmatch(sandbox_id):
-                    self._run(["sandbox", "delete", "--id", sandbox_id, "--yes"], timeout=45)
+                if not isinstance(sandbox_id, str) or not _SANDBOX_ID.fullmatch(sandbox_id):
+                    raise AcaSandboxCleanupError(
+                        "ACA sandbox cleanup listing contained an invalid sandbox ID"
+                    )
+                if not self.delete_sandbox(sandbox_id):
+                    raise AcaSandboxCleanupError(
+                        "ACA sandbox creation failed and provider deletion was not confirmed"
+                    )
+        except AcaSandboxCleanupError:
+            raise
         except Exception as error:
             raise AcaSandboxCleanupError(
                 "ACA sandbox creation failed and cleanup by attempt label was not confirmed"
