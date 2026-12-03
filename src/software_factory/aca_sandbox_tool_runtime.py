@@ -320,8 +320,8 @@ class AcaSandboxToolRuntime:
                 except queue.Empty:
                     self._assert_lease_or_close()
             self._assert_lease_or_close()
-            stdout = result.stdout.encode("utf-8")
-            stderr = result.stderr.encode("utf-8")
+            stdout = result.stdout.encode("utf-8", errors="surrogateescape")
+            stderr = result.stderr.encode("utf-8", errors="surrogateescape")
             output_size = len(stdout) + len(stderr)
             if output_size > effective_output_limit:
                 self.close()
