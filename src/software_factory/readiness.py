@@ -44,8 +44,82 @@ def readiness_status() -> dict[str, Any]:
     }
     blockers = [name for name, enabled in gates.items() if not enabled]
 
+    gate_evidence = {
+        "worker_execution": {
+            "source": "sandbox.worker_execution_enabled",
+            "source_status": sandbox["worker_execution_enabled"],
+            "implementation": "present_fail_closed",
+            "environment_qualification": sandbox["qualification_status"],
+            "reason": runtime["reason"],
+        },
+        "agent_invocation": {
+            "source": "workforce.readiness.agent_invocation.status",
+            "source_status": workforce["readiness"]["agent_invocation"]["status"],
+            "implementation": "present_fail_closed",
+            "environment_qualification": "not_established",
+            "reason": workforce["readiness"]["agent_invocation"]["reason"],
+        },
+        "tool_execution": {
+            "source": "tool_gateway.worker_execution_enabled",
+            "source_status": tools["worker_execution_enabled"],
+            "implementation": "present_fail_closed",
+            "environment_qualification": sandbox["qualification_status"],
+            "reason": workforce["readiness"]["tool_invocation"]["reason"],
+        },
+        "trusted_verification": {
+            "source": "verification.trusted_verifier",
+            "source_status": verifier["trusted_verifier"],
+            "implementation": "fixture_only_trusted_path_unqualified",
+            "environment_qualification": verifier["qualification"],
+            "reason": verifier["reason"],
+        },
+        "trusted_review": {
+            "source": "review.trusted_readonly_reviewer",
+            "source_status": reviewer["trusted_readonly_reviewer"],
+            "implementation": "fixture_only_trusted_path_unqualified",
+            "environment_qualification": reviewer["qualification"],
+            "reason": reviewer["reason"],
+        },
+        "remote_model_invocation": {
+            "source": "model.provider_invocation",
+            "source_status": model["provider_invocation"],
+            "implementation": "adapter_contract_present_invocation_disabled",
+            "environment_qualification": inference["adapter_qualification"],
+            "reason": inference["provider_invocation_reason"],
+        },
+        "github_draft_pr_creation": {
+            "source": "delivery.github_draft_pr_creation",
+            "source_status": delivery["github_draft_pr_creation"],
+            "implementation": "payload_contract_only",
+            "environment_qualification": "not_established",
+            "reason": delivery["reason"],
+        },
+        "merge": {
+            "source": "delivery.merge",
+            "source_status": delivery["merge"],
+            "implementation": "disabled_by_mvp_policy",
+            "environment_qualification": "not_established",
+            "reason": delivery["reason"],
+        },
+        "deployment": {
+            "source": "delivery.deployment",
+            "source_status": delivery["deployment"],
+            "implementation": "not_implemented",
+            "environment_qualification": "not_established",
+            "reason": "No deployment broker or provider adapter is implemented; ADR-0008 defers live deployment until security, health, rollback, and cost-control proof exists.",
+        },
+    }
+    gate_assessments = {
+        name: {
+            "status": "available" if gates[name] else "blocked",
+            **evidence,
+            "operational_proof": "not_proven",
+        }
+        for name, evidence in gate_evidence.items()
+    }
+
     return {
-        "report_schema_version": 2,
+        "report_schema_version": 3,
         "assessment": "foundation_available_execution_blocked" if blockers else "operational_gates_available",
         "read_only": True,
         "side_effects_performed": False,
@@ -75,24 +149,7 @@ def readiness_status() -> dict[str, Any]:
         },
         "gates": gates,
         "blocking_gates": blockers,
-        "gate_assessments": {
-            name: {
-                "status": "available" if enabled else "blocked",
-                "implementation": "present",
-                "environment_qualification": (
-                    "not_qualified"
-                    if name in {"worker_execution", "tool_execution"}
-                    else "not_established"
-                ),
-                "operational_proof": "not_proven",
-                "reason": (
-                    "Required subsystem reports this gate as available."
-                    if enabled
-                    else "Required subsystem is disabled, unavailable, or not qualified."
-                ),
-            }
-            for name, enabled in gates.items()
-        },
+        "gate_assessments": gate_assessments,
         "evidence_boundaries": {
             "automated_tests": "not_inspected_by_this_read_only_command",
             "environment_qualification": sandbox["qualification_status"],
