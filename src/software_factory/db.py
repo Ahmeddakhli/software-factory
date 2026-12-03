@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator
 
-SCHEMA_VERSION = 17
+SCHEMA_VERSION = 18
 
 _MIGRATIONS = {
     1: """
@@ -746,6 +746,103 @@ _MIGRATIONS = {
     CREATE TRIGGER principal_assertion_consumptions_no_delete
     BEFORE DELETE ON principal_assertion_consumptions
     BEGIN SELECT RAISE(ABORT, 'principal assertion consumption is append-only'); END;
+    """,
+
+
+    18: """
+    CREATE TABLE deployment_runs (
+        deployment_id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL REFERENCES projects(project_id),
+        work_item_id TEXT NOT NULL REFERENCES work_items(work_item_id),
+        approval_id TEXT NOT NULL UNIQUE REFERENCES approvals(approval_id),
+        provider_id TEXT NOT NULL CHECK (provider_id = 'cloudflare_pages'),
+        target_id TEXT NOT NULL CHECK (length(target_id) BETWEEN 1 AND 128),
+        environment TEXT NOT NULL CHECK (environment IN ('preview', 'staging', 'production')),
+        profile TEXT NOT NULL CHECK (profile IN ('static_spa')),
+        branch TEXT NOT NULL CHECK (length(branch) BETWEEN 1 AND 128),
+        commit_sha TEXT NOT NULL CHECK (
+            (length(commit_sha) = 40 OR length(commit_sha) = 64)
+            AND commit_sha NOT GLOB '*[^0-9a-f]*'
+        ),
+        artifact_digest TEXT NOT NULL CHECK (
+            length(artifact_digest) = 64 AND artifact_digest NOT GLOB '*[^0-9a-f]*'
+        ),
+        plan_digest TEXT NOT NULL CHECK (
+            length(plan_digest) = 64 AND plan_digest NOT GLOB '*[^0-9a-f]*'
+        ),
+        previous_deployment_id TEXT,
+        provider_deployment_id TEXT,
+        deployment_url TEXT,
+        status TEXT NOT NULL CHECK (
+            status IN ('Prepared', 'Deploying', 'Healthy', 'Failed', 'RolledBack', 'RecoveryRequired')
+        ),
+        health_status TEXT NOT NULL DEFAULT 'pending' CHECK (
+            health_status IN ('pending', 'healthy', 'unhealthy', 'unknown')
+        ),
+        rollback_status TEXT NOT NULL DEFAULT 'not_attempted' CHECK (
+            rollback_status IN ('not_attempted', 'not_needed', 'succeeded', 'failed', 'unavailable_no_previous_release')
+        ),
+        error_type TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        version INTEGER NOT NULL DEFAULT 0 CHECK (version >= 0),
+        CHECK (environment <> 'preview' OR previous_deployment_id IS NULL)
+    );
+    CREATE INDEX idx_deployment_runs_project_environment
+        ON deployment_runs(project_id, environment, created_at DESC);
+    CREATE INDEX idx_deployment_runs_artifact_promotion
+        ON deployment_runs(project_id, artifact_digest, commit_sha, environment, status);
+    CREATE TRIGGER deployment_runs_validate_approval
+    BEFORE INSERT ON deployment_runs
+    WHEN NOT EXISTS (
+        SELECT 1
+        FROM approvals a
+        JOIN work_items w ON w.work_item_id = a.work_item_id
+        WHERE a.approval_id = NEW.approval_id
+          AND a.work_item_id = NEW.work_item_id
+          AND w.project_id = NEW.project_id
+          AND a.action = 'deploy.' || NEW.environment
+          AND a.subject_digest = NEW.plan_digest
+          AND a.status = 'Consumed'
+          AND json_extract(a.scope_json, '$.project_id') = NEW.project_id
+          AND json_extract(a.scope_json, '$.work_item_id') = NEW.work_item_id
+          AND json_extract(a.scope_json, '$.provider_id') = NEW.provider_id
+          AND json_extract(a.scope_json, '$.target_id') = NEW.target_id
+          AND json_extract(a.scope_json, '$.environment') = NEW.environment
+          AND json_extract(a.scope_json, '$.branch') = NEW.branch
+          AND json_extract(a.scope_json, '$.commit_sha') = NEW.commit_sha
+          AND json_extract(a.scope_json, '$.artifact_digest') = NEW.artifact_digest
+          AND json_extract(a.scope_json, '$.plan_digest') = NEW.plan_digest
+          AND json_extract(a.scope_json, '$.previous_deployment_id') = COALESCE(NEW.previous_deployment_id, 'none')
+    )
+    BEGIN SELECT RAISE(ABORT, 'deployment run must bind an exact consumed deployment approval'); END;
+    CREATE TRIGGER deployment_runs_update_guard
+    BEFORE UPDATE ON deployment_runs
+    WHEN
+        NEW.deployment_id <> OLD.deployment_id
+        OR NEW.project_id <> OLD.project_id
+        OR NEW.work_item_id <> OLD.work_item_id
+        OR NEW.approval_id <> OLD.approval_id
+        OR NEW.provider_id <> OLD.provider_id
+        OR NEW.target_id <> OLD.target_id
+        OR NEW.environment <> OLD.environment
+        OR NEW.profile <> OLD.profile
+        OR NEW.branch <> OLD.branch
+        OR NEW.commit_sha <> OLD.commit_sha
+        OR NEW.artifact_digest <> OLD.artifact_digest
+        OR NEW.plan_digest <> OLD.plan_digest
+        OR COALESCE(NEW.previous_deployment_id, '') <> COALESCE(OLD.previous_deployment_id, '')
+        OR NEW.created_at <> OLD.created_at
+        OR NEW.version <> OLD.version + 1
+        OR NOT (
+            (OLD.status = 'Prepared' AND NEW.status IN ('Deploying', 'Failed', 'RecoveryRequired'))
+            OR (OLD.status = 'Deploying' AND NEW.status IN ('Healthy', 'Failed', 'RecoveryRequired'))
+            OR (OLD.status = 'Healthy' AND NEW.status IN ('RolledBack', 'RecoveryRequired'))
+        )
+    BEGIN SELECT RAISE(ABORT, 'invalid deployment run state transition or immutable field change'); END;
+    CREATE TRIGGER deployment_runs_no_delete
+    BEFORE DELETE ON deployment_runs
+    BEGIN SELECT RAISE(ABORT, 'deployment runs are retained for audit'); END;
     """,
 
 }
