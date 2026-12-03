@@ -315,6 +315,7 @@ class AcaSandboxToolRuntime:
                 try:
                     succeeded, value = result_queue.get(timeout=0.25)
                     if not succeeded:
+                        self.close()
                         raise value
                     result = value
                     break
