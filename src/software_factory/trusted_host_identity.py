@@ -85,6 +85,35 @@ class TrustedHostIdentity:
         )
         return assertion, verified, audience, session_digest
 
+    def authorize_deployment(
+        self,
+        *,
+        action: str,
+        subject_digest: str,
+    ) -> bool:
+        """Authorize one exact deployment plan using the request's signed owner identity.
+
+        The host must bind its assertion audience to
+        ``software-factory:deployment:<action>:<subject_digest>``. The request-scoped
+        assertion is consumed once and cannot authorize a different plan.
+        """
+        allowed_actions = {"deploy.preview", "deploy.staging", "deploy.production"}
+        if action not in allowed_actions:
+            raise ValueError("deployment action is not supported")
+        if (
+            not isinstance(subject_digest, str)
+            or len(subject_digest) != 64
+            or any(char not in "0123456789abcdef" for char in subject_digest)
+        ):
+            raise ValueError("deployment subject_digest must be a lowercase SHA-256 digest")
+        _assertion, _principal, audience, _session_digest = self._verified_assertion(
+            required_role="owner"
+        )
+        expected_audience = f"software-factory:deployment:{action}:{subject_digest}"
+        if audience != expected_audience:
+            raise ValueError("deployment identity audience does not bind the exact action and plan digest")
+        return True
+
     def register_sdd_revision(
         self,
         database_path: str | Path,
