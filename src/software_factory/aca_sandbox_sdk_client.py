@@ -568,6 +568,8 @@ class AcaSandboxSDKClient:
         try:
             self.group_client.begin_delete_sandbox(sandbox_id).result(timeout=300)
             remaining = self.group_client.list_sandboxes()
+            if isinstance(remaining, dict):
+                remaining = remaining.get("value", [])
             if any(_first(item, "id", "sandbox_id", default=None) == sandbox_id for item in remaining):
                 return False
             self._sandboxes.pop(sandbox_id, None)
