@@ -2,16 +2,14 @@ name: ACA Sandbox Worker Image
 
 on:
   pull_request:
-    branches:
-      - main
+    branches: [main]
     paths:
       - "deploy/aca-sandbox/worker/**"
       - "pyproject.toml"
       - "src/software_factory/**"
       - ".github/workflows/aca-sandbox-worker-image.yml"
   push:
-    branches:
-      - main
+    branches: [main]
     paths:
       - "deploy/aca-sandbox/worker/**"
       - "pyproject.toml"
@@ -29,66 +27,10 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Build the pinned worker image without publishing it
+      - name: Build the worker image without publishing it
         run: docker build --pull --tag software-factory-aca-worker:test --file deploy/aca-sandbox/worker/Dockerfile .
       - name: Verify the built image invariants
         run: |
-          docker run --rm --entrypoint /bin/bash software-factory-aca-worker:test -euo pipefail -c '
-            test "$(id -u)" = "10001"
-            test "$(id -g)" = "10001"
-            id -G | tr " " "\\n" | grep -qx "10002"
-            test "$(id -u nobody)" = "65534"
-            test "$(getent group sfproject | cut -d: -f3)" = "10002"
-            for tool in prlimit timeout php composer node npm git; do
-              command -v "$tool" >/dev/null
-            done
-            getcap /opt/software-factory/supervisor/setpriv | grep -q cap_setuid
-            getcap /opt/software-factory/supervisor/setpriv | grep -q cap_setgid
-            getcap /opt/software-factory/supervisor/pkill | grep -q cap_kill
-            getcap /opt/software-factory/supervisor/chown | grep -q cap_chown
-            ! command -v sudo >/dev/null 2>&1
-            /opt/software-factory/supervisor/setpriv --reuid=65534 --regid=10002 --clear-groups --no-new-privs -- env -i HOME=/tmp/sf-nobody-home PATH=/usr/local/bin:/usr/bin:/bin /bin/bash -c "test \$(id -u) -eq 65534 && test \$(id -g) -eq 10002 && grep -q '^NoNewPrivs:[[:space:]]*1            ! /opt/software-factory/supervisor/setpriv --reuid=65534 --regid=10002 --clear-groups --no-new-privs -- test -x /opt/software-factory/supervisor/pkill
-            ! /opt/software-factory/supervisor/setpriv --reuid=65534 --regid=10002 --clear-groups --no-new-privs -- test -r /run/sf-private
-            mkdir -p /workspace/.sf-permission-check
-            chmod 2770 /workspace/.sf-permission-check
-            /opt/software-factory/supervisor/setpriv --reuid=65534 --regid=10002 --clear-groups --no-new-privs -- env -i HOME=/tmp/sf-nobody-home PATH=/usr/local/bin:/usr/bin:/bin /bin/bash -c 'umask 0007; printf project > /workspace/.sf-permission-check/result.txt; test -r /workspace/.sf-permission-check/result.txt; test -w /workspace/.sf-permission-check/result.txt'
-            test "$(cat /workspace/.sf-permission-check/result.txt)" = "project"
-            printf -- "-supervisor" >> /workspace/.sf-permission-check/result.txt
-            /opt/software-factory/supervisor/setpriv --reuid=65534 --regid=10002 --clear-groups --no-new-privs -- env -i HOME=/tmp/sf-nobody-home PATH=/usr/local/bin:/usr/bin:/bin /bin/bash -c 'test "$(cat /workspace/.sf-permission-check/result.txt)" = "project-supervisor"'
-            rm -rf /workspace/.sf-permission-check
-            python3 -I -c "import software_factory.workspace_extract, software_factory.workspace, software_factory.artifacts"
-          '
- /proc/self/status && grep -q '^CapEff:[[:space:]]*0            ! /opt/software-factory/supervisor/setpriv --reuid=65534 --regid=10002 --clear-groups --no-new-privs -- test -x /opt/software-factory/supervisor/pkill
-            ! /opt/software-factory/supervisor/setpriv --reuid=65534 --regid=10002 --clear-groups --no-new-privs -- test -r /run/sf-private
-            mkdir -p /workspace/.sf-permission-check
-            chmod 2770 /workspace/.sf-permission-check
-            /opt/software-factory/supervisor/setpriv --reuid=65534 --regid=10002 --clear-groups --no-new-privs -- env -i HOME=/tmp/sf-nobody-home PATH=/usr/local/bin:/usr/bin:/bin /bin/bash -c 'umask 0007; printf project > /workspace/.sf-permission-check/result.txt; test -r /workspace/.sf-permission-check/result.txt; test -w /workspace/.sf-permission-check/result.txt'
-            test "$(cat /workspace/.sf-permission-check/result.txt)" = "project"
-            printf -- "-supervisor" >> /workspace/.sf-permission-check/result.txt
-            /opt/software-factory/supervisor/setpriv --reuid=65534 --regid=10002 --clear-groups --no-new-privs -- env -i HOME=/tmp/sf-nobody-home PATH=/usr/local/bin:/usr/bin:/bin /bin/bash -c 'test "$(cat /workspace/.sf-permission-check/result.txt)" = "project-supervisor"'
-            rm -rf /workspace/.sf-permission-check
-            python3 -I -c "import software_factory.workspace_extract, software_factory.workspace, software_factory.artifacts"
-          '
- /proc/self/status && grep -q '^CapPrm:[[:space:]]*0            ! /opt/software-factory/supervisor/setpriv --reuid=65534 --regid=10002 --clear-groups --no-new-privs -- test -x /opt/software-factory/supervisor/pkill
-            ! /opt/software-factory/supervisor/setpriv --reuid=65534 --regid=10002 --clear-groups --no-new-privs -- test -r /run/sf-private
-            mkdir -p /workspace/.sf-permission-check
-            chmod 2770 /workspace/.sf-permission-check
-            /opt/software-factory/supervisor/setpriv --reuid=65534 --regid=10002 --clear-groups --no-new-privs -- env -i HOME=/tmp/sf-nobody-home PATH=/usr/local/bin:/usr/bin:/bin /bin/bash -c 'umask 0007; printf project > /workspace/.sf-permission-check/result.txt; test -r /workspace/.sf-permission-check/result.txt; test -w /workspace/.sf-permission-check/result.txt'
-            test "$(cat /workspace/.sf-permission-check/result.txt)" = "project"
-            printf -- "-supervisor" >> /workspace/.sf-permission-check/result.txt
-            /opt/software-factory/supervisor/setpriv --reuid=65534 --regid=10002 --clear-groups --no-new-privs -- env -i HOME=/tmp/sf-nobody-home PATH=/usr/local/bin:/usr/bin:/bin /bin/bash -c 'test "$(cat /workspace/.sf-permission-check/result.txt)" = "project-supervisor"'
-            rm -rf /workspace/.sf-permission-check
-            python3 -I -c "import software_factory.workspace_extract, software_factory.workspace, software_factory.artifacts"
-          '
- /proc/self/status"
-            ! /opt/software-factory/supervisor/setpriv --reuid=65534 --regid=10002 --clear-groups --no-new-privs -- test -x /opt/software-factory/supervisor/pkill
-            ! /opt/software-factory/supervisor/setpriv --reuid=65534 --regid=10002 --clear-groups --no-new-privs -- test -r /run/sf-private
-            mkdir -p /workspace/.sf-permission-check
-            chmod 2770 /workspace/.sf-permission-check
-            /opt/software-factory/supervisor/setpriv --reuid=65534 --regid=10002 --clear-groups --no-new-privs -- env -i HOME=/tmp/sf-nobody-home PATH=/usr/local/bin:/usr/bin:/bin /bin/bash -c 'umask 0007; printf project > /workspace/.sf-permission-check/result.txt; test -r /workspace/.sf-permission-check/result.txt; test -w /workspace/.sf-permission-check/result.txt'
-            test "$(cat /workspace/.sf-permission-check/result.txt)" = "project"
-            printf -- "-supervisor" >> /workspace/.sf-permission-check/result.txt
-            /opt/software-factory/supervisor/setpriv --reuid=65534 --regid=10002 --clear-groups --no-new-privs -- env -i HOME=/tmp/sf-nobody-home PATH=/usr/local/bin:/usr/bin:/bin /bin/bash -c 'test "$(cat /workspace/.sf-permission-check/result.txt)" = "project-supervisor"'
-            rm -rf /workspace/.sf-permission-check
-            python3 -I -c "import software_factory.workspace_extract, software_factory.workspace, software_factory.artifacts"
-          '
+          docker run --rm --entrypoint /bin/bash \
+            --volume "$GITHUB_WORKSPACE/deploy/aca-sandbox/worker/smoke-test.sh:/tmp/sf-worker-smoke.sh:ro" \
+            software-factory-aca-worker:test -euo pipefail /tmp/sf-worker-smoke.sh
