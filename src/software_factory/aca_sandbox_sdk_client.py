@@ -453,8 +453,9 @@ class AcaSandboxSDKClient:
             "home=str(Path.home())",
             f"path=tempfile.mkdtemp(prefix={prefix!r}, dir=home)",
             "mode=stat.S_IMODE(os.stat(path, follow_symlinks=False).st_mode)",
-            "home_mode=stat.S_IMODE(os.stat(home, follow_symlinks=False).st_mode)",
-            "print(json.dumps({'path': path, 'home': home, 'mode': mode, 'home_mode': home_mode}, sort_keys=True))",
+            "home_stat=os.stat(home, follow_symlinks=False)",
+            "home_mode=stat.S_IMODE(home_stat.st_mode)",
+            "print(json.dumps({'path': path, 'home': home, 'mode': mode, 'home_mode': home_mode, 'home_uid': home_stat.st_uid, 'home_gid': home_stat.st_gid}, sort_keys=True))",
         ])
         result = self._python_json(sandbox, script, timeout_seconds=15)
         path = result.get("path")
@@ -470,6 +471,8 @@ class AcaSandboxSDKClient:
             or result.get("mode") != 0o700
             or type(result.get("home_mode")) is not int
             or result["home_mode"] & 0o077
+            or result.get("home_uid") != os.geteuid()
+            or result.get("home_gid") != os.getegid()
         ):
             raise AcaSandboxError("sandbox failed to create a private temporary directory")
         return path
