@@ -9,7 +9,7 @@ from software_factory.readiness import readiness_status
 def test_readiness_report_is_read_only_and_fails_closed():
     report = readiness_status()
 
-    assert report["report_schema_version"] == 2
+    assert report["report_schema_version"] == 3
     assert report["read_only"] is True
     assert report["side_effects_performed"] is False
     assert report["project_code_executed"] is False
@@ -30,6 +30,11 @@ def test_readiness_report_is_read_only_and_fails_closed():
     assert report["evidence_boundaries"]["automated_tests"] == "not_inspected_by_this_read_only_command"
     assert report["evidence_boundaries"]["live_operational_proof"] == "not_proven"
     assert report["evidence_boundaries"]["production_readiness"] == "not_established"
+    assert report["evidence_boundaries"]["backup_restore"] == "not_proven"
+    assert report["evidence_boundaries"]["production_recovery"] == "not_proven"
+    assert report["operational_requirements"]["backup_restore"]["decision"] == "O-007"
+    assert report["operational_requirements"]["backup_restore"]["status"] == "not_proven"
+    assert report["operational_requirements"]["production_recovery"]["status"] == "not_proven"
 
 
 def test_readiness_cli_prints_json_without_database_initialization(capsys):
@@ -39,6 +44,9 @@ def test_readiness_cli_prints_json_without_database_initialization(capsys):
     report = json.loads(captured.out)
 
     assert exit_code == 0
+    assert report["report_schema_version"] == 3
     assert report["read_only"] is True
     assert report["side_effects_performed"] is False
     assert report["assessment"] == "foundation_available_execution_blocked"
+    assert report["evidence_boundaries"]["backup_restore"] == "not_proven"
+    assert report["evidence_boundaries"]["production_recovery"] == "not_proven"
