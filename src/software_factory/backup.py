@@ -139,8 +139,13 @@ def _load_key(path: str | Path) -> bytes:
             metadata = os.fstat(descriptor)
             if not stat.S_ISREG(metadata.st_mode):
                 raise BackupError("backup key must be a regular, non-symlink file")
-            if os.name == "posix" and stat.S_IMODE(metadata.st_mode) & 0o077:
-                raise BackupError("backup key permissions must be owner-only (0600)")
+            if os.name == "posix":
+                if hasattr(os, "geteuid") and metadata.st_uid != os.geteuid():
+                    raise BackupError("backup key must be owned by the current user")
+                if metadata.st_nlink != 1:
+                    raise BackupError("backup key must not have additional hard links")
+                if stat.S_IMODE(metadata.st_mode) & 0o077:
+                    raise BackupError("backup key permissions must be owner-only (0600)")
             if metadata.st_size != _KEY_BYTES:
                 raise BackupError("backup key must contain exactly 32 bytes")
             with os.fdopen(descriptor, "rb", closefd=False) as stream:
