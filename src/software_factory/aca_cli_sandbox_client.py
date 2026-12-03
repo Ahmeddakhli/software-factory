@@ -93,6 +93,13 @@ class AcaCliConfig:
                 raise ValueError(f"{field_name} must be a non-empty string without control characters")
         if self.region != self.region.lower():
             raise ValueError("region must be lowercase")
+        import uuid as _uuid
+        try:
+            _uuid.UUID(self.subscription_id)
+        except (ValueError, AttributeError) as error:
+            raise ValueError("subscription_id must be a UUID") from error
+        if self.expected_version != ACA_CLI_EXPECTED_VERSION:
+            raise ValueError("only the pinned ACA CLI preview.5 release is supported")
         if not isinstance(self.executable, str) or not self.executable:
             raise ValueError("executable must be a non-empty path or command name")
         if type(self.command_timeout_seconds) is not int or not 1 <= self.command_timeout_seconds <= 120:
@@ -356,6 +363,7 @@ class AcaCliSandboxClient:
     def get_sandbox_state(self, sandbox_id: str) -> str:
         if not _SANDBOX_ID.fullmatch(sandbox_id):
             raise AcaSandboxError("invalid sandbox ID")
+        self._ensure_cli_and_auth()
         value = self._run_json(["sandbox", "get", "--id", sandbox_id], timeout=30)
         state = value.get("state") if isinstance(value, dict) else None
         if state is None and isinstance(value, dict) and isinstance(value.get("status"), dict):
@@ -367,6 +375,7 @@ class AcaCliSandboxClient:
     def get_effective_egress_policy(self, sandbox_id: str) -> Mapping[str, Any]:
         if not _SANDBOX_ID.fullmatch(sandbox_id):
             raise AcaSandboxError("invalid sandbox ID")
+        self._ensure_cli_and_auth()
         value = self._run_json(["sandbox", "egress", "show", "--id", sandbox_id], timeout=30)
         policy = value.get("egressPolicy", value.get("policy", value)) if isinstance(value, dict) else None
         if not isinstance(policy, dict):
@@ -403,6 +412,7 @@ class AcaCliSandboxClient:
     ) -> WorkspaceTransferResult:
         if not _SANDBOX_ID.fullmatch(sandbox_id):
             raise AcaSandboxError("invalid sandbox ID")
+        self._ensure_cli_and_auth()
         if not isinstance(archive, bytes) or not archive or len(archive) > _MAX_ARCHIVE_BYTES:
             raise AcaSandboxError("workspace archive is empty or exceeds the bounded transfer size")
         required = {
@@ -434,7 +444,6 @@ class AcaCliSandboxClient:
             os.chmod(archive_path, 0o600)
 
             package_dir = Path(__file__).resolve().parent
-            lib_root = root / "lib"
             remote_root = f"/tmp/sf-lib-{uuid.uuid4().hex}"
             remote_package = remote_root + "/software_factory"
             self._run(["sandbox", "fs", "mkdir", "--id", sandbox_id, "--path", remote_root], timeout=30)
@@ -503,6 +512,7 @@ class AcaCliSandboxClient:
     ) -> ExecutionResult:
         if not _SANDBOX_ID.fullmatch(sandbox_id):
             raise AcaSandboxError("invalid sandbox ID")
+        self._ensure_cli_and_auth()
         if not isinstance(command, str) or not command.strip() or "\x00" in command or len(command) > _MAX_COMMAND_CHARS:
             raise AcaSandboxError("sandbox command is empty or exceeds the bounded command length")
         if type(timeout_seconds) is not int or not 1 <= timeout_seconds <= 600:
@@ -523,7 +533,11 @@ class AcaCliSandboxClient:
     def delete_sandbox(self, sandbox_id: str) -> bool:
         if not _SANDBOX_ID.fullmatch(sandbox_id):
             return False
-        self._run(["sandbox", "delete", "--id", sandbox_id, "--yes"], timeout=45, allow_failure=True)
+        try:
+            self._ensure_cli_and_auth()
+            self._run(["sandbox", "delete", "--id", sandbox_id, "--yes"], timeout=45, allow_failure=True)
+        except AcaSandboxError:
+            return False
         deadline = time.monotonic() + self.config.delete_timeout_seconds
         while time.monotonic() <= deadline:
             try:
