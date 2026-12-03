@@ -120,8 +120,8 @@ def _workspace(tmp_path):
 def test_sdk_client_verifies_digest_pinned_ready_image():
     sandbox = FakeSandbox()
     client = AcaSandboxSdkClient(FakeGroupClient(sandbox), spec=_spec())
-    assert client.verify_disk_image(RESOURCE_ID, "a" * 64) is True
-    assert client.verify_disk_image(RESOURCE_ID, "d" * 64) is False
+    assert client.verify_disk_image(RESOURCE_ID, DIGEST) is True
+    assert client.verify_disk_image(RESOURCE_ID, "sha256:" + "d" * 64) is False
 
 
 def test_sdk_client_creates_sandbox_and_applies_all_deny_egress_sections():
