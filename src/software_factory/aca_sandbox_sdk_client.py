@@ -527,6 +527,7 @@ class AcaSandboxSDKClient:
             ")",
             "archive=store.get_bytes(snapshot.artifact_digest)",
             "Path(cfg['archive_path']).write_bytes(archive)",
+            "archive_size_bytes=len(archive)",
             "print(json.dumps({",
             "    'archive_digest': snapshot.artifact_digest,",
             "    'manifest_digest': snapshot.manifest_digest,",
@@ -534,6 +535,7 @@ class AcaSandboxSDKClient:
             "    'source_repository': cfg['source_repository'],",
             "    'source_revision': cfg['source_revision'],",
             "    'archive_path': cfg['archive_path'],",
+            "    'archive_size_bytes': archive_size_bytes,",
             "}, sort_keys=True))",
         ])
         sandbox.write_file(script_path, script.encode("utf-8"), create_dirs=True)
