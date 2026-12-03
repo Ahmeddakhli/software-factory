@@ -199,7 +199,7 @@ def test_sdk_adapter_executes_only_inside_created_sandbox_with_timeout_wrapper()
 
     assert result.exit_code == 0
     assert result.stdout == "build complete"
-    assert "timeout --signal=TERM --kill-after=5s 42s sh -lc" in sandbox.commands[-1]
+    assert "timeout --signal=TERM --kill-after=5s 42s sh -c" in sandbox.commands[-1]
 
 
 def test_sdk_adapter_collects_bounded_build_archive_and_checks_digest():
