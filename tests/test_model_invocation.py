@@ -231,6 +231,39 @@ def test_remote_adapter_requires_exact_egress_approval_and_then_invokes(tmp_path
     assert stored["status"] == "Consumed"
 
 
+def test_remote_model_egress_is_denied_without_exact_approval(tmp_path):
+    database = tmp_path / "factory.sqlite3"
+    _item, context, request, requirements, _host = make_context(database)
+    candidate, provider = make_candidate(context, local=False, cost=1200)
+    adapter = FakeProvider(provider)
+
+    result = invoke_resource_aware_model(
+        database,
+        host=HostResources(
+            host_fingerprint=HOST_DIGEST,
+            cpu_cores=2,
+            available_ram_mb=256,
+            available_vram_mb=0,
+            accelerator="cpu",
+        ),
+        task=requirements,
+        candidates=[candidate],
+        context_request=request,
+        provider_adapters={
+            provider.provider_id: QualifiedProviderBinding(adapter, ADAPTER_DIGEST)
+        },
+        qualification_verifier=model_verifier,
+        adapter_qualification_verifier=adapter_verifier,
+    )
+
+    assert result["decision"] == "deny"
+    assert result["reason_code"] == "remote_approval_required"
+    assert result["model_invoked"] is False
+    assert result["network_request_performed"] is False
+    assert result["approval_consumed"] is False
+    assert adapter.calls == []
+
+
 def test_unqualified_provider_adapter_fails_before_remote_approval_consumption(tmp_path):
     database = tmp_path / "factory.sqlite3"
     item, context, request, requirements, host = make_context(database)
