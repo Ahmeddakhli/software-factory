@@ -30,7 +30,9 @@ from software_factory.db import SCHEMA_VERSION
 
 _MAGIC_V1 = b"SFBK\x01"
 _MAGIC_V2 = b"SFBK\x02"
-_MAGIC = _MAGIC_V2
+_MAGIC_V3 = b"SFBK\x03"
+_MAGIC = _MAGIC_V3
+_KEY_ID_HEX_LENGTH = 64
 _KEY_BYTES = 32
 _NONCE_BYTES = 12
 _MAX_BACKUP_BYTES = 256 * 1024 * 1024
@@ -316,8 +318,13 @@ def create_backup(
         plaintext = archive_buffer.getvalue()
         if len(plaintext) > _MAX_BACKUP_BYTES:
             raise BackupError("compressed backup exceeds its size limit")
+        key_id = hashlib.sha256(key).hexdigest()
+        key_id_bytes = key_id.encode("ascii")
         nonce = secrets.token_bytes(_NONCE_BYTES)
-        encrypted = _MAGIC + nonce + crypto(key).encrypt(nonce, plaintext, _MAGIC)
+        associated_data = _MAGIC + key_id_bytes
+        encrypted = _MAGIC + key_id_bytes + nonce + crypto(key).encrypt(
+            nonce, plaintext, associated_data
+        )
         flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
         descriptor = os.open(output, flags, 0o600)
         try:
@@ -332,7 +339,8 @@ def create_backup(
     return {
         "backup_file": str(output),
         "encrypted": True,
-        "format_version": 2,
+        "format_version": 3,
+        "key_id": key_id,
         "cipher": "AES-256-GCM",
         "database_schema_version": schema_version,
         "artifact_count": len(artifacts),
