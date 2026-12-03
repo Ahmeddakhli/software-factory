@@ -75,7 +75,7 @@ class FakeToolClient:
             source_revision=descriptor["source_revision"],
         )
 
-    def execute(self, sandbox_id, command, *, timeout_seconds):
+    def execute(self, sandbox_id, command, *, timeout_seconds, cpu_seconds=None):
         self.calls.append(("execute", sandbox_id, command, timeout_seconds))
         if self.block_process:
             self.release_command.wait(timeout=5)
