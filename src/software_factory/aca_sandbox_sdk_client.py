@@ -307,7 +307,9 @@ blocked_names = {
 blocked_suffixes = {".pem", ".key", ".p12", ".pfx", ".keystore", ".jks", ".tfstate", ".secret", ".env"}
 if any(part.lower() in blocked_parts or part.lower().startswith(".env") for part in parts):
     raise SystemExit("protected workspace path")
-if parts[-1].lower() in blocked_names or os.path.splitext(parts[-1])[1].lower() in blocked_suffixes:
+if (parts[-1].lower() in blocked_names or parts[-1].lower().startswith("credentials.")
+        or parts[-1].lower().startswith("secret.") or parts[-1].lower().startswith("service-account")
+        or os.path.splitext(parts[-1])[1].lower() in blocked_suffixes):
     raise SystemExit("protected workspace file")
 
 flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
@@ -373,7 +375,9 @@ try:
         source_fd = os.open(temp_path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
         try:
             source_info = os.fstat(source_fd)
-            if not stat.S_ISREG(source_info.st_mode) or source_info.st_nlink != 1 or source_info.st_size > limit:
+            if (not stat.S_ISREG(source_info.st_mode) or source_info.st_nlink != 1
+                    or source_info.st_size > limit
+                    or source_info.st_uid != int(args.get("temp_owner_uid", 0))):
                 raise SystemExit("write payload is not a bounded regular file")
             chunks = []
             remaining = limit + 1
@@ -791,6 +795,7 @@ class AcaSandboxSdkClient:
                 "max_bytes": _MAX_TOOL_WRITE_BYTES,
                 "owner_uid": 65534,
                 "owner_gid": 65534,
+                "temp_owner_uid": 0,
             })
         except Exception:
             try:
