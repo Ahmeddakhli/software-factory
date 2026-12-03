@@ -17,6 +17,8 @@ def test_readiness_report_is_read_only_and_fails_closed():
     assert report["assessment"] == "foundation_available_execution_blocked"
     assert report["evidence_boundaries"]["backup_restore"] == "not_proven"
     assert report["evidence_boundaries"]["production_recovery"] == "not_proven"
+    assert report["evidence_boundaries"]["backup_restore"] == "not_proven"
+    assert report["evidence_boundaries"]["production_recovery"] == "not_proven"
     assert report["subsystems"]["sandbox"]["qualification_status"] == "not_qualified"
     assert report["subsystems"]["sandbox"]["worker_execution_enabled"] is False
     assert report["subsystems"]["verification"]["trusted_verifier"] == "disabled"
