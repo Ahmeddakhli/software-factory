@@ -457,3 +457,32 @@ def test_broker_marks_recovery_required_when_staging_rollback_fails(tmp_path):
     assert result["status"] == "RecoveryRequired"
     assert result["run"]["rollback_status"] == "failed"
     assert result["run"]["health_status"] == "unhealthy"
+
+
+
+def test_broker_blocks_without_trusted_owner_identity_before_consuming_approval(tmp_path):
+    database, work_item_id = _fixture(tmp_path)
+    output = _output(tmp_path)
+    transport = FakeTransport([])
+    broker = CloudflarePagesDeploymentBroker(
+        database,
+        CloudflarePagesClient(_config(), transport=transport),
+        qualification_check=lambda: True,
+    )
+    approval_id = _approve(database, broker, output, work_item_id, "preview")
+
+    with pytest.raises(CloudflarePagesError, match="trusted owner approval identity provider is not configured"):
+        broker.deploy_static(
+            output,
+            environment="preview",
+            branch="feature/demo",
+            commit_sha="a" * 40,
+            approval_id=approval_id,
+            factory_project_id="deployment-project",
+            work_item_id=work_item_id,
+        )
+
+    approval = service.list_approvals(database, work_item_id=work_item_id)[0]
+    assert approval["status"] == "Approved"
+    assert list_deployment_runs(database, project_id="deployment-project") == []
+    assert transport.calls == []
