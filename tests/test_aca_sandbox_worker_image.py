@@ -14,5 +14,5 @@ def test_aca_worker_image_separates_trusted_root_helpers_from_project_user():
     assert "test -z \"$(find / -xdev -type f -perm /6000 -print -quit)\"" in dockerfile
     assert "setpriv --no-new-privs --bounding-set=-all --inh-caps=-all --ambient-caps=-all" in dockerfile
     assert "USER root" in dockerfile
-    assert "sudo" not in dockerfile.split("RUN apt-get install", 1)[1].split("WORKDIR", 1)[0]
+    assert "sudo" not in dockerfile.split("&& apt-get install", 1)[1].split("&& rm -rf", 1)[0]
     assert "EXPOSE " not in dockerfile
