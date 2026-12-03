@@ -1,0 +1,118 @@
+from __future__ import annotations
+
+import pytest
+
+from software_factory.trusted_host_identity import TrustedHostIdentity
+from software_factory.sdd_revision_registry import get_sdd_revision, register_sdd_revision
+from software_factory import service
+from test_sdd_revision_author_identity import _artifact, _identity, _setup
+
+
+class _RequestPrincipal:
+    def __init__(self, assertion):
+        self.assertion = assertion
+
+    def current_principal_assertion(self):
+        return self.assertion
+
+
+def test_host_boundary_derives_revision_author_from_signed_subject(tmp_path):
+    database, work_item_id = _setup(tmp_path)
+    gate, assertion = _identity(tmp_path, subject="host-author", role="product_owner")
+    host = TrustedHostIdentity(
+        assertion_source=_RequestPrincipal(assertion),
+        gate=gate,
+    )
+
+    result = host.register_sdd_revision(
+        database,
+        _artifact(work_item_id),
+        actor_role="product_owner",
+    )
+
+    stored = get_sdd_revision(database, revision_id=result["revision_id"])
+    assert stored["actor_id"] == "host-author"
+    assert stored["actor_identity_kind"] == "externally_attested"
+
+
+def test_host_boundary_rejects_caller_supplied_identity_fields(tmp_path):
+    database, work_item_id = _setup(tmp_path)
+    gate, assertion = _identity(tmp_path, subject="host-author", role="product_owner")
+    host = TrustedHostIdentity(
+        assertion_source=_RequestPrincipal(assertion),
+        gate=gate,
+    )
+
+    with pytest.raises(ValueError, match="identity fields are supplied"):
+        host.register_sdd_revision(
+            database,
+            _artifact(work_item_id),
+            actor_role="product_owner",
+            actor_id="forged-author",
+        )
+
+
+def test_host_boundary_requires_signed_reviewer_role_and_derives_reviewer(tmp_path):
+    database, work_item_id = _setup(tmp_path)
+    author_gate, author_assertion = _identity(
+        tmp_path, subject="host-author", role="product_owner",
+    )
+    revision = register_sdd_revision(
+        database,
+        _artifact(work_item_id),
+        actor_id="host-author",
+        actor_role="product_owner",
+        principal_attestation=author_assertion,
+        principal_gate=author_gate,
+    )
+    approval = service.request_approval(
+        database,
+        work_item_id=work_item_id,
+        action="sdd.artifact.approve",
+        subject_digest=revision["artifact_digest"],
+        scope={
+            "project_id": "p",
+            "work_item_id": work_item_id,
+            "revision_id": revision["revision_id"],
+            "artifact_type": "specification",
+            "artifact_id": "spec",
+            "revision_number": "1",
+        },
+        sdd_revision_id=revision["revision_id"],
+    )
+    reviewer_gate, reviewer_assertion = _identity(
+        tmp_path, subject="host-reviewer", role="reviewer",
+    )
+    host = TrustedHostIdentity(
+        assertion_source=_RequestPrincipal(reviewer_assertion),
+        gate=reviewer_gate,
+    )
+
+    result = host.decide_sdd_approval(
+        database,
+        approval_id=approval["approval_id"],
+        decision="Approved",
+        expected_version=0,
+    )
+
+    assert result["reviewer_identity_kind"] == "externally_attested"
+    assert result["trusted_review"] is True
+    stored = service.list_approvals(database, work_item_id=work_item_id)[0]
+    assert stored["reviewer_subject_id"] == "host-reviewer"
+
+
+def test_host_boundary_fails_closed_for_wrong_role(tmp_path):
+    database, work_item_id = _setup(tmp_path)
+    gate, assertion = _identity(tmp_path, subject="not-a-reviewer", role="product_owner")
+    host = TrustedHostIdentity(
+        assertion_source=_RequestPrincipal(assertion),
+        gate=gate,
+    )
+
+    with pytest.raises(ValueError, match="required reviewer role missing"):
+        host.decide_sdd_approval(
+            database,
+            approval_id="missing",
+            decision="Approved",
+            expected_version=0,
+        )
