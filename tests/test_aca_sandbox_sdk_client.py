@@ -309,7 +309,6 @@ def test_workspace_file_helper_uses_no_follow_and_descriptor_relative_paths(tmp_
     write_result = invoke({
         "operation": "write",
         "path": "src/new.txt",
-        "workspace_root": str(workspace),
         "temp_path": str(temp_file),
         "sha256": hashlib.sha256(payload).hexdigest(),
         "max_bytes": 1024 * 1024,
@@ -327,7 +326,6 @@ def test_workspace_file_helper_uses_no_follow_and_descriptor_relative_paths(tmp_
     rejected_read = invoke({
         "operation": "read",
         "path": "src/link.txt",
-        "workspace_root": str(workspace),
         "max_bytes": 512 * 1024,
     })
     assert rejected_read.returncode != 0
@@ -338,7 +336,6 @@ def test_workspace_file_helper_uses_no_follow_and_descriptor_relative_paths(tmp_
     rejected_write = invoke({
         "operation": "write",
         "path": "src/link.txt",
-        "workspace_root": str(workspace),
         "temp_path": str(replacement_file),
         "sha256": hashlib.sha256(replacement).hexdigest(),
         "max_bytes": 1024 * 1024,
