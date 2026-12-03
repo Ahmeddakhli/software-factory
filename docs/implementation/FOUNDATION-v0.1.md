@@ -1,3 +1,5 @@
+> **Historical milestone document (2026-12-03 clarification):** This page records the original v0.1 foundation and its then-current schema-v3 scope. It is not a current feature inventory or installation guide. The repository has since advanced to SQLite schema v17 and added SDD revision tracking, Workforce planning/persistence/lifecycle, source/workspace controls, Resource-Aware Inference, model egress approvals, verification/review boundaries, delivery handoff preparation, and a unified read-only readiness report. For current installation and safe sample-project instructions, use [Safe first run](SAFE-FIRST-RUN.md). For the authoritative evidence-based status, use [Factory readiness and end-to-end acceptance](FACTORY-READINESS-AND-ACCEPTANCE.md).
+
 # Executable Foundation v0.1
 
 **Status:** Experimental implementation foundation; not the complete Software Factory  
