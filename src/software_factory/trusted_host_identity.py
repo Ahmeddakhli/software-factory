@@ -186,8 +186,21 @@ class TrustedHostIdentity:
         decision: str,
         expected_version: int,
     ) -> dict[str, Any]:
-        """Record an SDD decision using the host-authenticated reviewer."""
+        """Record an SDD decision using a reviewer assertion bound to one exact decision."""
+        if not isinstance(approval_id, str) or not approval_id.strip():
+            raise ValueError("approval_id must be a non-empty string")
+        if decision not in {"Approved", "Denied", "Revoked"}:
+            raise ValueError("decision must be Approved, Denied, or Revoked")
+        if type(expected_version) is not int or expected_version < 0:
+            raise ValueError("expected_version must be a non-negative integer")
         assertion, principal, audience, session_digest = self._verified_assertion(required_role="reviewer")
+        expected_audience = (
+            f"software-factory:sdd-approval:{approval_id}:{decision}:{expected_version + 1}"
+        )
+        if audience != expected_audience:
+            raise ValueError(
+                "SDD reviewer identity audience does not bind the exact approval, decision, and version"
+            )
         return decide_approval(
             database_path,
             approval_id=approval_id,
