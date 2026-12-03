@@ -75,6 +75,7 @@ def _client(transport, authorizer=None):
     return CloudflarePagesClient(
         _config(), transport=transport,
         authorizer=authorizer if authorizer is not None else FakeAuthorizer(),
+        qualification_check=lambda: True,
     )
 
 
@@ -181,7 +182,9 @@ def test_provider_does_not_upload_assets_already_present(tmp_path):
 
 def test_deployment_is_disabled_without_approval_authorizer(tmp_path):
     transport = FakeTransport([])
-    client = CloudflarePagesClient(_config(), transport=transport)
+    client = CloudflarePagesClient(
+        _config(), transport=transport, qualification_check=lambda: True
+    )
     with pytest.raises(CloudflarePagesError, match="without an approval authorizer"):
         _deploy(client, _output(tmp_path), "preview")
     assert transport.calls == []
@@ -332,6 +335,7 @@ def test_deployment_plan_is_bound_to_and_consumes_exact_factory_approval(tmp_pat
     client = CloudflarePagesClient(
         _config(), transport=transport,
         authorizer=DatabaseApprovalAuthorizer(database),
+        qualification_check=lambda: True,
     )
     result = client.deploy_static(
         output,
@@ -355,7 +359,8 @@ def test_failed_approval_stops_before_any_provider_request(tmp_path):
 
     transport = FakeTransport([])
     client = CloudflarePagesClient(
-        _config(), transport=transport, authorizer=RejectingAuthorizer()
+        _config(), transport=transport, authorizer=RejectingAuthorizer(),
+        qualification_check=lambda: True,
     )
     with pytest.raises(CloudflarePagesError, match="approval could not be consumed"):
         client.deploy_static(
@@ -514,4 +519,17 @@ def test_plan_static_is_deterministic_and_performs_no_network(tmp_path):
     assert first["action"] == "deploy.staging"
     assert first["scope"]["target_id"] == "factory-staging"
     assert first["scope"]["previous_deployment_id"] == "none"
+    assert transport.calls == []
+
+
+
+def test_unqualified_host_stops_pages_deployment_before_approval_or_provider_calls(tmp_path):
+    transport = FakeTransport([])
+    authorizer = FakeAuthorizer()
+    client = CloudflarePagesClient(
+        _config(), transport=transport, authorizer=authorizer
+    )
+    with pytest.raises(CloudflarePagesError, match="sandbox environment is not qualified"):
+        _deploy(client, _output(tmp_path), "preview")
+    assert authorizer.calls == []
     assert transport.calls == []
