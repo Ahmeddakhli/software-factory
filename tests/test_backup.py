@@ -1,6 +1,11 @@
 from __future__ import annotations
 
 import os
+import hashlib
+import json
+import secrets
+import tarfile
+from io import BytesIO
 import sqlite3
 
 import pytest
@@ -12,7 +17,7 @@ from software_factory.backup import (
     create_backup_key,
     restore_backup,
 )
-from software_factory.db import connect
+from software_factory.db import SCHEMA_VERSION, connect
 
 
 def _factory_fixture(tmp_path):
@@ -45,7 +50,7 @@ def test_encrypted_backup_restores_database_and_artifacts_to_fresh_directory(tmp
 
     assert result["encrypted"] is True
     assert result["cipher"] == "AES-256-GCM"
-    assert backup.read_bytes().startswith(b"SFBK\x01")
+    assert backup.read_bytes().startswith(b"SFBK\x02")
 
     restored = restore_backup(backup, key, tmp_path / "restored")
     restored_db = sqlite3.connect(restored["database_path"])
@@ -138,3 +143,84 @@ def test_restore_rejects_missing_key_file(tmp_path):
     key.unlink()
     with pytest.raises(BackupError, match="regular"):
         restore_backup(backup, key, tmp_path / "restore")
+
+
+
+def test_restore_remains_compatible_with_legacy_v1_gzip_backups(tmp_path):
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+    database, artifact_root, digest = _factory_fixture(tmp_path)
+    key_path = tmp_path / "legacy-key.bin"
+    create_backup_key(key_path)
+    database_bytes = database.read_bytes()
+    artifact_path = artifact_root / "sha256" / digest[:2] / digest
+    artifact_bytes = artifact_path.read_bytes()
+    manifest = {
+        "format": "software-factory-full-backup",
+        "manifest_version": 1,
+        "created_at": "2026-12-03T00:00:00+00:00",
+        "database_schema_version": SCHEMA_VERSION,
+        "entries": [
+            {
+                "path": "database.sqlite3",
+                "sha256": hashlib.sha256(database_bytes).hexdigest(),
+                "size_bytes": len(database_bytes),
+            },
+            {
+                "path": f"artifacts/sha256/{digest[:2]}/{digest}",
+                "sha256": hashlib.sha256(artifact_bytes).hexdigest(),
+                "size_bytes": len(artifact_bytes),
+            },
+        ],
+    }
+    archive_buffer = BytesIO()
+    with tarfile.open(fileobj=archive_buffer, mode="w:gz") as archive:
+        for name, data in [
+            ("database.sqlite3", database_bytes),
+            (f"artifacts/sha256/{digest[:2]}/{digest}", artifact_bytes),
+            ("manifest.json", json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode()),
+        ]:
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            info.mode = 0o600
+            archive.addfile(info, BytesIO(data))
+    magic = b"SFBK\x01"
+    nonce = secrets.token_bytes(12)
+    legacy_file = tmp_path / "legacy-v1.sfb"
+    legacy_file.write_bytes(
+        magic + nonce + AESGCM(key_path.read_bytes()).encrypt(
+            nonce, archive_buffer.getvalue(), magic
+        )
+    )
+
+    restored = restore_backup(legacy_file, key_path, tmp_path / "legacy-restored")
+    restored_store = ArtifactStore(tmp_path / "legacy-restored" / "artifacts")
+    assert restored["restored"] is True
+    assert restored_store.get_bytes(digest) == b"verified immutable artifact"
+
+
+
+def test_backup_rejects_symlinked_artifact_entries(tmp_path):
+    database, artifact_root, digest = _factory_fixture(tmp_path)
+    artifact = artifact_root / "sha256" / digest[:2] / digest
+    outside = tmp_path / "outside.bin"
+    outside.write_bytes(artifact.read_bytes())
+    artifact.unlink()
+    artifact.symlink_to(outside)
+    key = tmp_path / "backup-key.bin"
+    create_backup_key(key)
+
+    with pytest.raises(BackupError, match="non-regular or invalid artifact"):
+        create_backup(database, artifact_root, tmp_path / "backup.sfb", key)
+
+
+def test_restore_rejects_symlinked_backup_input(tmp_path):
+    database, artifact_root, _ = _factory_fixture(tmp_path)
+    key, backup, _ = _backup(tmp_path, database, artifact_root)
+    outside = tmp_path / "outside-backup.sfb"
+    outside.write_bytes(backup.read_bytes())
+    linked = tmp_path / "linked-backup.sfb"
+    linked.symlink_to(outside)
+
+    with pytest.raises(BackupError, match="regular, non-symlink"):
+        restore_backup(linked, key, tmp_path / "restore")
