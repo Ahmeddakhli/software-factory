@@ -3,6 +3,7 @@ from pathlib import Path
 
 def test_aca_worker_image_has_nonroot_supervisor_and_capability_scoped_project_drop():
     dockerfile = Path("deploy/aca-sandbox/worker/Dockerfile").read_text(encoding="utf-8")
+    smoke_test = Path("deploy/aca-sandbox/worker/smoke-test.sh").read_text(encoding="utf-8")
 
     assert "FROM python:3.12-slim-bookworm@sha256:" in dockerfile
     assert "COPY src/software_factory /usr/local/lib/python3.12/site-packages/software_factory" in dockerfile
@@ -31,3 +32,11 @@ def test_aca_worker_image_has_nonroot_supervisor_and_capability_scoped_project_d
     assert "util-linux" in dockerfile
     assert "sudo" not in dockerfile.split("apt-get install -y --no-install-recommends", 1)[1].split("&& rm -rf", 1)[0]
     assert "EXPOSE " not in dockerfile
+    assert "test \"$(id -u)\" = \"10001\"" in smoke_test
+    assert "getcap \"$SUPERVISOR_SETPRIV\" | grep -q 'cap_setuid'" in smoke_test
+    assert "getcap \"$SUPERVISOR_SETPRIV\" | grep -q 'cap_setgid'" in smoke_test
+    assert "NoNewPrivs:" in smoke_test
+    assert "CapEff:" in smoke_test
+    assert "CapPrm:" in smoke_test
+    assert "test -r /run/sf-private" in smoke_test
+    assert "project-supervisor" in smoke_test
