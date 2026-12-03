@@ -166,6 +166,8 @@ def _validate_build_output_request(value: Any) -> str:
     path = PurePosixPath(directory)
     if (
         path.is_absolute()
+        or not path.parts
+        or len(directory) > 256
         or path.as_posix() != directory
         or any(part in {"", ".", ".."} for part in path.parts)
         or any(ord(char) < 32 for char in directory)
@@ -319,6 +321,11 @@ class AcaSandboxRuntime:
             workspace.get("source_revision"), str
         ):
             raise ValueError("ACA Sandbox execution requires repository-bound immutable source provenance")
+        build_output_request = contract.get("build_output")
+        output_directory = (
+            _validate_build_output_request(build_output_request)
+            if build_output_request is not None else None
+        )
 
         verify_workspace_artifact(self.artifact_store, workspace)
         archive = self.artifact_store.get_bytes(workspace["artifact_digest"])
@@ -372,11 +379,9 @@ class AcaSandboxRuntime:
             if not isinstance(result, ExecutionResult):
                 raise TypeError("ACA Sandbox client must return ExecutionResult")
 
-            build_output_request = contract.get("build_output")
-            if build_output_request is None or result.exit_code != 0:
+            if output_directory is None or result.exit_code != 0:
                 return result
 
-            output_directory = _validate_build_output_request(build_output_request)
             collector = getattr(self.client, "collect_build_output", None)
             if not callable(collector):
                 raise AcaSandboxError("ACA Sandbox client does not support verified build-output collection")
