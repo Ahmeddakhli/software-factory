@@ -36,7 +36,7 @@ def _identity(tmp_path, subject="author-1", role="product_owner", session_bindin
     key=Ed25519PrivateKey.generate()
     public=key.public_key().public_bytes(Encoding.Raw,PublicFormat.Raw)
     trust=tmp_path/"identity-trust.json"
-    trust.write_text(json.dumps({"schema_version":1,"trusted_signers":{"idp":{"algorithm":"Ed25519","public_key":base64.b64encode(public).decode()}}}))
+    trust.write_text(json.dumps({"schema_version":2,"trusted_signers":{"idp":{"algorithm":"Ed25519","public_key":base64.b64encode(public).decode(),"status":"active","not_before":"2020-01-01T00:00:00Z","not_after":"2099-01-01T00:00:00Z"}}}))
     trust.chmod(0o600)
     gate=TrustedPrincipalAttestationGate(
         trust_store_path=trust,independent_signers={"idp":hashlib.sha256(public).hexdigest()},
