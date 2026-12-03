@@ -502,7 +502,6 @@ class AcaSandboxSDKClient:
 
         token = uuid.uuid4().hex
         workdir = f"/tmp/sf-build-{token}"
-        script_path = f"{workdir}/collect.py"
         archive_path = f"{workdir}/output.tar.gz"
         sandbox.mkdir(workdir)
         config = {
