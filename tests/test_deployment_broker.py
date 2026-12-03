@@ -259,7 +259,62 @@ def test_broker_requires_preview_and_rolls_back_unhealthy_staging_release(tmp_pa
 def test_broker_marks_production_recovery_required_when_no_previous_release_exists(tmp_path):
     database, work_item_id = _fixture(tmp_path)
     output = _output(tmp_path)
-    transport = FakeTransport([
+
+    preview_transport = FakeTransport([
+        _response({"jwt": "jwt"}),
+        _response([]),
+        _response({}),
+        _response({
+            "id": PREVIEW_ID,
+            "url": "https://preview.factory-preview.pages.dev",
+            "latest_stage": {"status": "queued"},
+        }),
+        _response({"latest_stage": {"status": "success"}}),
+        HttpResponse(200, {"content-type": "text/html"}, b"preview healthy"),
+    ])
+    preview_broker = CloudflarePagesDeploymentBroker(
+        database, CloudflarePagesClient(_config(), transport=preview_transport)
+    )
+    preview_approval = _approve(database, preview_broker, output, work_item_id, "preview", commit="b" * 40)
+    preview = preview_broker.deploy_static(
+        output,
+        environment="preview",
+        branch="feature/demo",
+        commit_sha="b" * 40,
+        approval_id=preview_approval,
+        factory_project_id="deployment-project",
+        work_item_id=work_item_id,
+    )
+    assert preview["status"] == "Healthy"
+
+    staging_transport = FakeTransport([
+        _response({"jwt": "jwt"}),
+        _response([]),
+        _response({}),
+        _response({
+            "id": STAGING_ID,
+            "url": "https://staging.factory-staging.pages.dev",
+            "latest_stage": {"status": "queued"},
+        }),
+        _response({"latest_stage": {"status": "success"}}),
+        HttpResponse(200, {"content-type": "text/html"}, b"staging healthy"),
+    ])
+    staging_broker = CloudflarePagesDeploymentBroker(
+        database, CloudflarePagesClient(_config(), transport=staging_transport)
+    )
+    staging_approval = _approve(database, staging_broker, output, work_item_id, "staging", commit="b" * 40)
+    staging = staging_broker.deploy_static(
+        output,
+        environment="staging",
+        branch="main",
+        commit_sha="b" * 40,
+        approval_id=staging_approval,
+        factory_project_id="deployment-project",
+        work_item_id=work_item_id,
+    )
+    assert staging["status"] == "Healthy"
+
+    production_transport = FakeTransport([
         _response({"jwt": "jwt"}),
         _response([]),
         _response({}),
@@ -271,25 +326,21 @@ def test_broker_marks_production_recovery_required_when_no_previous_release_exis
         _response({"latest_stage": {"status": "success"}}),
         HttpResponse(500, {"content-type": "text/plain"}, b"unhealthy"),
     ])
-    broker = CloudflarePagesDeploymentBroker(
-        database, CloudflarePagesClient(_config(), transport=transport)
+    production_broker = CloudflarePagesDeploymentBroker(
+        database, CloudflarePagesClient(_config(), transport=production_transport)
     )
-    # Seed the exact lower-environment promotion evidence without provider calls.
-    from tests.test_deployment_store import _mark_preview_healthy
-    _mark_preview_healthy(database, work_item_id, artifact="f" * 64, commit="b" * 40)
-    approval_id = _approve(
-        database, broker, output, work_item_id, "production", commit="b" * 40
+    production_approval = _approve(
+        database, production_broker, output, work_item_id, "production", commit="b" * 40
     )
-    # The production artifact must match the seeded preview digest, so this output is
-    # deliberately replaced with the same one-file content used by the seed fixture.
-    # The broker plan is authoritative and the ledger rejects mismatched evidence.
-    result = broker.deploy_static(
+    result = production_broker.deploy_static(
         output,
         environment="production",
         branch="main",
         commit_sha="b" * 40,
-        approval_id=approval_id,
+        approval_id=production_approval,
         factory_project_id="deployment-project",
         work_item_id=work_item_id,
     )
-    assert result["status"] == "recovery_required" or result["status"] == "RecoveryRequired"
+    assert result["status"] == "RecoveryRequired"
+    assert result["run"]["rollback_status"] == "unavailable_no_previous_release"
+    assert result["run"]["health_status"] == "unhealthy"
