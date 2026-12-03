@@ -57,7 +57,7 @@ def _config():
 
 def _output(tmp_path):
     root = tmp_path / "dist"
-    root.mkdir()
+    root.mkdir(parents=True)
     (root / "index.html").write_text("<html>ok</html>")
     assets = root / "assets"
     assets.mkdir()
@@ -68,7 +68,7 @@ def _output(tmp_path):
 def test_pages_direct_upload_uses_short_lived_token_and_prebuilt_manifest(tmp_path):
     transport = FakeTransport([
         _response({"jwt": "short-lived-upload-jwt"}),
-        _response(["d41d8cd98f00b204e9800998ecf8427e"]),
+        _response(["62ef4bdcb9af85d34e0afaecd218a19b"]),
         _response({}),
         _response({
             "id": DEPLOYMENT,
