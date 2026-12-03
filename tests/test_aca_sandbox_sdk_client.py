@@ -1,10 +1,10 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import subprocess
 import sys
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -256,7 +256,7 @@ def test_sandbox_build_collector_creates_a_manifest_verified_archive(tmp_path):
     result = safe_extract_workspace_archive(
         archive_bytes,
         extracted,
-        expected_archive_digest=__import__("hashlib").sha256(archive_bytes).hexdigest(),
+        expected_archive_digest=hashlib.sha256(archive_bytes).hexdigest(),
         expected_manifest_digest=metadata["manifest_digest"],
         expected_source_repository=REPOSITORY,
         expected_source_revision=REVISION,
