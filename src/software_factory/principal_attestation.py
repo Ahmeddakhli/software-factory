@@ -92,7 +92,7 @@ class TrustedPrincipalAttestationGate:
         except (OSError,TypeError,KeyError,SandboxProofError) as error: raise PrincipalAttestationError("principal trust verification failed closed") from error
         unsigned=dict(manifest); unsigned.pop("report_digest")
         digest=hashlib.sha256(json.dumps(unsigned,ensure_ascii=False,sort_keys=True,separators=(",",":")).encode()).hexdigest()
-        return {"issuer":manifest["issuer"],"subject_id":manifest["subject_id"],"roles":list(manifest["roles"]),"authn_context":manifest["authn_context"],"assurance_level":manifest["assurance_level"],"signer_id":manifest["attestation"]["signer_id"],"claims_digest":digest,"identity_kind":"externally_attested"}
+        return {"issuer":manifest["issuer"],"subject_id":manifest["subject_id"],"roles":list(manifest["roles"]),"authn_context":manifest["authn_context"],"assurance_level":manifest["assurance_level"],"signer_id":manifest["attestation"]["signer_id"],"claims_digest":digest,"identity_kind":"externally_attested","assertion_id":manifest.get("assertion_id"),"audience":manifest.get("audience"),"session_binding_digest":manifest.get("session_binding_digest")}
     def _validate(self,m:dict[str,Any],subject:str,role:str,now:datetime,expected_audience:str|None=None,expected_session_binding_digest:str|None=None)->None:
         if not isinstance(m,dict) or type(m.get("schema_version")) is not int or (m.get("schema_version")==1 and set(m)!=_KEYS_V1) or (m.get("schema_version")==2 and set(m)!=_KEYS_V2) or m.get("schema_version") not in {1,2}: raise PrincipalAttestationError("principal schema/version invalid")
         if m["schema_version"] == 2:
