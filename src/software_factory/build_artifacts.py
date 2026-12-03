@@ -63,7 +63,12 @@ def validate_static_build_tree(root: str | Path) -> dict[str, Any]:
         if item.is_symlink():
             raise BuildArtifactError("static build output must not contain symbolic links")
         relative = item.relative_to(directory)
+        relative_name = relative.as_posix()
+        if relative_name in {"__software_factory__", "__software_factory__/manifest.json"}:
+            continue
         parts = tuple(part.lower() for part in relative.parts)
+        if "__software_factory__" in parts:
+            raise BuildArtifactError("static build output contains unexpected Factory metadata")
         if any(part in _BLOCKED_PARTS for part in parts):
             raise BuildArtifactError("static build output contains a protected directory")
         if item.is_dir():
