@@ -10,6 +10,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from software_factory import dispatch_store, service
+from factory_test_support import create_approved_dispatch_attempt
 from software_factory.aca_sandbox_runtime import (
     AcaSandboxError,
     AcaSandboxSpec,
@@ -133,71 +134,16 @@ def make_tool_runtime(tmp_path, *, gate=None, client=None, output_limit=1048576)
     )
     workspace = snapshot.to_dispatch_descriptor()
 
-    dispatch_id = str(uuid.uuid4())
-    attempt_id = str(uuid.uuid4())
-    task_digest = "c" * 64
-    policy_digest = "d" * 64
-    approval = service.request_approval(
+    dispatch = create_approved_dispatch_attempt(
         database,
-        work_item_id=item["work_item_id"],
-        action="worker.execute",
-        subject_digest=task_digest,
-        scope={
-            "project_id": "transitx",
-            "work_item_id": item["work_item_id"],
-            "dispatch_id": dispatch_id,
-            "attempt_id": attempt_id,
-            "policy_digest": policy_digest,
-            "workspace_artifact_digest": workspace["artifact_digest"],
-            "workspace_manifest_digest": workspace["manifest_digest"],
-            "workspace_source_revision": workspace["source_revision"],
-            "workspace_source_repository": workspace["source_repository"],
-        },
-    )
-    service.decide_approval(
-        database,
-        approval_id=approval["approval_id"],
-        decision="Approved",
-        expected_version=0,
-    )
-    now = datetime.now(timezone.utc)
-    contract = {
-        "schema_version": 1,
-        "dispatch_id": dispatch_id,
-        "attempt_id": attempt_id,
-        "project_id": "transitx",
-        "work_item_id": item["work_item_id"],
-        "work_item_version": 4,
-        "worker_id": "implementer-01",
-        "role": "implementer",
-        "task_digest": task_digest,
-        "policy_digest": policy_digest,
-        "approval_ids": [approval["approval_id"]],
-        "created_at": now.isoformat(),
-        "expires_at": (now + timedelta(minutes=10)).isoformat(),
-        "capabilities": {
-            "filesystem": {"read_paths": ["src", "tests"], "write_paths": ["src"]},
-            "process": {"allowed_argv": [["python", "-m", "pytest"]], "max_processes": 1},
-            "network": "deny",
-            "model": "none",
-            "git": "none",
-            "deployment": "none",
-        },
-        "limits": {
-            "wall_seconds": 600,
-            "cpu_seconds": 300,
-            "memory_mb": 2048,
-            "max_output_bytes": output_limit,
-        },
-        "workspace": workspace,
-    }
-    dispatch_store.create_dispatch_attempt(database, contract, artifact_store=artifact_store)
-    lease = dispatch_store.claim_dispatch_attempt(
-        database,
-        attempt_id=attempt_id,
-        worker_id="implementer-01",
+        item,
+        workspace=workspace,
+        artifact_store=artifact_store,
         lease_seconds=60,
+        output_limit=output_limit,
     )
+    attempt_id = dispatch["attempt_id"]
+    lease = dispatch["lease"]
     spec = AcaSandboxSpec(
         region="uaenorth",
         disk_image_id=RESOURCE_ID,
