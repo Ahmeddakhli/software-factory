@@ -40,6 +40,24 @@ class BackupError(ValueError):
     """Raised when backup or restore cannot safely complete."""
 
 
+def backup_status() -> dict[str, Any]:
+    """Describe backup capabilities without reading keys, databases, or the filesystem."""
+    return {
+        "encrypted_backup": "available",
+        "cipher": "AES-256-GCM",
+        "key_custody": "owner_managed_external_file",
+        "backup_scope": "full_factory_instance",
+        "restore_target": "new_directory_only",
+        "operational_proof": "not_proven",
+        "worker_access_to_key": False,
+        "remote_upload": False,
+        "reason": (
+            "A disposable host-specific restore drill, RPO/RTO measurement, and "
+            "separate offline recovery-key verification are still required."
+        ),
+    }
+
+
 def create_backup_key(path: str | Path) -> dict[str, Any]:
     """Create a new 256-bit key file; never overwrite and restrict POSIX access."""
     target = Path(path).expanduser().absolute()
