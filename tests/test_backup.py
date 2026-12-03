@@ -1,0 +1,140 @@
+from __future__ import annotations
+
+import os
+import sqlite3
+
+import pytest
+
+from software_factory.artifacts import ArtifactStore
+from software_factory.backup import (
+    BackupError,
+    create_backup,
+    create_backup_key,
+    restore_backup,
+)
+from software_factory.db import connect
+
+
+def _factory_fixture(tmp_path):
+    database = tmp_path / "factory.sqlite3"
+    connection = connect(database)
+    connection.execute(
+        "INSERT INTO projects(project_id, name, repository, created_at) VALUES (?, ?, ?, ?)",
+        ("project-1", "Fixture project", "example/project", "2026-12-03T00:00:00Z"),
+    )
+    connection.commit()
+    connection.close()
+
+    artifact_root = tmp_path / "artifacts"
+    store = ArtifactStore(artifact_root)
+    artifact = store.put_bytes(b"verified immutable artifact")
+    return database, artifact_root, artifact["digest"]
+
+
+def _backup(tmp_path, database, artifact_root):
+    key_path = tmp_path / "backup-key.bin"
+    backup_path = tmp_path / "factory.sfb"
+    create_backup_key(key_path)
+    result = create_backup(database, artifact_root, backup_path, key_path)
+    return key_path, backup_path, result
+
+
+def test_encrypted_backup_restores_database_and_artifacts_to_fresh_directory(tmp_path):
+    database, artifact_root, digest = _factory_fixture(tmp_path)
+    key, backup, result = _backup(tmp_path, database, artifact_root)
+
+    assert result["encrypted"] is True
+    assert result["cipher"] == "AES-256-GCM"
+    assert backup.read_bytes().startswith(b"SFBK\x01")
+
+    restored = restore_backup(backup, key, tmp_path / "restored")
+    restored_db = sqlite3.connect(restored["database_path"])
+    try:
+        assert restored_db.execute(
+            "SELECT name FROM projects WHERE project_id = 'project-1'"
+        ).fetchone() == ("Fixture project",)
+        assert restored_db.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+        assert restored_db.execute("PRAGMA foreign_key_check").fetchall() == []
+    finally:
+        restored_db.close()
+
+    restored_store = ArtifactStore(tmp_path / "restored" / "artifacts")
+    assert restored_store.get_bytes(digest) == b"verified immutable artifact"
+    assert restored["active_factory_overwritten"] is False
+
+
+def test_wrong_key_is_rejected_without_creating_restore_destination(tmp_path):
+    database, artifact_root, _ = _factory_fixture(tmp_path)
+    key, backup, _ = _backup(tmp_path, database, artifact_root)
+    wrong_key = tmp_path / "wrong-key.bin"
+    create_backup_key(wrong_key)
+
+    with pytest.raises(BackupError, match="authentication failed"):
+        restore_backup(backup, wrong_key, tmp_path / "wrong-restore")
+    assert not (tmp_path / "wrong-restore").exists()
+
+
+def test_modified_ciphertext_is_rejected(tmp_path):
+    database, artifact_root, _ = _factory_fixture(tmp_path)
+    key, backup, _ = _backup(tmp_path, database, artifact_root)
+    modified = bytearray(backup.read_bytes())
+    modified[-1] ^= 0x01
+    tampered = tmp_path / "tampered.sfb"
+    tampered.write_bytes(modified)
+
+    with pytest.raises(BackupError, match="authentication failed"):
+        restore_backup(tampered, key, tmp_path / "tampered-restore")
+
+
+def test_backup_refuses_to_overwrite_existing_output(tmp_path):
+    database, artifact_root, _ = _factory_fixture(tmp_path)
+    key, backup, _ = _backup(tmp_path, database, artifact_root)
+    with pytest.raises(BackupError, match="new file"):
+        create_backup(database, artifact_root, backup, key)
+
+
+def test_restore_refuses_to_overwrite_existing_directory(tmp_path):
+    database, artifact_root, _ = _factory_fixture(tmp_path)
+    key, backup, _ = _backup(tmp_path, database, artifact_root)
+    existing = tmp_path / "existing"
+    existing.mkdir()
+    with pytest.raises(BackupError, match="new directory"):
+        restore_backup(backup, key, existing)
+
+
+def test_backup_key_is_not_overwritten(tmp_path):
+    key = tmp_path / "backup-key.bin"
+    create_backup_key(key)
+    original = key.read_bytes()
+    with pytest.raises(BackupError, match="already exists"):
+        create_backup_key(key)
+    assert key.read_bytes() == original
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX file mode check")
+def test_backup_rejects_group_or_world_readable_key(tmp_path):
+    database, artifact_root, _ = _factory_fixture(tmp_path)
+    key = tmp_path / "backup-key.bin"
+    create_backup_key(key)
+    key.chmod(0o644)
+    with pytest.raises(BackupError, match="owner-only"):
+        create_backup(database, artifact_root, tmp_path / "backup.sfb", key)
+
+
+def test_backup_rejects_corrupted_content_addressed_artifact(tmp_path):
+    database, artifact_root, digest = _factory_fixture(tmp_path)
+    artifact = artifact_root / "sha256" / digest[:2] / digest
+    artifact.write_bytes(b"tampered")
+    key = tmp_path / "backup-key.bin"
+    create_backup_key(key)
+
+    with pytest.raises(BackupError, match="does not match"):
+        create_backup(database, artifact_root, tmp_path / "backup.sfb", key)
+
+
+def test_restore_rejects_missing_key_file(tmp_path):
+    database, artifact_root, _ = _factory_fixture(tmp_path)
+    key, backup, _ = _backup(tmp_path, database, artifact_root)
+    key.unlink()
+    with pytest.raises(BackupError, match="regular"):
+        restore_backup(backup, key, tmp_path / "restore")
