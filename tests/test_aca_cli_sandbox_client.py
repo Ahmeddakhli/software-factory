@@ -69,14 +69,16 @@ class FakeRunner:
         if args[:3] == ["sandbox", "fs", "mkdir"] or args[:3] == ["sandbox", "fs", "write"]:
             return subprocess.CompletedProcess(argv, 0, "", "")
         if args[:2] == ["sandbox", "exec"]:
+            command = args[args.index("-c") + 1]
+            stdout = (
+                json.dumps(self.transfer_evidence)
+                if "safe_extract_workspace_archive" in command
+                else "build ok"
+            )
             return subprocess.CompletedProcess(
                 argv,
                 0,
-                json.dumps({
-                    "exitCode": 0,
-                    "stdout": json.dumps(self.transfer_evidence),
-                    "stderr": "",
-                }),
+                json.dumps({"exitCode": 0, "stdout": stdout, "stderr": ""}),
                 "",
             )
         if args[:2] == ["sandbox", "delete"]:
@@ -199,6 +201,59 @@ def test_cli_client_transfers_verified_workspace_and_returns_execution_result(tm
     assert transfer.source_revision == "b" * 40
 
     result = client.execute("sandbox-123", "python -V", timeout_seconds=60)
-    assert result == ExecutionResult(0, json.dumps(evidence), "")
+    assert result == ExecutionResult(0, "build ok", "")
     assert client.delete_sandbox("sandbox-123") is True
     assert any("workspace_extract.py" in str(call[0]) for call in runner.calls)
+
+
+def test_cli_provider_drives_runtime_lifecycle_without_host_project_execution(tmp_path):
+    workspace_root = tmp_path / "runtime-source-root"
+    workspace_root.mkdir()
+    source = workspace_root / "repo"
+    source.mkdir()
+    (source / "main.py").write_text("print('sandbox only')", encoding="utf-8")
+    store = ArtifactStore(tmp_path / "runtime-artifacts")
+    snapshot = WorkspaceSnapshotBuilder(store, allowed_root=workspace_root).build(
+        source,
+        source_revision="c" * 40,
+        source_repository="owner/runtime-project",
+    )
+    descriptor = snapshot.to_dispatch_descriptor()
+    runner = FakeRunner(
+        transfer_evidence={
+            "manifest_digest": descriptor["manifest_digest"],
+            "file_count": descriptor["file_count"],
+            "source_repository": descriptor["source_repository"],
+            "source_revision": descriptor["source_revision"],
+        }
+    )
+    client = _client(runner)
+
+    from software_factory.aca_sandbox_runtime import AcaSandboxRuntime, AcaSandboxSpec
+    from software_factory.runtime import RuntimeNotQualified
+
+    class QualifiedGate:
+        def assert_qualified(self, adapter_id):
+            assert adapter_id.startswith("aca-sandbox:uaenorth:")
+
+    spec = AcaSandboxSpec(
+        region="uaenorth",
+        disk_image_id=DISK_ID,
+        image_digest=DIGEST,
+        cpu_millicores=250,
+        memory_mib=512,
+        max_runtime_seconds=60,
+    )
+    runtime = AcaSandboxRuntime(
+        client=client,
+        qualification_gate=QualifiedGate(),
+        artifact_store=store,
+        spec=spec,
+        command_provider=lambda _: "python -V",
+    )
+
+    result = runtime.execute({"workspace": descriptor})
+    assert result == ExecutionResult(0, "build ok", "")
+    assert any(call[0][1:3] == ["sandbox", "apply"] for call in runner.calls)
+    assert any("safe_extract_workspace_archive" in " ".join(call[0]) for call in runner.calls)
+    assert any(call[0][1:3] == ["sandbox", "delete"] for call in runner.calls)
