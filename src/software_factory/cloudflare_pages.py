@@ -518,12 +518,19 @@ class CloudflarePagesClient:
         except CloudflarePagesError as error:
             return {
                 **created,
-                "status": "failed",
+                "status": "failed" if environment == "preview" else "recovery_required",
                 "reason": str(error),
-                "rollback_status": "not_needed_provider_deployment_failed",
+                "rollback_status": "provider_status_unconfirmed",
             }
 
-        health = self.health_check(created["url"], path=health_path)
+        try:
+            health = self.health_check(created["url"], path=health_path)
+        except Exception as error:
+            health = {
+                "healthy": False,
+                "status_code": None,
+                "error": type(error).__name__,
+            }
         if health["healthy"]:
             return {**created, "status": "healthy", "health_check": health, "rollback_status": "not_needed"}
 
