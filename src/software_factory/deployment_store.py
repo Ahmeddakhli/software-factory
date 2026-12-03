@@ -58,12 +58,6 @@ def prepare_deployment_run(
     prepared: dict[str, Any] | None = None
     with session(database_path) as connection:
         connection.execute("BEGIN IMMEDIATE")
-        existing = connection.execute(
-            "SELECT * FROM deployment_runs WHERE approval_id = ?", (approval_id,)
-        ).fetchone()
-        if existing is not None:
-            return {**_run_dict(existing), "idempotent": True}
-
         approval = connection.execute(
             """
             SELECT approval_id, work_item_id, action, subject_digest,
@@ -107,6 +101,26 @@ def prepare_deployment_run(
         plan_digest = _required(details.get("plan_digest"), "plan_digest")
         previous_value = _required(details.get("previous_deployment_id"), "previous_deployment_id")
         previous_deployment_id = None if previous_value == "none" else previous_value
+
+        existing = connection.execute(
+            "SELECT * FROM deployment_runs WHERE approval_id = ?", (approval_id,)
+        ).fetchone()
+        if existing is not None:
+            existing_run = _run_dict(existing)
+            if (
+                existing_run["project_id"] != work_item["project_id"]
+                or existing_run["work_item_id"] != approval["work_item_id"]
+                or existing_run["provider_id"] != provider_id
+                or existing_run["target_id"] != target_id
+                or existing_run["environment"] != environment
+                or existing_run["branch"] != branch
+                or existing_run["commit_sha"] != commit_sha
+                or existing_run["artifact_digest"] != artifact_digest
+                or existing_run["plan_digest"] != plan_digest
+                or existing_run["previous_deployment_id"] != previous_deployment_id
+            ):
+                raise DeploymentLedgerError("approval already has a deployment run for a different plan")
+            return {**existing_run, "idempotent": True}
 
         if provider_id != "cloudflare_pages":
             raise DeploymentLedgerError("only the Cloudflare Pages adapter is currently supported")
