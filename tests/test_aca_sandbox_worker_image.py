@@ -1,20 +1,22 @@
 from pathlib import Path
 
 
-def test_aca_worker_image_has_root_supervisor_and_nonroot_project_execution():
+def test_aca_worker_image_has_nonroot_supervisor_and_capability_scoped_project_drop():
     dockerfile = Path("deploy/aca-sandbox/worker/Dockerfile").read_text(encoding="utf-8")
 
     assert "FROM python:3.12-slim-bookworm@sha256:" in dockerfile
     assert "COPY src/software_factory /usr/local/lib/python3.12/site-packages/software_factory" in dockerfile
     assert "pip install" not in dockerfile
-    assert "USER root" in dockerfile
-    assert "id -u nobody" in dockerfile
-    assert "id -g nobody" in dockerfile
-    assert "command -v prlimit" in dockerfile
-    assert "command -v timeout" in dockerfile
-    assert "command -v pkill" in dockerfile
-    assert "command -v setpriv" in dockerfile
-    assert "setpriv --reuid=65534 --regid=65534 --clear-groups --no-new-privs --" in dockerfile
+    assert "USER 10001" in dockerfile
+    assert "USER root" not in dockerfile
+    assert "groupadd --gid 10001 sfsupervisor" in dockerfile
+    assert "groupadd --gid 10002 sfproject" in dockerfile
+    assert "useradd --uid 10001 --gid 10001 --groups sfproject" in dockerfile
+    assert "install -d -o root -g sfsupervisor -m 0750 /opt/software-factory/supervisor" in dockerfile
+    assert "setcap cap_setuid,cap_setgid=ep" in dockerfile
+    assert "setcap cap_kill=ep" in dockerfile
+    assert "setcap cap_chown=ep" in dockerfile
+    assert "--reuid=65534 --regid=10002 --clear-groups --no-new-privs" in dockerfile
     assert "CapEff:" in dockerfile
     assert "CapPrm:" in dockerfile
     assert "NoNewPrivs:" in dockerfile
