@@ -407,6 +407,8 @@ def test_tool_gateway_status_is_authorization_only():
     assert status["fencing_revocation"] == "automatic"
     assert status["execution_handoff_contract"] == "available"
     assert status["tool_execution"] == "disabled_until_independent_runtime_qualification"
+    assert status["sandbox_runtime_adapter"] == "aca_sandbox_tool_runtime_implemented_unqualified"
+    assert status["network_proxy"] == "not_implemented_direct_egress_denied"
     assert status["worker_execution_enabled"] is False
 
 
