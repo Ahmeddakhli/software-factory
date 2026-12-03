@@ -83,7 +83,7 @@ def _output(tmp_path):
     root.mkdir(parents=True, exist_ok=True)
     (root / "index.html").write_text("<html>ok</html>")
     assets = root / "assets"
-    assets.mkdir()
+    assets.mkdir(exist_ok=True)
     (assets / "app.js").write_text("console.log('ok')")
     return root
 
