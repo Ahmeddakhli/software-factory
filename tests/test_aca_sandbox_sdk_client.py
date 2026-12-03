@@ -1,13 +1,16 @@
 from __future__ import annotations
 
-import hashlib
+import base64
 import json
+import subprocess
+import sys
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 from software_factory.aca_sandbox_runtime import AcaSandboxError, AcaSandboxSpec
-from software_factory.aca_sandbox_sdk_client import AcaSandboxSdkClient
+from software_factory.aca_sandbox_sdk_client import AcaSandboxSdkClient, _manifest_script
 from software_factory.artifacts import ArtifactStore
 from software_factory.workspace import WorkspaceSnapshotBuilder
 
@@ -214,4 +217,50 @@ def test_sdk_client_collects_build_output_with_source_provenance(tmp_path):
     assert result.source_revision == REVISION
     assert sandbox.commands[0] == "id -u; id -u nobody; id -g nobody; command -v su"
     assert "base64.b64decode" in sandbox.commands[1]
-    assert "su -s /bin/bash nobody" in sandbox.commands[1]
+    assert "timeout --signal=TERM" in sandbox.commands[1]
+    assert "su -s /bin/bash nobody" not in sandbox.commands[1]
+
+
+
+def test_sandbox_build_collector_creates_a_manifest_verified_archive(tmp_path):
+    workspace = tmp_path / "workspace"
+    output = workspace / "dist"
+    output.mkdir(parents=True)
+    (output / "index.html").write_text("<h1>Preview</h1>", encoding="utf-8")
+    archive_path = tmp_path / "build-output.tar.gz"
+    payload = {
+        "directory": "dist",
+        "source_repository": REPOSITORY,
+        "source_revision": REVISION,
+        "workspace_root": str(workspace),
+        "archive_path": str(archive_path),
+    }
+    encoded = base64.b64encode(json.dumps(payload).encode("utf-8")).decode("ascii")
+    script_path = tmp_path / "collector.py"
+    script_path.write_text(_manifest_script(), encoding="utf-8")
+
+    completed = subprocess.run(
+        [sys.executable, str(script_path), encoded],
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=15,
+    )
+
+    assert completed.returncode == 0, completed.stderr
+    metadata = json.loads(completed.stdout)
+    archive_bytes = archive_path.read_bytes()
+    from software_factory.workspace_extract import safe_extract_workspace_archive
+
+    extracted = tmp_path / "verified"
+    result = safe_extract_workspace_archive(
+        archive_bytes,
+        extracted,
+        expected_archive_digest=__import__("hashlib").sha256(archive_bytes).hexdigest(),
+        expected_manifest_digest=metadata["manifest_digest"],
+        expected_source_repository=REPOSITORY,
+        expected_source_revision=REVISION,
+    )
+    assert metadata["file_count"] == 1
+    assert result.file_count == 1
+    assert (extracted / "index.html").read_text(encoding="utf-8") == "<h1>Preview</h1>"
