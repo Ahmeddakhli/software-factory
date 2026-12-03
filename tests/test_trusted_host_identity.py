@@ -306,3 +306,129 @@ def test_host_boundary_requires_owner_role_for_deployment(tmp_path):
 
     with pytest.raises(ValueError, match="required reviewer role missing"):
         host.authorize_deployment(action="deploy.production", subject_digest=digest)
+
+
+
+def test_operation_approval_decision_uses_session_bound_owner_identity(tmp_path):
+    from software_factory.db import connect
+
+    database = tmp_path / "factory.sqlite3"
+    service.initialize(database)
+    service.register_project(database, project_id="p", name="Project", repository="owner/project")
+    item = service.create_work_item(
+        database, project_id="p", title="Deploy", description="Bounded operation",
+        acceptance_criteria=["Owner approval is authenticated"],
+    )
+    approval = service.request_approval(
+        database,
+        work_item_id=item["work_item_id"],
+        action="worker.execute",
+        subject_digest="a" * 64,
+        scope={"project_id": "p", "work_item_id": item["work_item_id"], "attempt_id": "attempt-1"},
+    )
+    binding = {
+        "audience": f"software-factory:approval:{approval['approval_id']}:Approved:1",
+        "session_binding_digest": "d" * 64,
+    }
+    gate, assertion = _identity(
+        tmp_path, subject="trusted-owner", role="owner", session_binding=binding,
+    )
+    host = TrustedHostIdentity(
+        assertion_source=_RequestPrincipal(assertion, binding),
+        gate=gate,
+    )
+
+    result = host.decide_operation_approval(
+        database,
+        approval_id=approval["approval_id"],
+        decision="Approved",
+        expected_version=0,
+    )
+
+    assert result["status"] == "Approved"
+    assert result["decision_identity_kind"] == "externally_attested"
+    assert result["decision_subject_id"] == "trusted-owner"
+    with connect(database) as connection:
+        principal = connection.execute(
+            "SELECT * FROM approval_decision_principal_bindings WHERE approval_id = ?",
+            (approval["approval_id"],),
+        ).fetchone()
+        consumption = connection.execute(
+            "SELECT operation_kind, operation_id FROM principal_assertion_consumptions"
+        ).fetchone()
+    assert principal["decision_status"] == "Approved"
+    assert principal["subject_id"] == "trusted-owner"
+    assert consumption["operation_kind"] == "approval.operation.decide"
+    assert consumption["operation_id"] == f"{approval['approval_id']}:1"
+
+
+def test_operation_approval_decision_rejects_wrong_role_and_wrong_audience(tmp_path):
+    database = tmp_path / "factory.sqlite3"
+    service.initialize(database)
+    service.register_project(database, project_id="p", name="Project", repository="owner/project")
+    item = service.create_work_item(
+        database, project_id="p", title="Deploy", description="Bounded operation",
+        acceptance_criteria=["Only the trusted owner may decide"],
+    )
+    approval = service.request_approval(
+        database, work_item_id=item["work_item_id"], action="worker.execute",
+        subject_digest="b" * 64,
+        scope={"project_id": "p", "work_item_id": item["work_item_id"], "attempt_id": "attempt-2"},
+    )
+    binding = {
+        "audience": f"software-factory:approval:{approval['approval_id']}:Approved:1",
+        "session_binding_digest": "e" * 64,
+    }
+    gate, assertion = _identity(
+        tmp_path, subject="not-owner", role="reviewer", session_binding=binding,
+    )
+    host = TrustedHostIdentity(assertion_source=_RequestPrincipal(assertion, binding), gate=gate)
+    with pytest.raises(ValueError, match="required owner role missing"):
+        host.decide_operation_approval(
+            database, approval_id=approval["approval_id"], decision="Approved", expected_version=0,
+        )
+    assert service.list_approvals(database, work_item_id=item["work_item_id"])[0]["status"] == "Pending"
+
+    other_binding = {**binding, "audience": "software-factory:approval:other:Approved:1"}
+    gate2, assertion2 = _identity(
+        tmp_path, subject="trusted-owner", role="owner", session_binding=other_binding,
+    )
+    host2 = TrustedHostIdentity(assertion_source=_RequestPrincipal(assertion2, other_binding), gate=gate2)
+    with pytest.raises(ValueError, match="does not bind the exact approval"):
+        host2.decide_operation_approval(
+            database, approval_id=approval["approval_id"], decision="Approved", expected_version=0,
+        )
+    assert service.list_approvals(database, work_item_id=item["work_item_id"])[0]["status"] == "Pending"
+
+
+def test_operation_approval_identity_assertion_cannot_be_replayed(tmp_path):
+    database = tmp_path / "factory.sqlite3"
+    service.initialize(database)
+    service.register_project(database, project_id="p", name="Project", repository="owner/project")
+    item = service.create_work_item(
+        database, project_id="p", title="Run", description="Replay protection",
+        acceptance_criteria=["Assertion is single use"],
+    )
+    approval = service.request_approval(
+        database, work_item_id=item["work_item_id"], action="worker.execute",
+        subject_digest="c" * 64,
+        scope={"project_id": "p", "work_item_id": item["work_item_id"], "attempt_id": "attempt-3"},
+    )
+    binding = {
+        "audience": f"software-factory:approval:{approval['approval_id']}:Approved:1",
+        "session_binding_digest": "f" * 64,
+    }
+    gate, assertion = _identity(
+        tmp_path, subject="trusted-owner", role="owner", session_binding=binding,
+    )
+    source = _RequestPrincipal(assertion, binding)
+    host = TrustedHostIdentity(assertion_source=source, gate=gate)
+    host.decide_operation_approval(
+        database, approval_id=approval["approval_id"], decision="Approved", expected_version=0,
+    )
+    with pytest.raises(ValueError, match="already been consumed"):
+        TrustedHostIdentity(
+            assertion_source=_RequestPrincipal(assertion, binding), gate=gate,
+        ).decide_operation_approval(
+            database, approval_id=approval["approval_id"], decision="Approved", expected_version=0,
+        )
