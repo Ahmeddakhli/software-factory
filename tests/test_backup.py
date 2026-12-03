@@ -224,3 +224,55 @@ def test_restore_rejects_symlinked_backup_input(tmp_path):
 
     with pytest.raises(BackupError, match="regular, non-symlink"):
         restore_backup(linked, key, tmp_path / "restore")
+
+
+def test_restore_rejects_authenticated_artifact_with_mismatched_content_address(tmp_path):
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+    database, artifact_root, digest = _factory_fixture(tmp_path)
+    key_path, backup_path, _ = _backup(tmp_path, database, artifact_root)
+    encrypted = backup_path.read_bytes()
+    magic = b"SFBK\x02"
+    nonce = encrypted[len(magic):len(magic) + 12]
+    plaintext = AESGCM(key_path.read_bytes()).decrypt(
+        nonce, encrypted[len(magic) + 12:], magic
+    )
+
+    members = {}
+    with tarfile.open(fileobj=BytesIO(plaintext), mode="r:") as archive:
+        for member in archive.getmembers():
+            stream = archive.extractfile(member)
+            assert stream is not None
+            members[member.name] = stream.read()
+
+    artifact_name = f"artifacts/sha256/{digest[:2]}/{digest}"
+    modified_artifact = b"authenticated bytes at the wrong content address"
+    members[artifact_name] = modified_artifact
+    manifest = json.loads(members["manifest.json"])
+    artifact_entry = next(
+        entry for entry in manifest["entries"] if entry["path"] == artifact_name
+    )
+    artifact_entry["sha256"] = hashlib.sha256(modified_artifact).hexdigest()
+    artifact_entry["size_bytes"] = len(modified_artifact)
+    members["manifest.json"] = json.dumps(
+        manifest, sort_keys=True, separators=(",", ":")
+    ).encode()
+
+    archive_buffer = BytesIO()
+    with tarfile.open(fileobj=archive_buffer, mode="w") as archive:
+        for name, data in members.items():
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            info.mode = 0o600
+            archive.addfile(info, BytesIO(data))
+    tampered_plaintext = archive_buffer.getvalue()
+    tampered = tmp_path / "authenticated-invalid-artifact.sfb"
+    tampered.write_bytes(
+        magic + nonce + AESGCM(key_path.read_bytes()).encrypt(
+            nonce, tampered_plaintext, magic
+        )
+    )
+
+    with pytest.raises(BackupError, match="content-addressed path"):
+        restore_backup(tampered, key_path, tmp_path / "invalid-artifact-restore")
+    assert not (tmp_path / "invalid-artifact-restore").exists()
