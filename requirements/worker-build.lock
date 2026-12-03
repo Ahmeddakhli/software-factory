@@ -1,7 +1,0 @@
-# Exact build-time Python tooling for the trusted ACA worker image.
-# Binary wheels only; no dependency source distributions are executed.
-build==1.2.2.post1
-packaging==24.2
-pyproject-hooks==1.2.0
-setuptools==80.9.0
-wheel==0.45.1
