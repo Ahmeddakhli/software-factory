@@ -241,7 +241,6 @@ def test_sandbox_build_collector_creates_a_manifest_verified_archive(tmp_path):
         "directory": "dist",
         "source_repository": REPOSITORY,
         "source_revision": REVISION,
-        "workspace_root": str(workspace),
         "archive_path": str(archive_path),
     }
     encoded = base64.b64encode(json.dumps(payload).encode("utf-8")).decode("ascii")
@@ -282,7 +281,8 @@ def test_workspace_file_helper_uses_no_follow_and_descriptor_relative_paths(tmp_
     source.mkdir(parents=True)
     (source / "readme.txt").write_text("read-safe", encoding="utf-8")
     script_path = tmp_path / "file-helper.py"
-    script_path.write_text(_workspace_file_script(), encoding="utf-8")
+    script_source = _workspace_file_script().replace('workspace = "/workspace"', f"workspace = {str(workspace)!r}")
+    script_path.write_text(script_source, encoding="utf-8")
 
     def invoke(payload):
         encoded = base64.b64encode(json.dumps(payload).encode("utf-8")).decode("ascii")
@@ -297,7 +297,6 @@ def test_workspace_file_helper_uses_no_follow_and_descriptor_relative_paths(tmp_
     read_result = invoke({
         "operation": "read",
         "path": "src/readme.txt",
-        "workspace_root": str(workspace),
         "max_bytes": 512 * 1024,
     })
     assert read_result.returncode == 0, read_result.stderr
