@@ -58,9 +58,13 @@ class CloudflarePagesDeploymentBroker:
             self.database_path, approval_id=approval_id
         )
         if existing is not None:
-            if existing["plan_digest"] != plan["plan_digest"]:
+            if (
+                existing["plan_digest"] != plan["plan_digest"]
+                or existing["project_id"] != factory_project_id
+                or existing["work_item_id"] != work_item_id
+            ):
                 raise DeploymentLedgerError(
-                    "approval already has a deployment run for a different deployment plan"
+                    "approval already has a deployment run for a different deployment plan or WorkItem"
                 )
             return {"status": existing["status"], "idempotent": True, "run": existing}
 
@@ -124,14 +128,30 @@ class CloudflarePagesDeploymentBroker:
         if run is None or run["deployment_id"] != deployment_run_id:
             raise DeploymentLedgerError("persistent deployment run does not match provider authorization")
 
-        run = transition_deployment_run(
-            self.database_path,
-            deployment_id=deployment_run_id,
-            expected_version=run["version"],
-            status="Deploying",
-            provider_deployment_id=created["deployment_id"],
-            deployment_url=created["url"],
-        )
+        try:
+            run = transition_deployment_run(
+                self.database_path,
+                deployment_id=deployment_run_id,
+                expected_version=run["version"],
+                status="Deploying",
+                provider_deployment_id=created["deployment_id"],
+                deployment_url=created["url"],
+            )
+        except Exception as error:
+            current = get_deployment_run_by_approval(
+                self.database_path, approval_id=approval_id
+            )
+            if current is not None and current["status"] == "Prepared":
+                transition_deployment_run(
+                    self.database_path,
+                    deployment_id=deployment_run_id,
+                    expected_version=current["version"],
+                    status="RecoveryRequired",
+                    health_status="unknown",
+                    rollback_status="not_attempted",
+                    error_type=type(error).__name__,
+                )
+            raise
 
         try:
             client.wait_for_deployment(
@@ -140,7 +160,7 @@ class CloudflarePagesDeploymentBroker:
                 timeout_seconds=timeout_seconds,
                 poll_interval_seconds=poll_interval_seconds,
             )
-        except CloudflarePagesError as error:
+        except Exception as error:
             next_status = "Failed" if environment == "preview" else "RecoveryRequired"
             run = transition_deployment_run(
                 self.database_path,
