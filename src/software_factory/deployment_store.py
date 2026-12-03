@@ -86,9 +86,6 @@ def prepare_deployment_run(
             raise DeploymentLedgerError("deployment approval digest mismatch")
         if normalized_scope != approval["scope_json"]:
             raise DeploymentLedgerError("deployment approval scope mismatch")
-        if approval["status"] != "Approved":
-            raise DeploymentLedgerError(f"deployment approval is not consumable: {approval['status']}")
-
         details = json.loads(normalized_scope)
         environment = details.get("environment")
         if environment not in _ENVIRONMENTS or action != f"deploy.{environment}":
@@ -121,6 +118,9 @@ def prepare_deployment_run(
             ):
                 raise DeploymentLedgerError("approval already has a deployment run for a different plan")
             return {**existing_run, "idempotent": True}
+
+        if approval["status"] != "Approved":
+            raise DeploymentLedgerError(f"deployment approval is not consumable: {approval['status']}")
 
         if provider_id != "cloudflare_pages":
             raise DeploymentLedgerError("only the Cloudflare Pages adapter is currently supported")
