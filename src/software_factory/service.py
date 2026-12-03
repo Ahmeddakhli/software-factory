@@ -12,6 +12,7 @@ from typing import Any
 
 from software_factory.db import session
 from software_factory.principal_attestation import TrustedPrincipalAttestationGate
+from software_factory.principal_assertion_replay import consume_principal_assertion
 
 
 WORK_ITEM_TRANSITIONS = {
@@ -574,6 +575,14 @@ def decide_approval(
                     raise ValueError("SDD author cannot review their own revision")
 
         next_version = row["version"] + 1
+        if verified_reviewer is not None and reviewer_expected_audience is not None:
+            consume_principal_assertion(
+                connection,
+                verified_reviewer,
+                operation_kind="sdd.approval.decide",
+                operation_id=f"{approval_id}:{next_version}",
+                consumed_at=now,
+            )
         connection.execute(
             """
             UPDATE approvals
