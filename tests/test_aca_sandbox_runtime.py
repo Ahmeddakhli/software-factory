@@ -163,7 +163,7 @@ def test_aca_sandbox_runtime_transfers_verified_workspace_then_executes_and_dele
     assert client.calls[1][1]["managed_identity"] is None
     assert client.calls[1][1]["volumes"] == []
     assert client.calls[1][1]["auto_suspend_seconds"] is None
-    assert client.calls[5][3] == 120
+    assert client.calls[5][3] == 115
 
 
 def test_aca_sandbox_runtime_rejects_transfer_digest_mismatch_and_deletes(tmp_path):
