@@ -20,7 +20,7 @@ def test_backup_cli_keygen_create_and_restore_round_trip(tmp_path, capsys):
         repository="owner/backup-cli-fixture",
     )
     artifact_root = tmp_path / "artifacts"
-    ArtifactStore(artifact_root).put_bytes(b"backup CLI artifact")
+    artifact = ArtifactStore(artifact_root).put_bytes(b"backup CLI artifact")
 
     key_file = tmp_path / "offline-key.bin"
     backup_file = tmp_path / "factory-backup.sfb"
@@ -64,6 +64,4 @@ def test_backup_cli_keygen_create_and_restore_round_trip(tmp_path, capsys):
         restored_db.close()
 
     restored_store = ArtifactStore(restore_dir / "artifacts")
-    assert restored_store.get_bytes(
-        ArtifactStore(artifact_root).put_bytes(b"backup CLI artifact")["digest"]
-    ) == b"backup CLI artifact"
+    assert restored_store.get_bytes(artifact["digest"]) == b"backup CLI artifact"
