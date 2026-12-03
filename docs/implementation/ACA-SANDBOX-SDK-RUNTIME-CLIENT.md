@@ -51,9 +51,9 @@ The example is a wiring pattern, not a runnable configuration. The qualification
 1. Verify the selected disk image is Ready and its immutable OCI base reference ends in the exact pinned SHA-256 digest.
 2. Create one disposable sandbox with no inbound ports, no managed identity, no secrets, no VNet connection, no mounted volumes, and no auto-suspend override.
 3. Start only a fixed, trusted idle Python process. Immediately set HTTP, TDS, and transport egress defaults to Deny, set HTTP inspection to Full, and clear every allow rule. The runtime reads the effective policy back and refuses workspace transfer if any section differs.
-4. Verify a root supervisor and the unprivileged `nobody` account. Transfer only an archive that passes the Factory's strict path, manifest, digest, file-count, and size checks; then change workspace ownership to UID/GID 65534.
-5. Execute the approved project command as `nobody`, behind GNU `timeout` and `prlimit` wrappers. The adapter uses `setpriv --reuid=65534 --regid=65534 --clear-groups --no-new-privs` before the project process starts, and rejects command output above 64 KiB.
-6. Collect build output using a fixed Factory-owned collector (not project code), run as the root supervisor. It rejects symlinks, hard links, special files, secret-like paths, oversized files, and excessive file counts; it produces a source-bound manifest and bounded archive. The caller re-verifies the archive and validates the static build tree before storing it.
+4. Verify the non-root supervisor (UID/GID 10001), project group 10002, and the supervisor-only capability-scoped helpers. Transfer only a verified archive; the supervisor owns the workspace while the project identity receives group-based read/write access.
+5. Execute the approved project command as UID 65534/GID 10002, behind GNU `timeout` and `prlimit` wrappers. A supervisor-only `setpriv` helper switches identity, clears supplementary groups, and sets `no_new_privs`; project code cannot traverse the helper directory. Output is capped at 64 KiB.
+6. Collect build output using a fixed Factory-owned collector (not project code), run as the non-root supervisor. It rejects symlinks, hard links, special files, secret-like paths, oversized files, and excessive file counts; it produces a source-bound manifest and bounded archive. The caller re-verifies the archive and validates the static build tree before storing it.
 7. Delete the sandbox and confirm it is absent. Failure to confirm deletion is a hard cleanup error.
 
 ### Egress setup window
@@ -62,7 +62,7 @@ The current SDK path exposes egress policy as a sandbox operation after creation
 
 ### Command timeout
 
-The SDK's `exec` method does not expose a server-side command timeout. The adapter wraps a fixed Python argv launcher with GNU `timeout`; the launcher uses `subprocess.Popen(..., shell=False)`, enforces the exact dispatch argv allowlist, bounds output, and terminates the process group. Project processes receive a `prlimit` CPU-time ceiling. It requires `setpriv`, `prlimit`, `timeout`, and `pkill` in the pinned worker image. Leftover `nobody` processes are killed after each command.
+The SDK's `exec` method does not expose a server-side command timeout. The adapter wraps a fixed Python argv launcher with GNU `timeout`; the launcher uses `subprocess.Popen(..., shell=False)`, enforces the exact dispatch argv allowlist, bounds output, and terminates the process group. Project processes receive a `prlimit` CPU-time ceiling. It requires supervisor-private `setpriv`, `pkill`, and `chown` helpers, plus `prlimit` and `timeout`, in the pinned worker image. Leftover UID 65534 processes are killed after each command.
 
 ## Qualification boundary
 
