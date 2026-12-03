@@ -486,6 +486,7 @@ environment = {
     "LOGNAME": "nobody",
     "LANG": "C.UTF-8",
 }
+os.umask(0o007)
 stdout_chunks = []
 stderr_chunks = []
 total = 0
