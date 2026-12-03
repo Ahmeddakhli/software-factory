@@ -39,7 +39,7 @@ def consume_principal_assertion(
     for field, value in (("session binding", session_digest), ("claims", claims_digest)):
         if not isinstance(value, str) or len(value) != 64 or any(c not in "0123456789abcdef" for c in value):
             raise PrincipalAssertionReplayError(f"verified principal {field} digest is invalid")
-    if operation_kind not in {"sdd.revision.register", "sdd.approval.decide"}:
+    if operation_kind not in {"sdd.revision.register", "sdd.approval.decide", "approval.operation.decide"}:
         raise PrincipalAssertionReplayError("unsupported principal assertion operation")
     try:
         connection.execute(

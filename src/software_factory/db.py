@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator
 
-SCHEMA_VERSION = 18
+SCHEMA_VERSION = 19
 
 _MIGRATIONS = {
     1: """
@@ -880,6 +880,82 @@ _MIGRATIONS = {
     BEFORE DELETE ON deployment_runs
     BEGIN SELECT RAISE(ABORT, 'deployment runs are retained for audit'); END;
     """,
+
+
+    19: """
+    CREATE TABLE principal_assertion_consumptions_v19 (
+        assertion_id TEXT PRIMARY KEY CHECK (length(assertion_id) BETWEEN 1 AND 256),
+        issuer TEXT NOT NULL CHECK (length(issuer) BETWEEN 1 AND 256),
+        subject_id TEXT NOT NULL CHECK (length(subject_id) BETWEEN 1 AND 256),
+        audience TEXT NOT NULL CHECK (length(audience) BETWEEN 1 AND 256),
+        session_binding_digest TEXT NOT NULL CHECK (
+            length(session_binding_digest) = 64
+            AND session_binding_digest NOT GLOB '*[^0-9a-f]*'
+        ),
+        claims_digest TEXT NOT NULL CHECK (
+            length(claims_digest) = 64 AND claims_digest NOT GLOB '*[^0-9a-f]*'
+        ),
+        operation_kind TEXT NOT NULL CHECK (
+            operation_kind IN (
+                'sdd.revision.register', 'sdd.approval.decide',
+                'approval.operation.decide'
+            )
+        ),
+        operation_id TEXT NOT NULL CHECK (length(operation_id) BETWEEN 1 AND 256),
+        consumed_at TEXT NOT NULL
+    );
+    INSERT INTO principal_assertion_consumptions_v19
+    SELECT * FROM principal_assertion_consumptions;
+    DROP TABLE principal_assertion_consumptions;
+    ALTER TABLE principal_assertion_consumptions_v19 RENAME TO principal_assertion_consumptions;
+    CREATE INDEX idx_principal_assertion_consumptions_subject
+        ON principal_assertion_consumptions(subject_id, consumed_at);
+    CREATE TRIGGER principal_assertion_consumptions_no_update
+    BEFORE UPDATE ON principal_assertion_consumptions
+    BEGIN SELECT RAISE(ABORT, 'principal assertion consumption is append-only'); END;
+    CREATE TRIGGER principal_assertion_consumptions_no_delete
+    BEFORE DELETE ON principal_assertion_consumptions
+    BEGIN SELECT RAISE(ABORT, 'principal assertion consumption is append-only'); END;
+
+    CREATE TABLE approval_decision_principal_bindings (
+        approval_id TEXT NOT NULL REFERENCES approvals(approval_id),
+        decision_version INTEGER NOT NULL CHECK (decision_version > 0),
+        decision_status TEXT NOT NULL CHECK (decision_status IN ('Approved', 'Denied', 'Revoked')),
+        issuer TEXT NOT NULL CHECK (length(issuer) BETWEEN 1 AND 256),
+        subject_id TEXT NOT NULL CHECK (length(subject_id) BETWEEN 1 AND 256),
+        roles_json TEXT NOT NULL CHECK (json_valid(roles_json)),
+        authn_context TEXT NOT NULL CHECK (length(authn_context) BETWEEN 1 AND 128),
+        assurance_level TEXT NOT NULL CHECK (assurance_level IN ('low', 'substantial', 'high')),
+        signer_id TEXT NOT NULL CHECK (length(signer_id) BETWEEN 1 AND 128),
+        claims_digest TEXT NOT NULL CHECK (
+            length(claims_digest) = 64 AND claims_digest NOT GLOB '*[^0-9a-f]*'
+        ),
+        created_at TEXT NOT NULL,
+        PRIMARY KEY (approval_id, decision_version)
+    );
+    CREATE INDEX idx_approval_decision_principal_history
+        ON approval_decision_principal_bindings(approval_id, decision_version DESC);
+    CREATE TRIGGER approval_decision_principal_binding_validate
+    BEFORE INSERT ON approval_decision_principal_bindings
+    WHEN NOT EXISTS (
+        SELECT 1 FROM approvals a
+        WHERE a.approval_id = NEW.approval_id
+          AND a.version = NEW.decision_version
+          AND a.status = NEW.decision_status
+          AND a.action <> 'sdd.artifact.approve'
+    ) OR NOT EXISTS (
+        SELECT 1 FROM json_each(NEW.roles_json) role
+        WHERE role.value = 'owner'
+    )
+    BEGIN SELECT RAISE(ABORT, 'operation approval identity must bind the exact owner-authorized decision'); END;
+    CREATE TRIGGER approval_decision_principal_bindings_no_update
+    BEFORE UPDATE ON approval_decision_principal_bindings
+    BEGIN SELECT RAISE(ABORT, 'approval decision principal bindings are append-only'); END;
+    CREATE TRIGGER approval_decision_principal_bindings_no_delete
+    BEFORE DELETE ON approval_decision_principal_bindings
+    BEGIN SELECT RAISE(ABORT, 'approval decision principal bindings are append-only'); END;
+    """,
+
 
 }
 

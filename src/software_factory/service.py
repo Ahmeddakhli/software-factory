@@ -474,12 +474,17 @@ def decide_approval(
     reviewer_gate: TrustedPrincipalAttestationGate | None = None,
     reviewer_expected_audience: str | None = None,
     reviewer_session_binding_digest: str | None = None,
+    decision_principal_id: str | None = None,
+    decision_attestation: dict[str, Any] | None = None,
+    decision_gate: TrustedPrincipalAttestationGate | None = None,
+    decision_expected_audience: str | None = None,
+    decision_session_binding_digest: str | None = None,
 ) -> dict[str, Any]:
-    """Decide an approval and optionally bind a trusted SDD reviewer identity.
+    """Decide an approval with optional trusted SDD-reviewer or operation-owner identity.
 
-    SDD decisions without an attestation remain caller-asserted and untrusted.
-    A trusted reviewer binding requires an externally attested author and a
-    distinct reviewer authenticated by the host-provided trust gate.
+    Generic operation approvals remain explicitly caller-asserted unless a
+    host-authenticated owner assertion is supplied. Trusted decisions are bound
+    to the exact approval, decision, next version, session, and one-time assertion.
     """
     approval_id = _required(approval_id, "approval id")
     if decision not in {"Approved", "Denied", "Revoked"}:
@@ -498,6 +503,22 @@ def decide_approval(
         or not all(value is not None for value in reviewer_values)
     ):
         raise ValueError("reviewer session binding requires reviewer identity verification")
+
+    decision_values = (decision_principal_id, decision_attestation, decision_gate)
+    if any(value is not None for value in decision_values) and not all(
+        value is not None for value in decision_values
+    ):
+        raise ValueError("decision principal, attestation, and gate must be supplied together")
+    decision_session_values = (decision_expected_audience, decision_session_binding_digest)
+    if any(value is not None for value in decision_session_values) and (
+        not all(value is not None for value in decision_session_values)
+        or not all(value is not None for value in decision_values)
+    ):
+        raise ValueError("decision session binding requires trusted decision identity")
+    if any(value is not None for value in reviewer_values) and any(
+        value is not None for value in decision_values
+    ):
+        raise ValueError("SDD reviewer identity and operation owner identity are mutually exclusive")
 
     with session(database_path) as connection:
         connection.execute("BEGIN IMMEDIATE")
@@ -525,6 +546,8 @@ def decide_approval(
 
         if reviewer_id is not None and row["action"] != "sdd.artifact.approve":
             raise ValueError("reviewer attestations are only valid for SDD revision approvals")
+        if decision_principal_id is not None and row["action"] == "sdd.artifact.approve":
+            raise ValueError("operation owner attestations cannot replace the distinct SDD reviewer identity")
 
         now = _now()
         if datetime.fromisoformat(row["expires_at"]) <= datetime.fromisoformat(now):
@@ -574,12 +597,38 @@ def decide_approval(
                 if verified_reviewer["subject_id"] == author_subject_id:
                     raise ValueError("SDD author cannot review their own revision")
 
+        verified_decision_principal = None
         next_version = row["version"] + 1
+        if decision_principal_id is not None and status != "Expired":
+            expected_decision_audience = (
+                f"software-factory:approval:{approval_id}:{decision}:{next_version}"
+            )
+            if decision_expected_audience != expected_decision_audience:
+                raise ValueError("operation approval identity audience must bind the exact decision and version")
+            try:
+                verified_decision_principal = decision_gate.verify(
+                    dict(decision_attestation),
+                    expected_subject_id=_required(decision_principal_id, "decision principal id"),
+                    required_role="owner",
+                    expected_audience=expected_decision_audience,
+                    expected_session_binding_digest=decision_session_binding_digest,
+                )
+            except (TypeError, ValueError) as error:
+                raise ValueError(f"operation approval owner identity verification failed: {error}") from error
+
         if verified_reviewer is not None and reviewer_expected_audience is not None:
             consume_principal_assertion(
                 connection,
                 verified_reviewer,
                 operation_kind="sdd.approval.decide",
+                operation_id=f"{approval_id}:{next_version}",
+                consumed_at=now,
+            )
+        if verified_decision_principal is not None:
+            consume_principal_assertion(
+                connection,
+                verified_decision_principal,
+                operation_kind="approval.operation.decide",
                 operation_id=f"{approval_id}:{next_version}",
                 consumed_at=now,
             )
@@ -602,6 +651,27 @@ def decide_approval(
         reviewer_identity_kind = "not_applicable" if status == "Expired" else (
             "externally_attested" if verified_reviewer is not None else "caller_asserted"
         )
+        if verified_decision_principal is not None:
+            connection.execute(
+                """
+                INSERT INTO approval_decision_principal_bindings(
+                    approval_id, decision_version, decision_status, issuer, subject_id,
+                    roles_json, authn_context, assurance_level, signer_id,
+                    claims_digest, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    approval_id, next_version, status,
+                    verified_decision_principal["issuer"],
+                    verified_decision_principal["subject_id"],
+                    json.dumps(verified_decision_principal["roles"], sort_keys=True),
+                    verified_decision_principal["authn_context"],
+                    verified_decision_principal["assurance_level"],
+                    verified_decision_principal["signer_id"],
+                    verified_decision_principal["claims_digest"],
+                    now,
+                ),
+            )
         trusted_review = bool(
             row["revision_id"] and author_subject_id and verified_reviewer is not None
             and verified_reviewer["subject_id"] != author_subject_id
@@ -641,6 +711,12 @@ def decide_approval(
                 "reviewer_claims_digest": verified_reviewer["claims_digest"] if verified_reviewer else None,
                 "trusted_review": trusted_review,
             })
+        if verified_decision_principal is not None:
+            event_payload.update({
+                "decision_identity_kind": "externally_attested",
+                "decision_subject_id": verified_decision_principal["subject_id"],
+                "decision_claims_digest": verified_decision_principal["claims_digest"],
+            })
         _append_event(
             connection,
             aggregate_type="Approval",
@@ -658,6 +734,9 @@ def decide_approval(
     if row["revision_id"]:
         result["reviewer_identity_kind"] = reviewer_identity_kind
         result["trusted_review"] = trusted_review
+    if verified_decision_principal is not None:
+        result["decision_identity_kind"] = "externally_attested"
+        result["decision_subject_id"] = verified_decision_principal["subject_id"]
     return result
 
 def consume_approval(
@@ -763,8 +842,24 @@ def list_approvals(
                    CASE WHEN rb.identity_kind = 'externally_attested'
                                   AND author.subject_id IS NOT NULL
                                   AND rb.subject_id != author.subject_id
-                        THEN 1 ELSE 0 END AS trusted_review
+                        THEN 1 ELSE 0 END AS trusted_review,
+                   CASE
+                       WHEN a.status = 'Expired' THEN 'not_applicable'
+                       WHEN a.action = 'sdd.artifact.approve' THEN NULL
+                       WHEN op.approval_id IS NOT NULL THEN 'externally_attested'
+                       ELSE 'caller_asserted'
+                   END AS decision_identity_kind,
+                   op.subject_id AS decision_subject_id,
+                   op.signer_id AS decision_signer_id,
+                   op.claims_digest AS decision_claims_digest
             FROM approvals a
+            LEFT JOIN approval_decision_principal_bindings op
+              ON op.approval_id = a.approval_id
+             AND op.decision_version = (
+                 SELECT MAX(history.decision_version)
+                 FROM approval_decision_principal_bindings history
+                 WHERE history.approval_id = a.approval_id
+             )
             LEFT JOIN sdd_revision_approval_bindings b ON b.approval_id = a.approval_id
             LEFT JOIN sdd_revision_approval_reviewer_bindings rb
               ON rb.approval_id = a.approval_id

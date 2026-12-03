@@ -110,7 +110,7 @@ class TrustedPrincipalAttestationGate:
         if m["subject_id"]!=subject: raise PrincipalAttestationError("subject mismatch")
         if m["authn_context"] not in self.contexts: raise PrincipalAttestationError("authentication context not allowlisted")
         roles=m["roles"]
-        if not isinstance(roles,list) or not roles or any(not isinstance(x,str) or not _ID.fullmatch(x) for x in roles) or len(roles)!=len(set(roles)) or not isinstance(role,str) or role not in roles: raise PrincipalAttestationError("required reviewer role missing")
+        if not isinstance(roles,list) or not roles or any(not isinstance(x,str) or not _ID.fullmatch(x) for x in roles) or len(roles)!=len(set(roles)) or not isinstance(role,str) or role not in roles: raise PrincipalAttestationError(f"required {role} role missing")
         if not isinstance(m["assurance_level"],str) or m["assurance_level"] not in _ASSURANCE or _ASSURANCE[m["assurance_level"]]<_ASSURANCE[self.minimum]: raise PrincipalAttestationError("assurance level insufficient")
         issued,expires=_time(m["issued_at"],"issued_at"),_time(m["expires_at"],"expires_at"); current=now.astimezone(timezone.utc)
         if issued>current+timedelta(seconds=30) or expires<=current: raise PrincipalAttestationError("assertion is not currently valid")
