@@ -92,3 +92,38 @@ def test_review_status_reports_independent_attested_reviewer(tmp_path):
     assert status["reviewer_subject_id"] == "reviewer-1"
     assert status["approval_history"][0]["trusted_review"] is True
     assert status["read_only"] is True
+
+
+
+def test_review_status_reports_expired_pending_without_mutating_approval(tmp_path):
+    database = tmp_path / "factory.sqlite3"
+    item = _setup(database)
+    revision = _attested_revision(database, item, tmp_path)
+    approval = _request(database, item, revision)
+
+    with connect(database) as connection:
+        connection.execute(
+            "UPDATE approvals SET expires_at = ? WHERE approval_id = ?",
+            ("2000-01-01T00:00:00+00:00", approval["approval_id"]),
+        )
+        before_events = connection.execute(
+            "SELECT COUNT(*) FROM events"
+        ).fetchone()[0]
+
+    status = get_sdd_revision_review_status(
+        database, revision_id=revision["revision_id"],
+    )
+    assert status["review_state"] == "expired"
+    assert status["approval_history"][0]["status"] == "Pending"
+    assert status["approval_history"][0]["effective_status"] == "Expired"
+
+    with connect(database) as connection:
+        stored = connection.execute(
+            "SELECT status FROM approvals WHERE approval_id = ?",
+            (approval["approval_id"],),
+        ).fetchone()
+        after_events = connection.execute(
+            "SELECT COUNT(*) FROM events"
+        ).fetchone()[0]
+    assert stored["status"] == "Pending"
+    assert after_events == before_events
