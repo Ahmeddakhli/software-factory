@@ -68,7 +68,12 @@ class AcaSandboxToolRuntime:
         self._opened = False
 
     def assert_qualified(self) -> None:
-        self.qualification_gate.assert_qualified(self.spec.adapter_id)
+        try:
+            self.qualification_gate.assert_qualified(self.spec.adapter_id)
+        except Exception:
+            if self.sandbox_id is not None:
+                self.close()
+            raise
 
     def _assert_lease(self, attempt_id: str, worker_id: str, lease_token: str, fencing_token: int) -> None:
         if (
@@ -257,11 +262,12 @@ class AcaSandboxToolRuntime:
                 raise ValueError("process.exec resource must be a non-empty string argv array")
             command = shlex.join(argv)
             result_queue: queue.Queue[tuple[bool, Any]] = queue.Queue(maxsize=1)
+            active_sandbox_id = self.sandbox_id
 
             def run_sandbox_command() -> None:
                 try:
                     result_queue.put((True, self.client.execute(
-                        self.sandbox_id,
+                        active_sandbox_id,
                         command,
                         timeout_seconds=min(60, self.spec.max_runtime_seconds),
                     )))
