@@ -315,6 +315,12 @@ def test_deployment_plan_is_bound_to_and_consumes_exact_factory_approval(tmp_pat
         subject_digest=plan["subject_digest"],
         scope=plan["scope"],
     )
+    service.decide_approval(
+        database,
+        approval_id=approval["approval_id"],
+        decision="Approved",
+        expected_version=0,
+    )
 
     client = CloudflarePagesClient(
         _config(), transport=transport,
