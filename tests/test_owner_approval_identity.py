@@ -142,7 +142,6 @@ def test_owner_assertion_expiry_is_enforced(tmp_path):
         private_key_path=private_path,
         trust_store_path=trust_path,
         passphrase="very-long-test-passphrase",
-        now=fixed,
     )
     decision = _decision()
     assertion = sign_approval_decision(
