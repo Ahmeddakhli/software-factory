@@ -50,5 +50,13 @@ jobs:
             test -z "$(find / -xdev -type f -perm /6000 -print -quit)"
             /opt/software-factory/supervisor/setpriv --reuid=65534 --regid=10002 --clear-groups --no-new-privs -- env -i HOME=/tmp/sf-nobody-home PATH=/usr/local/bin:/usr/bin:/bin /usr/local/bin/python3 -I -c "import os; s=open('/proc/self/status').read().splitlines(); n=next(x.split()[1] for x in s if x.startswith('NoNewPrivs:')); c={x.split()[0]:int(x.split()[1],16) for x in s if x.startswith(('CapEff:','CapPrm:'))}; assert os.geteuid()==65534 and os.getegid()==10002 and n=='1' and c.get('CapEff:')==0 and c.get('CapPrm:')==0"
             ! /opt/software-factory/supervisor/setpriv --reuid=65534 --regid=10002 --clear-groups --no-new-privs -- test -x /opt/software-factory/supervisor/pkill
+            ! /opt/software-factory/supervisor/setpriv --reuid=65534 --regid=10002 --clear-groups --no-new-privs -- test -r /run/sf-private
+            mkdir -p /workspace/.sf-permission-check
+            chmod 2770 /workspace/.sf-permission-check
+            /opt/software-factory/supervisor/setpriv --reuid=65534 --regid=10002 --clear-groups --no-new-privs -- env -i HOME=/tmp/sf-nobody-home PATH=/usr/local/bin:/usr/bin:/bin /bin/bash -c 'umask 0007; printf project > /workspace/.sf-permission-check/result.txt; test -r /workspace/.sf-permission-check/result.txt; test -w /workspace/.sf-permission-check/result.txt'
+            test "$(cat /workspace/.sf-permission-check/result.txt)" = "project"
+            printf -- "-supervisor" >> /workspace/.sf-permission-check/result.txt
+            /opt/software-factory/supervisor/setpriv --reuid=65534 --regid=10002 --clear-groups --no-new-privs -- env -i HOME=/tmp/sf-nobody-home PATH=/usr/local/bin:/usr/bin:/bin /bin/bash -c 'test "$(cat /workspace/.sf-permission-check/result.txt)" = "project-supervisor"'
+            rm -rf /workspace/.sf-permission-check
             python3 -I -c "import software_factory.workspace_extract, software_factory.workspace, software_factory.artifacts"
           '
