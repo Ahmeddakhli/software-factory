@@ -1437,7 +1437,7 @@ def main(argv: list[str] | None = None) -> int:
                 "image_digest": args.image_digest,
                 "resources_created": False,
                 "project_code_executed": False,
-                "network_egress_enabled": False,
+                "sandbox_allocated": False,
             }
             print(json.dumps(report, ensure_ascii=False, indent=2))
             return 0 if verified else 2
