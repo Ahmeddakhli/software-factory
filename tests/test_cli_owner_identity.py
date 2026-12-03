@@ -78,7 +78,7 @@ def test_owner_identity_cli_init_and_status(tmp_path, monkeypatch, capsys):
 
 def test_deployment_approval_cli_requires_owner_identity_and_records_binding(tmp_path, monkeypatch, capsys):
     database = tmp_path / "factory.sqlite3"
-    _, approval_id = _pending_deployment_approval(database)
+    work_item_id, approval_id = _pending_deployment_approval(database)
     private_key = tmp_path / "owner-key.enc"
     trust_store = tmp_path / "owner-trust.json"
     create_owner_identity(
@@ -100,4 +100,30 @@ def test_deployment_approval_cli_requires_owner_identity_and_records_binding(tmp
         "--expected-version", "0",
     ]) == 0
     capsys.readouterr()
-    approvals = service.list_approvals(database, work_item_id="unused")
+    approvals = service.list_approvals(database, work_item_id=work_item_id)
+    approved = next(item for item in approvals if item["approval_id"] == approval_id)
+    assert approved["status"] == "Approved"
+    assert approved["approver_identity_kind"] == "local_owner_attested"
+    assert approved["approver_subject_id"] == "owner-cli"
+
+
+def test_deployment_approval_cli_refuses_without_owner_identity(tmp_path, monkeypatch, capsys):
+    database = tmp_path / "factory.sqlite3"
+    work_item_id, approval_id = _pending_deployment_approval(database)
+    monkeypatch.delenv("SF_OWNER_ID", raising=False)
+    monkeypatch.delenv("SF_OWNER_KEY_FILE", raising=False)
+    monkeypatch.delenv("SF_OWNER_TRUST_STORE", raising=False)
+    monkeypatch.setattr(cli.sys, "stdin", TTYInput(approval_id + "\\n"))
+
+    assert cli.main([
+        "--db", str(database),
+        "approval", "approve",
+        "--id", approval_id,
+        "--expected-version", "0",
+    ]) == 2
+    assert "SF_OWNER_ID is required" in capsys.readouterr().err
+    pending = next(
+        item for item in service.list_approvals(database, work_item_id=work_item_id)
+        if item["approval_id"] == approval_id
+    )
+    assert pending["status"] == "Pending"
