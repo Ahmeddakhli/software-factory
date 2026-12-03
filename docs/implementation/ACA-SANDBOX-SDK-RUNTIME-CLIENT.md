@@ -52,8 +52,8 @@ The example is a wiring pattern, not a runnable configuration. The qualification
 2. Create one disposable sandbox with no inbound ports, no managed identity, no secrets, no VNet connection, no mounted volumes, and no auto-suspend override.
 3. Start only a fixed, trusted idle Python process. Immediately set HTTP, TDS, and transport egress defaults to Deny, set HTTP inspection to Full, and clear every allow rule. The runtime reads the effective policy back and refuses workspace transfer if any section differs.
 4. Verify a root supervisor and the unprivileged `nobody` account. Transfer only an archive that passes the Factory's strict path, manifest, digest, file-count, and size checks; then change workspace ownership to UID/GID 65534.
-5. Execute approved process argv as `nobody` through a fixed Python launcher using `subprocess.Popen(..., shell=False)`. The launcher bounds wall time and combined output, starts a separate process group, and terminates that group on timeout or output overflow. The outer command receives a `prlimit` CPU-time ceiling; leftover `nobody` processes are killed after every operation.
-6. Collect build output using a fixed Factory-owned collector (not project code), run as the root supervisor. It walks directories through file descriptors with `O_NOFOLLOW`, rejects symlinks, hard links, special files, secret-like paths, oversized files, and excessive file counts; it produces a source-bound manifest and bounded archive. The caller re-verifies the archive and validates the static build tree before storing it.
+5. Execute the approved project command as `nobody`, with a GNU `timeout` wrapper. The adapter rejects command output above 64 KiB.
+6. Collect build output using a fixed Factory-owned collector (not project code), run as the root supervisor. It rejects symlinks, hard links, special files, secret-like paths, oversized files, and excessive file counts; it produces a source-bound manifest and bounded archive. The caller re-verifies the archive and validates the static build tree before storing it.
 7. Delete the sandbox and confirm it is absent. Failure to confirm deletion is a hard cleanup error.
 
 ### Egress setup window
@@ -62,7 +62,7 @@ The current SDK path exposes egress policy as a sandbox operation after creation
 
 ### Command timeout
 
-The SDK's `exec` method does not expose a server-side command timeout. The adapter wraps the fixed launcher with GNU `timeout`; the launcher executes project argv without shell parsing, while `prlimit` caps CPU time. It requires `su`, `prlimit`, `timeout`, and `pkill` in the pinned worker image. The adapter kills leftover `nobody` processes after each command, and the outer runtime deletes the entire sandbox after the attempt. This does not replace qualification of process-tree termination and cleanup under a deliberately hostile workload.
+The SDK's `exec` method does not expose a server-side command timeout. The adapter wraps project commands and the output collector with GNU `timeout` inside the sandbox. The outer runtime still deletes the entire sandbox after the attempt. This does not replace qualification of process-tree termination and cleanup under a deliberately hostile workload.
 
 ## Qualification boundary
 
