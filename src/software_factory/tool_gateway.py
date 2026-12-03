@@ -309,6 +309,44 @@ def list_capabilities(
     return [dict(row) for row in rows]
 
 
+def verify_active_lease(
+    database_path: str | Path,
+    *,
+    attempt_id: str,
+    worker_id: str,
+    lease_token: str,
+    fencing_token: int,
+) -> dict[str, Any]:
+    """Re-check the current attempt lease immediately before sandbox I/O."""
+    attempt_id = _required(attempt_id, "attempt_id")
+    worker_id = _required(worker_id, "worker_id")
+    if not isinstance(lease_token, str) or len(lease_token) < 32:
+        raise ToolGatewayError("lease_token is invalid")
+    if type(fencing_token) is not int or fencing_token < 1:
+        raise ToolGatewayError("fencing_token must be a positive integer")
+    with session(database_path) as connection:
+        attempt = connection.execute(
+            "SELECT * FROM dispatch_attempts WHERE attempt_id = ?",
+            (attempt_id,),
+        ).fetchone()
+        if attempt is None:
+            raise ToolGatewayError(f"Unknown dispatch attempt: {attempt_id}")
+        _verify_current_lease(
+            attempt,
+            worker_id=worker_id,
+            lease_token=lease_token,
+            fencing_token=fencing_token,
+            now=_now(),
+        )
+        return {
+            "active": True,
+            "attempt_id": attempt_id,
+            "worker_id": worker_id,
+            "fencing_token": fencing_token,
+            "lease_expires_at": attempt["lease_expires_at"],
+        }
+
+
 def tool_gateway_status() -> dict[str, Any]:
     return {
         "capability_tokens": "available",
@@ -321,6 +359,7 @@ def tool_gateway_status() -> dict[str, Any]:
         "execution_handoff_contract": "available",
         "tool_execution": "disabled_until_independent_runtime_qualification",
         "execution_backend": "injected_qualified_sandbox_only",
+        "lease_revalidation": "required_before_each_runtime_operation",
         "worker_execution_enabled": False,
     }
 
