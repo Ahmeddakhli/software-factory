@@ -232,7 +232,7 @@ def test_restore_rejects_authenticated_artifact_with_mismatched_content_address(
     database, artifact_root, digest = _factory_fixture(tmp_path)
     key_path, backup_path, _ = _backup(tmp_path, database, artifact_root)
     encrypted = backup_path.read_bytes()
-    magic = b"SFBK\\x02"
+    magic = b"SFBK\x02"
     nonce = encrypted[len(magic):len(magic) + 12]
     plaintext = AESGCM(key_path.read_bytes()).decrypt(
         nonce, encrypted[len(magic) + 12:], magic
