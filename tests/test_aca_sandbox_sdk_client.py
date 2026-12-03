@@ -187,10 +187,9 @@ def test_sdk_client_transfers_only_verified_workspace_files_without_execution(tm
     assert sandbox.files["/workspace/build.sh"] == b"#!/bin/sh\necho build\n"
     assert sandbox.commands[0] == "id -u; id -u nobody; id -g nobody; command -v su; command -v prlimit; command -v timeout; command -v pkill"
     assert "/run/sf-private" in sandbox.commands[1]
-    assert sandbox.commands[2] == "mkdir -p -- /workspace"
-    assert sandbox.commands[3] == "mkdir -p -- / /workspace /workspace/__software_factory__"
-    assert sandbox.commands[4] == "mkdir -p -- /tmp/sf-nobody-home && chown 65534:65534 /tmp/sf-nobody-home && chown -R 65534:65534 /workspace"
-    assert sandbox.commands[5] == "chmod 0755 -- /workspace/build.sh"
+    assert sandbox.commands[2] == "mkdir -p -- / /workspace /workspace/__software_factory__"
+    assert sandbox.commands[3] == "mkdir -p -- /tmp/sf-nobody-home && chown 65534:65534 /tmp/sf-nobody-home && chown -R 65534:65534 /workspace"
+    assert sandbox.commands[4] == "chmod 0755 -- /workspace/build.sh"
 
 
 def test_sdk_client_executes_only_inside_sandbox_with_bounded_timeout():
@@ -238,7 +237,7 @@ def test_sdk_client_collects_build_output_with_source_provenance(tmp_path):
     assert result.source_repository == REPOSITORY
     assert result.source_revision == REVISION
     assert sandbox.commands[0] == "id -u; id -u nobody; id -g nobody; command -v su; command -v prlimit; command -v timeout; command -v pkill"
-    assert "base64.b64decode" in sandbox.commands[1]
+    assert "base64.b64decode" in sandbox.commands[2]
     assert "timeout --signal=TERM" in sandbox.commands[1]
     assert "su -s /bin/bash nobody" not in sandbox.commands[1]
 
