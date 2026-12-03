@@ -15,6 +15,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any, Callable, Mapping, Protocol
 
 from software_factory.artifacts import ArtifactStore
+from software_factory.build_artifacts import BuildArtifactError, validate_static_build_tree
 from software_factory.runtime import ExecutionResult, RuntimeNotQualified
 from software_factory.workspace import verify_workspace_artifact
 from software_factory.sandbox import load_attestation_trust_store, load_proof_report_file, validate_proof_report
@@ -412,9 +413,12 @@ class AcaSandboxRuntime:
                 )
                 if extraction.file_count != build_output.file_count:
                     raise AcaSandboxError("build-output file count does not match its verified manifest")
-                entrypoint = extracted / "index.html"
-                if entrypoint.is_symlink() or not entrypoint.is_file():
-                    raise AcaSandboxError("static build output must contain a regular root index.html")
+                try:
+                    tree = validate_static_build_tree(extracted)
+                except BuildArtifactError as error:
+                    raise AcaSandboxError(str(error)) from error
+                if tree["file_count"] != build_output.file_count:
+                    raise AcaSandboxError("static build output file count does not match its verified manifest")
 
             archive_record = self.artifact_store.put_bytes(build_output.archive_bytes)
             descriptor = {
