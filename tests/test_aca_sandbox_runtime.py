@@ -245,7 +245,7 @@ def test_aca_sandbox_runtime_rejects_build_output_without_root_index_before_pers
     assert len(list((tmp_path / "artifacts" / "sha256").glob("*/*"))) == 1
 
 
-@pytest.mark.parametrize("directory", ["../dist", "/dist", ".", "dist\\\\release", ""])
+@pytest.mark.parametrize("directory", ["../dist", "/dist", ".", "dist\\\\release", "", "secrets", ".env/build"])
 def test_aca_sandbox_runtime_rejects_unsafe_build_output_directory_before_client_calls(tmp_path, directory):
     runtime, client, contract, _ = make_runtime(tmp_path)
     contract["build_output"] = {"directory": directory}
