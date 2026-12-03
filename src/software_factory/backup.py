@@ -46,6 +46,7 @@ def backup_status() -> dict[str, Any]:
     """Describe backup capabilities without reading keys, databases, or the filesystem."""
     return {
         "encrypted_backup": "available",
+        "format_version": 2,
         "cipher": "AES-256-GCM",
         "key_custody": "owner_managed_external_file",
         "backup_scope": "full_factory_instance",
