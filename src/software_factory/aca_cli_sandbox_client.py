@@ -230,6 +230,7 @@ class AcaCliSandboxClient:
     def verify_disk_image(self, disk_image_id: str, expected_digest: str) -> bool:
         if not isinstance(disk_image_id, str) or not _RESOURCE_ID.fullmatch(disk_image_id):
             return False
+        self._verified_images.pop(disk_image_id, None)
         if not isinstance(expected_digest, str) or not expected_digest.startswith("sha256:"):
             return False
         expected = self._normalize_digest(expected_digest)
