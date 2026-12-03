@@ -1,24 +1,26 @@
 # Backup and Restore — Repository Scope Inventory
 
 **Status:** Encrypted local full-instance backup and fresh-directory restore implemented; operational proof pending  
-**Baseline:** schema v18 deployment-ledger branch  
+**Baseline:** schema v19 deployment-ledger and owner-identity branch  
 **Purpose:** Record the complete persistence surface and the implemented recovery boundary.
 
 ## Confirmed persistence surfaces
 
 ### 1. Factory SQLite database
 
-The current database schema is version 18 and contains 23 persistent tables:
+The current database schema is version 19 and contains 24 persistent tables:
 
 - Project and workflow state: projects, work_items, events.
 - Authorization and execution control: approvals, dispatch_attempts, capability_tokens.
 - Verification and review evidence: verification_runs, verification_checks, review_runs, review_findings.
 - Delivery metadata: delivery_packages.
 - Workforce state: workforce_plans, workforce_delegations, workforce_delegation_events.
-- Spec revision and approval provenance: sdd_artifact_revisions, sdd_revision_approval_bindings, sdd_revision_principal_bindings, sdd_revision_approval_reviewer_bindings, sdd_revision_evidence_bindings.
+- Spec revision and approval provenance: sdd_artifact_revisions, sdd_revision_approval_bindings, sdd_revision_principal_bindings, sdd_revision_approval_reviewer_bindings, sdd_revision_evidence_bindings, approval_principal_bindings.
 - Identity replay protection: principal_assertion_consumptions.
 - Deployment lifecycle and promotion audit: deployment_runs.
 - Migration tracking: schema_migrations.
+
+The passphrase-encrypted local owner signing key and its public trust store are intentionally outside the SQLite database and ArtifactStore. They are not included in the Factory backup. The operator must keep a separate offline recovery copy of the owner key file and retain the passphrase independently; losing both prevents new trusted deployment approvals.
 
 The schema contains append-only event records and immutable evidence tables protected by update/delete triggers. Backup/restore preserves the database image and schema; restore runs SQLite integrity and foreign-key checks before activating a fresh destination.
 
