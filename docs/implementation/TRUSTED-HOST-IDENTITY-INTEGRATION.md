@@ -5,13 +5,13 @@
 The `TrustedHostIdentity` adapter is a provider-neutral application boundary.
 It derives author and reviewer subjects from a signed principal assertion
 obtained from a request-scoped host adapter, then delegates to the existing
-revision and approval services. Callers of this boundary do not supply
+revision, approval, and deployment authorization services. Callers of this boundary do not supply
 `actor_id` or `reviewer_id` strings.
 
 ## Request lifecycle
 
 - Construct a fresh `TrustedHostIdentity` instance for each authenticated
-  host request that performs one SDD identity operation.
+  host request that performs one SDD identity or deployment authorization operation.
 - The instance permits exactly one assertion attempt. It is consumed before
   reading or verifying the assertion, so invalid assertions cannot be retried
   with a substituted payload in the same request context.
@@ -35,11 +35,19 @@ the currently authenticated session and preventing cross-session reuse.
 The host identity boundary requires schema v2 assertions that sign all three
 session-scoping claims:
 
-- `audience`: the intended Factory host/application identifier;
+- `audience`: the intended Factory host/application identifier; for deployment it is additionally bound to the exact action and plan digest;
 - `session_binding_digest`: a SHA-256 digest representing the currently
   authenticated host session, supplied independently by the request-scoped host
   adapter and compared exactly by the verifier;
 - `assertion_id`: a unique, opaque identifier for the signed assertion.
+
+For deployment authorization, the exact audience is
+`software-factory:deployment:<action>:<subject_digest>`, where action is one of
+`deploy.preview`, `deploy.staging`, or `deploy.production` and `subject_digest`
+is the SHA-256 digest returned by the deployment plan. The host must calculate
+the plan first, bind the request assertion to that exact audience, then pass a
+request-scoped callback to the deployment broker. `authorize_deployment`
+consumes the assertion once and rejects any action or digest mismatch.
 
 The host adapter must derive the session digest from a session-specific,
 high-entropy value held by the authenticated host session. It must never expose
@@ -79,7 +87,8 @@ A production host must:
 - keep trust-store access and gate construction in trusted host composition,
   never in project code, CLI flags, or untrusted task payloads;
 - request `product_owner` (or the configured author role) for revision
-  registration and `reviewer` for SDD approval decisions;
+  registration, `reviewer` for SDD approval decisions, and `owner` for deployment
+  authorization;
 - fail closed when no source, assertion, trust store, or valid signature exists.
 
 The signed subject is initially read only to select the expected subject for
@@ -95,5 +104,7 @@ installed or enabled. Existing lower-level service functions remain available
 for internal migrations and legacy caller-asserted workflows; those records
 remain untrusted.
 
-No CLI identity flags, approval execution, dispatch, model egress, or sandbox
-activation are added. A trusted review remains a review decision only.
+No CLI identity flags, login/session provider, production identity source, approval
+UI, model egress, or sandbox activation are added. The deployment identity method
+is only a provider-neutral verification boundary; a real authenticated host must
+still supply the signed assertion. A trusted review remains a review decision only.
