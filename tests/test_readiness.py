@@ -40,6 +40,40 @@ def test_readiness_report_is_read_only_and_fails_closed():
     assert report["evidence_boundaries"]["production_readiness"] == "not_established"
 
 
+def test_readiness_gate_evidence_is_bound_to_live_subsystem_sources():
+    report = readiness_status()
+    subsystems = report["subsystems"]
+    expected_sources = {
+        "worker_execution": ("sandbox.worker_execution_enabled", subsystems["sandbox"]["worker_execution_enabled"]),
+        "agent_invocation": ("workforce.readiness.agent_invocation.status", subsystems["workforce"]["readiness"]["agent_invocation"]["status"]),
+        "tool_execution": ("tool_gateway.worker_execution_enabled", subsystems["tool_gateway"]["worker_execution_enabled"]),
+        "trusted_verification": ("verification.trusted_verifier", subsystems["verification"]["trusted_verifier"]),
+        "trusted_review": ("review.trusted_readonly_reviewer", subsystems["review"]["trusted_readonly_reviewer"]),
+        "remote_model_invocation": ("model.provider_invocation", subsystems["model"]["provider_invocation"]),
+        "github_draft_pr_creation": ("delivery.github_draft_pr_creation", subsystems["delivery"]["github_draft_pr_creation"]),
+        "merge": ("delivery.merge", subsystems["delivery"]["merge"]),
+        "deployment": ("delivery.deployment", subsystems["delivery"]["deployment"]),
+    }
+
+    assert set(report["gate_assessments"]) == set(report["gates"]) == set(expected_sources)
+
+    for gate, (source, source_status) in expected_sources.items():
+        assessment = report["gate_assessments"][gate]
+        assert assessment["source"] == source
+        assert assessment["source_status"] == source_status
+        assert assessment["status"] == ("available" if report["gates"][gate] else "blocked")
+        assert assessment["operational_proof"] == "not_proven"
+        assert isinstance(assessment["reason"], str) and assessment["reason"].strip()
+
+
+def test_readiness_does_not_promote_blocked_gate_to_available():
+    report = readiness_status()
+
+    for gate, enabled in report["gates"].items():
+        if not enabled:
+            assert report["gate_assessments"][gate]["status"] == "blocked"
+
+
 def test_readiness_cli_prints_json_without_database_initialization(capsys):
     exit_code = main(["readiness"])
 
