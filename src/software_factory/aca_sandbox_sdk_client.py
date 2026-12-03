@@ -336,9 +336,13 @@ class AcaSandboxSDKClient:
 
             preflight = self._exec(
                 sandbox,
-                "command -v timeout >/dev/null 2>&1 && "
-                "python3 -I -c 'import software_factory.workspace_extract, "
-                "software_factory.workspace, software_factory.artifacts'",
+                "python3 -I -c 'import os,pwd,shutil,stat; "
+                "assert os.geteuid() == 0; u=pwd.getpwnam(\"sfproject\"); "
+                "assert u.pw_uid > 0 and u.pw_gid > 0; "
+                "assert shutil.which(\"setpriv\") and shutil.which(\"runuser\") and shutil.which(\"timeout\"); "
+                "assert not shutil.which(\"sudo\"); "
+                "assert stat.S_IMODE(os.stat(u.pw_dir).st_mode) == 0o700; "
+                "import software_factory.workspace_extract, software_factory.workspace, software_factory.artifacts'",
                 timeout_seconds=15,
             )
             if preflight.exit_code != 0:
