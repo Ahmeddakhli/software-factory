@@ -452,3 +452,55 @@ def test_deploy_and_verify_marks_production_recovery_required_without_previous_r
     )
     assert result["status"] == "recovery_required"
     assert result["rollback_status"] == "unavailable_no_previous_release"
+
+
+
+def test_deploy_and_verify_marks_recovery_required_when_rollback_fails(tmp_path):
+    previous_id = "11111111-1111-4111-8111-111111111111"
+    transport = FakeTransport([
+        _response({"latest_stage": {"status": "success"}, "url": "https://old.factory-production.pages.dev"}),
+        _response({"jwt": "jwt"}),
+        _response([]),
+        _response({
+            "id": DEPLOYMENT,
+            "url": "https://new.factory-production.pages.dev",
+            "latest_stage": {"status": "queued"},
+        }),
+        _response({"latest_stage": {"status": "success"}}),
+        HttpResponse(503, {"content-type": "text/plain"}, b"unhealthy"),
+        HttpResponse(500, {"content-type": "application/json"}, b'{"success":false,"errors":[{"message":"rollback failed"}]}'),
+    ])
+    result = _client(transport).deploy_and_verify(
+        _output(tmp_path),
+        environment="production",
+        branch="main",
+        commit_sha="3" * 40,
+        approval_id=APPROVAL,
+        factory_project_id="factory-project",
+        work_item_id="work-item-1",
+        previous_deployment_id=previous_id,
+    )
+    assert result["status"] == "recovery_required"
+    assert result["rollback_status"] == "failed"
+    assert result["rollback_error"] == "CloudflarePagesError"
+
+
+def test_plan_static_is_deterministic_and_performs_no_network(tmp_path):
+    transport = FakeTransport([])
+    client = _client(transport)
+    output = _output(tmp_path)
+    arguments = {
+        "environment": "staging",
+        "branch": "main",
+        "commit_sha": "4" * 40,
+        "factory_project_id": "factory-project",
+        "work_item_id": "work-item-1",
+        "previous_deployment_id": None,
+    }
+    first = client.plan_static(output, **arguments)
+    second = client.plan_static(output, **arguments)
+    assert first == second
+    assert first["action"] == "deploy.staging"
+    assert first["scope"]["target_id"] == "factory-staging"
+    assert first["scope"]["previous_deployment_id"] == "none"
+    assert transport.calls == []
