@@ -5,7 +5,10 @@
 This image is the trusted supervisor environment for one disposable Azure
 Container Apps Sandbox. The Factory core and its helper modules use Python 3.12.
 The host-side Azure Sandbox SDK adapter runs in a separate Python 3.13+
-environment; the SDK is not installed in this worker image.
+environment; the SDK is not installed in this worker image. The trusted
+Factory helper package is copied directly into Python's pinned
+`site-packages` path; the image build does not run pip or resolve Python
+build-time dependencies.
 
 The image is intentionally **not published** by CI. The workflow builds it and
 checks its runtime invariants only. An operator must publish the verified image
