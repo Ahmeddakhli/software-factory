@@ -8,6 +8,8 @@ from software_factory import service
 from software_factory.sdd_preview import preview_sdd_bundle
 from software_factory.workforce import plan_workforce
 from software_factory.workforce_persistence import get_workforce_plan, persist_workforce_plan
+from software_factory.sdd_revision_registry import register_sdd_revision
+from software_factory.readiness import readiness_status
 
 
 def registered_work_item(tmp_path):
@@ -247,3 +249,61 @@ def test_workforce_binding_rejects_forged_immutable_digests(tmp_path, field, val
         binding["bindings"][0][field] = value
     with pytest.raises(ValueError, match=message):
         preview_sdd_bundle(database, **bundle, workforce_binding=binding)
+
+
+def test_safe_factory_acceptance_flow_stops_before_unqualified_execution(tmp_path):
+    """Exercise intake → SDD → revision approval → Workforce plan, then prove fail-closed gates."""
+    database, item = registered_work_item(tmp_path)
+    bundle = sdd_bundle(item)
+
+    persisted, stored, binding = create_binding(database, item, bundle)
+    preview = preview_sdd_bundle(database, **bundle, workforce_binding=binding)
+    assert preview["valid"] is True
+    assert preview["workforce"]["plan_id"] == persisted["plan_id"]
+    assert preview["workforce"]["execution_enabled"] is False
+    assert all(row["status"] == "BlockedUnassigned" for row in stored["delegations"])
+
+    revision = register_sdd_revision(
+        database,
+        bundle["specification"],
+        actor_id="acceptance-author",
+        actor_role="product_owner",
+    )
+    scope = {
+        "project_id": item["project_id"],
+        "work_item_id": item["work_item_id"],
+        "revision_id": revision["revision_id"],
+        "artifact_type": revision["artifact_type"],
+        "artifact_id": revision["artifact_id"],
+        "revision_number": str(revision["revision_number"]),
+    }
+    approval = service.request_approval(
+        database,
+        work_item_id=item["work_item_id"],
+        action="sdd.artifact.approve",
+        subject_digest=revision["artifact_digest"],
+        scope=scope,
+        ttl_seconds=600,
+        sdd_revision_id=revision["revision_id"],
+    )
+    decision = service.decide_approval(
+        database,
+        approval_id=approval["approval_id"],
+        decision="Approved",
+        expected_version=0,
+    )
+    assert decision["status"] == "Approved"
+    assert decision["revision_id"] == revision["revision_id"]
+
+    report = readiness_status()
+    assert report["assessment"] == "foundation_available_execution_blocked"
+    assert report["gates"]["worker_execution"] is False
+    assert report["gates"]["trusted_verification"] is False
+    assert report["gates"]["trusted_review"] is False
+    assert report["gates"]["deployment"] is False
+
+    with sqlite3.connect(database) as connection:
+        assert connection.execute("SELECT COUNT(*) FROM dispatch_attempts").fetchone()[0] == 0
+        assert connection.execute("SELECT COUNT(*) FROM verification_runs").fetchone()[0] == 0
+        assert connection.execute("SELECT COUNT(*) FROM review_runs").fetchone()[0] == 0
+        assert connection.execute("SELECT COUNT(*) FROM delivery_packages").fetchone()[0] == 0
