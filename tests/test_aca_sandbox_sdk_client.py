@@ -51,7 +51,7 @@ class FakeSandbox:
 
     def exec(self, command):
         self.commands.append(command)
-        if "software-factory-build-output.tar.gz" in command:
+        if "base64.b64decode" in command:
             return SimpleNamespace(
                 exit_code=0,
                 stdout=json.dumps({
