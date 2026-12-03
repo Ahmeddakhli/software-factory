@@ -52,6 +52,15 @@ def _get(value: Any, *path: str, default: Any = None) -> Any:
     return current
 
 
+def _first(value: Any, *names: str, default: Any = None) -> Any:
+    for name in names:
+        if isinstance(value, dict) and name in value:
+            return value[name]
+        if hasattr(value, name):
+            return getattr(value, name)
+    return default
+
+
 def _set(value: Any, name: str, item: Any) -> None:
     if value is None:
         raise AcaSandboxError("Azure SDK returned an incomplete egress policy")
@@ -259,7 +268,7 @@ class AcaSandboxSDKClient:
             return False
         try:
             image = self.group_client.get_disk_image(disk_image_id)
-            status = _enum_name(_get(image, "status", "state", default=""))
+            status = _enum_name(_first(image, "status", "state", default=""))
             base = _get(image, "image", "base", default="")
             return (
                 status.casefold() == "ready"
@@ -310,7 +319,7 @@ class AcaSandboxSDKClient:
                 ports=[],
             )
             sandbox = poller.result(timeout=300)
-            sandbox_id = _get(sandbox, "id", "sandbox_id", default=None)
+            sandbox_id = _first(sandbox, "id", "sandbox_id", default=None)
             if not isinstance(sandbox_id, str) or not sandbox_id:
                 raise AcaSandboxError("Azure did not return a sandbox identifier")
             self._sandboxes[sandbox_id] = sandbox
@@ -345,7 +354,7 @@ class AcaSandboxSDKClient:
     def get_sandbox_state(self, sandbox_id: str) -> str:
         try:
             detail = self._sandbox(sandbox_id).get()
-            return _enum_name(_get(detail, "status", "state", default=""))
+            return _enum_name(_first(detail, "status", "state", default=""))
         except AcaSandboxError:
             raise
         except Exception as error:
@@ -372,7 +381,7 @@ class AcaSandboxSDKClient:
             response = sandbox.exec(wrapped)
         except Exception as error:
             raise AcaSandboxError("Azure sandbox command transport failed") from error
-        exit_code = _get(response, "exit_code", "returncode", default=None)
+        exit_code = _first(response, "exit_code", "returncode", default=None)
         if type(exit_code) is not int:
             raise AcaSandboxError("Azure sandbox returned no valid exit code")
         stdout = _as_text(_get(response, "stdout", default=""))
@@ -430,46 +439,27 @@ class AcaSandboxSDKClient:
             "source_repository": descriptor["source_repository"],
             "source_revision": descriptor["source_revision"],
         }
-        script = (
-            "import json
-"
-            "from pathlib import Path
-"
-            "from software_factory.workspace_extract import safe_extract_workspace_archive
-"
-            f"cfg=json.loads({json.dumps(json.dumps(config))})
-"
-            "archive=Path(cfg['archive_path']).read_bytes()
-"
-            "result=safe_extract_workspace_archive(
-"
-            "    archive, Path(cfg['destination']),
-"
-            "    expected_archive_digest=cfg['artifact_digest'],
-"
-            "    expected_manifest_digest=cfg['manifest_digest'],
-"
-            "    expected_source_repository=cfg['source_repository'],
-"
-            "    expected_source_revision=cfg['source_revision'],
-"
-            ")
-"
-            "print(json.dumps({
-"
-            "    'archive_digest': cfg['artifact_digest'],
-"
-            "    'manifest_digest': result.manifest_digest,
-"
-            "    'file_count': result.file_count,
-"
-            "    'source_repository': result.source_repository,
-"
-            "    'source_revision': result.source_revision,
-"
-            "}, sort_keys=True))
-"
-        )
+        script = chr(10).join([
+            "import json",
+            "from pathlib import Path",
+            "from software_factory.workspace_extract import safe_extract_workspace_archive",
+            f"cfg=json.loads({json.dumps(json.dumps(config))})",
+            "archive=Path(cfg['archive_path']).read_bytes()",
+            "result=safe_extract_workspace_archive(",
+            "    archive, Path(cfg['destination']),",
+            "    expected_archive_digest=cfg['artifact_digest'],",
+            "    expected_manifest_digest=cfg['manifest_digest'],",
+            "    expected_source_repository=cfg['source_repository'],",
+            "    expected_source_revision=cfg['source_revision'],",
+            ")",
+            "print(json.dumps({",
+            "    'archive_digest': cfg['artifact_digest'],",
+            "    'manifest_digest': result.manifest_digest,",
+            "    'file_count': result.file_count,",
+            "    'source_repository': result.source_repository,",
+            "    'source_revision': result.source_revision,",
+            "}, sort_keys=True))",
+        ])
         evidence = self._python_json(sandbox, script)
         try:
             return WorkspaceTransferResult(
@@ -517,57 +507,35 @@ class AcaSandboxSDKClient:
             "workdir": workdir,
             "archive_path": archive_path,
         }
-        script = (
-            "import json
-"
-            "from pathlib import Path
-"
-            "from software_factory.artifacts import ArtifactStore
-"
-            "from software_factory.workspace import WorkspaceSnapshotBuilder
-"
-            f"cfg=json.loads({json.dumps(json.dumps(config))})
-"
-            "root=Path(cfg['workspace_root'])
-"
-            "store=ArtifactStore(Path(cfg['workdir'])/'store')
-"
-            "snapshot=WorkspaceSnapshotBuilder(store, allowed_root=root).build(
-"
-            "    root/cfg['output_directory'],
-"
-            "    source_repository=cfg['source_repository'],
-"
-            "    source_revision=cfg['source_revision'],
-"
-            ")
-"
-            "archive=store.get_bytes(snapshot.artifact_digest)
-"
-            "Path(cfg['archive_path']).write_bytes(archive)
-"
-            "print(json.dumps({
-"
-            "    'archive_digest': snapshot.artifact_digest,
-"
-            "    'manifest_digest': snapshot.manifest_digest,
-"
-            "    'file_count': snapshot.file_count,
-"
-            "    'source_repository': cfg['source_repository'],
-"
-            "    'source_revision': cfg['source_revision'],
-"
-            "    'archive_path': cfg['archive_path'],
-"
-            "}, sort_keys=True))
-"
-        )
+        script = chr(10).join([
+            "import json",
+            "from pathlib import Path",
+            "from software_factory.artifacts import ArtifactStore",
+            "from software_factory.workspace import WorkspaceSnapshotBuilder",
+            f"cfg=json.loads({json.dumps(json.dumps(config))})",
+            "root=Path(cfg['workspace_root'])",
+            "store=ArtifactStore(Path(cfg['workdir'])/'store')",
+            "snapshot=WorkspaceSnapshotBuilder(store, allowed_root=root).build(",
+            "    root/cfg['output_directory'],",
+            "    source_repository=cfg['source_repository'],",
+            "    source_revision=cfg['source_revision'],",
+            ")",
+            "archive=store.get_bytes(snapshot.artifact_digest)",
+            "Path(cfg['archive_path']).write_bytes(archive)",
+            "print(json.dumps({",
+            "    'archive_digest': snapshot.artifact_digest,",
+            "    'manifest_digest': snapshot.manifest_digest,",
+            "    'file_count': snapshot.file_count,",
+            "    'source_repository': cfg['source_repository'],",
+            "    'source_revision': cfg['source_revision'],",
+            "    'archive_path': cfg['archive_path'],",
+            "}, sort_keys=True))",
+        ])
         sandbox.write_file(script_path, script.encode("utf-8"), create_dirs=True)
         metadata = self._python_json(sandbox, f"exec(open({script_path!r}).read())", timeout_seconds=120)
         archive_bytes = sandbox.read_file(archive_path)
         if not isinstance(archive_bytes, bytes):
-            archive_bytes = _as_text(archive_bytes).encode("utf-8")
+            raise AcaSandboxError("Azure SDK returned a non-binary build archive")
         if (
             not isinstance(metadata.get("archive_digest"), str)
             or hashlib.sha256(archive_bytes).hexdigest() != metadata["archive_digest"]
@@ -591,7 +559,7 @@ class AcaSandboxSDKClient:
         try:
             self.group_client.begin_delete_sandbox(sandbox_id).result(timeout=300)
             remaining = self.group_client.list_sandboxes()
-            if any(_get(item, "id", "sandbox_id", default=None) == sandbox_id for item in remaining):
+            if any(_first(item, "id", "sandbox_id", default=None) == sandbox_id for item in remaining):
                 return False
             self._sandboxes.pop(sandbox_id, None)
             return True
