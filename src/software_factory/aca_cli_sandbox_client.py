@@ -7,6 +7,7 @@ already-authenticated Azure CLI session.
 """
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import os
@@ -38,6 +39,10 @@ _RESOURCE_ID = re.compile(
 _SANDBOX_ID = re.compile(r"^[A-Za-z0-9-]{8,128}$")
 _MAX_ARCHIVE_BYTES = 25 * 1024 * 1024
 _MAX_COMMAND_CHARS = 32_768
+_RUNNER_COMMAND = re.compile(
+    r"^PYTHONPATH=/tmp/sf-lib python -m software_factory\\.sandbox_command_runner "
+    r"--payload-base64 [A-Za-z0-9_-]+={0,2}$"
+)
 
 
 class CliRunner(Protocol):
@@ -528,13 +533,18 @@ class AcaCliSandboxClient:
             os.chmod(archive_path, 0o600)
 
             package_dir = Path(__file__).resolve().parent
-            remote_root = f"/tmp/sf-lib-{uuid.uuid4().hex}"
+            remote_root = "/tmp/sf-lib"
             remote_package = remote_root + "/software_factory"
             self._run(["sandbox", "fs", "mkdir", "--id", sandbox_id, "--path", remote_root], timeout=30)
             self._run(["sandbox", "fs", "mkdir", "--id", sandbox_id, "--path", remote_package], timeout=30)
             self._upload_file(sandbox_id, remote_root + "/workspace.tar.gz", archive_path)
 
-            for module_name in ("__init__.py", "workspace_archive.py", "workspace_extract.py"):
+            for module_name in (
+                "__init__.py",
+                "workspace_archive.py",
+                "workspace_extract.py",
+                "sandbox_command_runner.py",
+            ):
                 source = package_dir / module_name
                 if not source.is_file() or source.is_symlink():
                     raise AcaSandboxError("trusted workspace extractor module is missing or unsafe")
@@ -542,7 +552,7 @@ class AcaCliSandboxClient:
 
             parameters = {
                 "archive": remote_root + "/workspace.tar.gz",
-                "destination": "/workspace",
+                "destination": "/tmp/sf-workspace",
                 "archive_digest": descriptor["artifact_digest"],
                 "manifest_digest": descriptor["manifest_digest"],
                 "source_repository": descriptor["source_repository"],
@@ -564,11 +574,18 @@ class AcaCliSandboxClient:
                 "sort_keys=True,separators=(',',':')))"
             )
             command = "python -c " + shlex.quote(script)
-            result = self.execute(sandbox_id, command, timeout_seconds=45)
-            if result.exit_code != 0:
+            response = self._run_json(
+                ["sandbox", "exec", "--id", sandbox_id, "-c", command],
+                timeout=65,
+            )
+            if not isinstance(response, dict):
+                raise AcaSandboxError("sandbox-side workspace extractor returned an invalid response")
+            exit_code = response.get("exitCode", response.get("exit_code"))
+            stdout = response.get("stdout", "")
+            if exit_code != 0 or not isinstance(stdout, str):
                 raise AcaSandboxError("sandbox-side workspace verification/extraction failed")
             try:
-                evidence = json.loads(result.stdout.strip().splitlines()[-1])
+                evidence = json.loads(stdout.strip().splitlines()[-1])
             except (IndexError, json.JSONDecodeError) as error:
                 raise AcaSandboxError("sandbox workspace extractor returned invalid evidence") from error
             expected = {
@@ -597,8 +614,24 @@ class AcaCliSandboxClient:
         if not _SANDBOX_ID.fullmatch(sandbox_id):
             raise AcaSandboxError("invalid sandbox ID")
         self._ensure_cli_and_auth()
-        if not isinstance(command, str) or not command.strip() or "\x00" in command or len(command) > _MAX_COMMAND_CHARS:
-            raise AcaSandboxError("sandbox command is empty or exceeds the bounded command length")
+        if (
+            not isinstance(command, str)
+            or len(command) > _MAX_COMMAND_CHARS
+            or not _RUNNER_COMMAND.fullmatch(command)
+        ):
+            raise AcaSandboxError("only the fixed argv-only sandbox command runner may be executed")
+        encoded_payload = command.rsplit(" ", 1)[-1]
+        try:
+            payload = json.loads(base64.urlsafe_b64decode(encoded_payload.encode("ascii")))
+        except (UnicodeEncodeError, ValueError, json.JSONDecodeError) as error:
+            raise AcaSandboxError("sandbox command runner payload is invalid") from error
+        if (
+            not isinstance(payload, dict)
+            or payload.get("workspace") != "/tmp/sf-workspace"
+            or not isinstance(payload.get("argv"), list)
+            or payload.get("argv") not in payload.get("allowed_argv", [])
+        ):
+            raise AcaSandboxError("sandbox command runner payload does not bind exact authorized argv")
         if type(timeout_seconds) is not int or not 1 <= timeout_seconds <= 600:
             raise AcaSandboxError("sandbox execution timeout is outside the allowed range")
         value = self._run_json(
