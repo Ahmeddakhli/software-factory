@@ -105,3 +105,14 @@ Never upgrade fixture evidence to trusted evidence. Never infer production readi
 ## Definition of "complete"
 
 The Factory is not end-to-end complete until a disposable real project has completed the entire loop with a qualified isolated Worker, independently trusted verification, separately authenticated review, exact-scope delivery approval, a successful delivery to a disposable target, and a demonstrated rollback/restore path. Until then, describe it as a substantial, tested foundation with execution and operations gates still open.
+
+
+## Read-only readiness command
+
+After installing the package, run:
+
+```bash
+sf readiness
+```
+
+The command emits a JSON snapshot of the control-plane foundations and the runtime, sandbox, Workforce, Coordinator, model, Tool Gateway, verification, review, and delivery gates. It does not initialize or open the Factory database, probe the host, make network requests, start processes, or execute project code. It is a configuration/status summary, not a substitute for the host-specific `sf sandbox inspect` proof suite or exact-commit CI checks. A disabled gate is reported as blocked; the command never enables it.
