@@ -52,7 +52,7 @@ The adapter uses the Azure SDK's preview surface. Its API may change; keep the v
 
 ## What remains blocked
 
-This adapter is **not** proof that the current Azure environment is qualified. It does not provision or configure Azure resources and is not wired to a standalone `sf sandbox execute` command. `AcaSandboxRuntime` still calls the independent G-A/G-B qualification gate before it can create a sandbox or execute project code. The gate must receive a signed report from a separately pinned independent reviewer for the exact host, region, image digest, and resource tier.
+This adapter is **not** proof that the current Azure environment is qualified. It does not provision or configure Azure resources and is not wired to a standalone `sf sandbox execute` command or a `QualifiedToolRuntime` backend for iterative ToolGateway file/process calls. It currently provides the one-shot build-runtime SDK surface only; general project tool execution remains disabled. `AcaSandboxRuntime` still calls the independent G-A/G-B qualification gate before it can create a sandbox or execute project code. The gate must receive a signed report from a separately pinned independent reviewer for the exact host, region, image digest, and resource tier.
 
 The current Codespaces environment previously failed the required namespace/isolation probes. Do not execute untrusted project code there or disable the qualification gate to force a run.
 
