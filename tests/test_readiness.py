@@ -36,9 +36,9 @@ def test_readiness_report_is_read_only_and_fails_closed():
     assert report["gate_assessments"]["deployment"]["source"] == "deployment_ledger.live_deployment_enabled"
     deployment = report["subsystems"]["deployment"]
     assert deployment["sandbox_provider_client"] == "not_configured"
-    assert deployment["build_artifact_handoff"] == "not_implemented"
+    assert deployment["build_artifact_handoff"] == "runtime_contract_and_materializer_present_provider_collection_not_configured"
     assert "qualified isolated build runtime" in report["gate_assessments"]["deployment"]["reason"]
-    assert "verified build-output artifact handoff" in report["gate_assessments"]["deployment"]["reason"]
+    assert "provider-backed build-output collection" in report["gate_assessments"]["deployment"]["reason"]
     assert report["gate_assessments"]["worker_execution"]["environment_qualification"] == "not_qualified"
     assert report["gate_assessments"]["worker_execution"]["implementation"] == "present_fail_closed"
     assert report["gate_assessments"]["remote_model_invocation"]["implementation"] == "adapter_contract_present_invocation_disabled"
