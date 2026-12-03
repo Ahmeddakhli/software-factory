@@ -235,7 +235,7 @@ def test_approval_cli_request_approve_and_consume(tmp_path, monkeypatch, capsys)
     approval_output = capsys.readouterr().out
     approval_id = approval_output.split("Approval requested: ", 1)[1].split()[0]
 
-    monkeypatch.setattr(sys, "stdin", _TTYInput(f"{approval_id}\\n"))
+    monkeypatch.setattr(sys, "stdin", _TTYInput(f"{approval_id}\n"))
     assert main([
         "--db", str(database), "approval", "approve",
         "--id", approval_id,
@@ -284,14 +284,14 @@ def test_approval_revoke_cli(tmp_path, monkeypatch, capsys):
     ])
     approval_id = capsys.readouterr().out.split("Approval requested: ", 1)[1].split()[0]
 
-    monkeypatch.setattr(sys, "stdin", _TTYInput(f"{approval_id}\\n"))
+    monkeypatch.setattr(sys, "stdin", _TTYInput(f"{approval_id}\n"))
     main([
         "--db", str(database), "approval", "approve",
         "--id", approval_id, "--expected-version", "0",
     ])
     capsys.readouterr()
 
-    monkeypatch.setattr(sys, "stdin", _TTYInput(f"{approval_id}\\n"))
+    monkeypatch.setattr(sys, "stdin", _TTYInput(f"{approval_id}\n"))
     assert main([
         "--db", str(database), "approval", "revoke",
         "--id", approval_id, "--expected-version", "1",
