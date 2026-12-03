@@ -363,25 +363,54 @@ def restore_backup(
         raise BackupError("backup input must be a regular, non-symlink file")
     if target.exists() or target.is_symlink() or not target.name:
         raise BackupError("restore destination must be a new directory")
-    encrypted = _read_regular_file_no_follow(source, _MAX_BACKUP_BYTES + len(_MAGIC) + _NONCE_BYTES + 16)
-    if len(encrypted) > _MAX_BACKUP_BYTES + len(_MAGIC) + _NONCE_BYTES + 16:
+    maximum_encrypted_bytes = (
+        _MAX_BACKUP_BYTES + len(_MAGIC) + _KEY_ID_HEX_LENGTH + _NONCE_BYTES + 16
+    )
+    encrypted = _read_regular_file_no_follow(source, maximum_encrypted_bytes)
+    if len(encrypted) > maximum_encrypted_bytes:
         raise BackupError("encrypted backup has an invalid size")
+    key_id: str | None = None
     if encrypted.startswith(_MAGIC_V1):
         format_magic = _MAGIC_V1
         archive_mode = "r:gz"
+        nonce_start = len(format_magic)
+        associated_data = format_magic
+        format_version = 1
     elif encrypted.startswith(_MAGIC_V2):
         format_magic = _MAGIC_V2
         archive_mode = "r:"
+        nonce_start = len(format_magic)
+        associated_data = format_magic
+        format_version = 2
+    elif encrypted.startswith(_MAGIC_V3):
+        format_magic = _MAGIC_V3
+        archive_mode = "r:"
+        key_id_start = len(format_magic)
+        key_id_end = key_id_start + _KEY_ID_HEX_LENGTH
+        key_id_bytes = encrypted[key_id_start:key_id_end]
+        try:
+            key_id = key_id_bytes.decode("ascii")
+        except UnicodeDecodeError as error:
+            raise BackupError("backup key identifier is invalid") from error
+        if (
+            len(key_id) != _KEY_ID_HEX_LENGTH
+            or any(char not in "0123456789abcdef" for char in key_id)
+        ):
+            raise BackupError("backup key identifier is invalid")
+        nonce_start = key_id_end
+        associated_data = format_magic + key_id_bytes
+        format_version = 3
     else:
         raise BackupError("backup format or version is unsupported")
-    if len(encrypted) < len(format_magic) + _NONCE_BYTES + 16:
+    if len(encrypted) < nonce_start + _NONCE_BYTES + 16:
         raise BackupError("encrypted backup has an invalid size")
     key = _load_key(key_path)
-    nonce_start = len(format_magic)
+    if key_id is not None and not hmac.compare_digest(hashlib.sha256(key).hexdigest(), key_id):
+        raise BackupError("backup authentication failed (wrong key or modified ciphertext)")
     nonce = encrypted[nonce_start:nonce_start + _NONCE_BYTES]
     try:
         plaintext = crypto(key).decrypt(
-            nonce, encrypted[nonce_start + _NONCE_BYTES:], format_magic
+            nonce, encrypted[nonce_start + _NONCE_BYTES:], associated_data
         )
     except Exception as error:
         raise BackupError("backup authentication failed (wrong key or modified ciphertext)") from error
@@ -517,6 +546,8 @@ def restore_backup(
 
     return {
         "restored": True,
+        "format_version": format_version,
+        "key_id": key_id,
         "destination": str(target),
         "database_path": str(target / "database.sqlite3"),
         "artifact_root": str(target / "artifacts"),
