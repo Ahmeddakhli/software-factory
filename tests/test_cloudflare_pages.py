@@ -145,6 +145,7 @@ def test_staging_and_production_use_separate_projects_and_production_api_environ
         transport = FakeTransport([
             _response({"jwt": "jwt"}),
             _response([]),
+            _response({}),
             _response({
                 "id": DEPLOYMENT,
                 "url": f"https://release.{expected_project}.pages.dev",
