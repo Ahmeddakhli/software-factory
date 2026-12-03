@@ -69,6 +69,7 @@ Negative:
 - Create deployment API and manifest contract: https://developers.cloudflare.com/api/resources/pages/subresources/projects/subresources/deployments/methods/create/
 - Upload-token API: https://developers.cloudflare.com/api/resources/pages/subresources/projects/methods/get_upload_token/
 - Missing-assets API: https://developers.cloudflare.com/api/resources/pages/subresources/assets/methods/check_missing/
+- Upsert asset hashes API: https://developers.cloudflare.com/api/resources/pages/subresources/assets/methods/upsert_hashes/
 - Asset upload API: https://developers.cloudflare.com/api/resources/pages/subresources/assets/methods/upload/
 - Deployment status API: https://developers.cloudflare.com/api/resources/pages/subresources/projects/subresources/deployments/methods/get/
 - Production rollback API: https://developers.cloudflare.com/api/resources/pages/subresources/projects/subresources/deployments/methods/rollback/
