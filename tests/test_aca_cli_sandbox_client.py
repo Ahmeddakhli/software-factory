@@ -26,12 +26,13 @@ DIGEST = "sha256:" + "a" * 64
 
 
 class FakeRunner:
-    def __init__(self, *, disk_base=None, transfer_evidence=None, version=None):
+    def __init__(self, *, disk_base=None, transfer_evidence=None, version=None, schema=None):
         self.calls = []
         self.disk_base = disk_base or f"docker.io/library/python:3.12@{DIGEST}"
         self.transfer_evidence = transfer_evidence or {}
         self.version = version or ACA_CLI_EXPECTED_VERSION
         self.manifest = None
+        self.schema = schema or {"properties": {"diskId": {"type": "string"}}}
 
     def __call__(self, argv, *, timeout, env):
         self.calls.append((list(argv), timeout, dict(env)))
@@ -51,6 +52,8 @@ class FakeRunner:
                 }),
                 "",
             )
+        if args == ["sandbox", "schema"]:
+            return subprocess.CompletedProcess(argv, 0, json.dumps(self.schema), "")
         if args[:2] == ["sandbox", "validate"]:
             file_index = args.index("--file") + 1
             self.manifest = json.loads(Path(args[file_index]).read_text(encoding="utf-8"))
@@ -156,7 +159,7 @@ def test_cli_client_creates_only_deny_egress_sandbox_and_normalizes_policy():
     }
 
     assert client.create_sandbox(request) == "sandbox-123"
-    assert runner.manifest["disk"] == DISK_ID
+    assert runner.manifest["diskId"] == DISK_ID
     assert runner.manifest["resources"] == {"cpu": "250m", "memory": "512Mi"}
     assert runner.manifest["egressPolicy"] == {
         "defaultAction": "Deny",
@@ -268,3 +271,32 @@ def test_cli_config_rejects_relative_executable_path():
             region="uaenorth",
             executable="aca",
         )
+
+
+def test_cli_client_fails_closed_when_manifest_schema_has_no_private_disk_id():
+    runner = FakeRunner(schema={"properties": {"disk": {"type": "string", "description": "Public preset name"}}})
+    client = _client(runner)
+    client.verify_disk_image(DISK_ID, DIGEST)
+    request = {
+        "region": "uaenorth",
+        "disk_image_id": DISK_ID,
+        "image_digest": DIGEST,
+        "cpu_millicores": 250,
+        "memory_mib": 512,
+        "max_runtime_seconds": 120,
+        "egress_policy": {
+            "http": {"default_action": "Deny", "traffic_inspection": "Full", "rules": []},
+            "tds": {"default_action": "Deny", "rules": []},
+            "transport": {"default_action": "Deny", "rules": []},
+        },
+        "vnet_connection_name": None,
+        "inbound_ports": [],
+        "managed_identity": None,
+        "secrets": [],
+        "volumes": [],
+        "auto_suspend_seconds": None,
+    }
+
+    with pytest.raises(AcaSandboxError, match="does not declare a private disk resource ID field"):
+        client.create_sandbox(request)
+    assert not any(call[0][1:3] == ["sandbox", "apply"] for call in runner.calls)
