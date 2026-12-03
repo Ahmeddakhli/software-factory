@@ -116,7 +116,7 @@ def test_materialize_static_build_artifact_never_overwrites_existing_directory(t
     assert (destination / "keep.txt").read_text(encoding="utf-8") == "keep"
 
 
-@pytest.mark.parametrize("sensitive_path", [".env", ".env.production", "secrets/token.json", ".aws/credentials", "private.key"])
+@pytest.mark.parametrize("sensitive_path", [".env", ".env.production", "secrets/token.json", ".aws/credentials", "private.key", "logs/app.log"])
 def test_static_build_tree_rejects_sensitive_files(tmp_path, sensitive_path):
     root = tmp_path / "dist"
     root.mkdir()
