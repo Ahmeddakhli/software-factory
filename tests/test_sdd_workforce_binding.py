@@ -293,7 +293,8 @@ def test_safe_factory_acceptance_flow_stops_before_unqualified_execution(tmp_pat
         expected_version=0,
     )
     assert decision["status"] == "Approved"
-    assert decision["revision_id"] == revision["revision_id"]
+    assert decision["reviewer_identity_kind"] == "caller_asserted"
+    assert decision["trusted_review"] is False
 
     report = readiness_status()
     assert report["assessment"] == "foundation_available_execution_blocked"
