@@ -23,7 +23,7 @@ REVISION = "b" * 40
 
 class FakeSandbox:
     def __init__(self, sandbox_id="sandbox-1", *, policy=None):
-        self.id = sandbox_id
+        self.sandbox_id = sandbox_id
         self.status = SimpleNamespace(state="Running")
         self.policy = policy or {
             "http": {"default_action": "Allow", "traffic_inspection": "None", "rules": [{"host": "*"}]},
@@ -89,7 +89,7 @@ class FakeGroupClient:
         return SimpleNamespace(result=lambda timeout: self.sandbox)
 
     def get_sandbox_client(self, sandbox_id):
-        assert sandbox_id == self.sandbox.id
+        assert sandbox_id == self.sandbox.sandbox_id
         return self.sandbox
 
     def list_sandboxes(self):
@@ -158,7 +158,7 @@ def test_sdk_client_transfers_only_verified_workspace_files_without_execution(tm
     archive, descriptor = _workspace(tmp_path)
     sandbox = FakeSandbox()
     client = AcaSandboxSdkClient(FakeGroupClient(sandbox), spec=_spec())
-    client._sandboxes[sandbox.id] = sandbox
+    client._sandboxes[sandbox.sandbox_id] = sandbox
 
     result = client.transfer_workspace(sandbox.id, archive, descriptor)
 
@@ -168,6 +168,7 @@ def test_sdk_client_transfers_only_verified_workspace_files_without_execution(tm
     assert sandbox.files["/workspace/app.php"] == b"<?php echo 'not executed';"
     assert sandbox.commands == [
         "id -u; id -u nobody; id -g nobody; command -v su",
+        "mkdir -p -- /workspace",
         "mkdir -p -- /tmp/sf-nobody-home && chown 65534:65534 /tmp/sf-nobody-home && chown -R 65534:65534 /workspace",
     ]
 
