@@ -286,7 +286,7 @@ def test_revision_bound_approval_cli_uses_existing_approval_decision_flow(tmp_pa
     output = capsys.readouterr().out
     approval_id = re.search(r"Approval requested: ([0-9a-f-]{36})", output).group(1)
 
-    monkeypatch.setattr(sys, "stdin", _TTYInput(f"{approval_id}\\n"))
+    monkeypatch.setattr(sys, "stdin", _TTYInput(f"{approval_id}\n"))
     assert main([
         "--db", str(database), "approval", "approve",
         "--id", approval_id, "--expected-version", "0",
