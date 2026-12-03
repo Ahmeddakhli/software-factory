@@ -51,3 +51,5 @@ def test_readiness_cli_prints_json_without_database_initialization(capsys):
     assert report["read_only"] is True
     assert report["side_effects_performed"] is False
     assert report["assessment"] == "foundation_available_execution_blocked"
+    assert report["evidence_boundaries"]["backup_restore"] == "not_proven"
+    assert report["evidence_boundaries"]["production_recovery"] == "not_proven"
