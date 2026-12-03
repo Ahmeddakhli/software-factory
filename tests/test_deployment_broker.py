@@ -529,3 +529,39 @@ def test_broker_blocks_when_deployment_approval_has_no_owner_attestation(tmp_pat
     assert list_deployment_runs(database, project_id="deployment-project") == []
     assert transport.calls == []
 
+
+
+
+def test_revoked_owner_signing_key_blocks_deployment_before_provider_calls(tmp_path):
+    database, work_item_id = _fixture(tmp_path)
+    output = _output(tmp_path)
+    transport = FakeTransport([])
+    broker = CloudflarePagesDeploymentBroker(
+        database,
+        CloudflarePagesClient(_config(), transport=transport),
+        qualification_check=lambda: True,
+    )
+    approval_id = _approve(database, broker, output, work_item_id, "preview")
+    trust_store = broker.owner_trust_store_path
+    store = json.loads(trust_store.read_text(encoding="utf-8"))
+    store["trusted_signers"]["local-owner:owner-test"]["status"] = "revoked"
+    trust_store.write_text(json.dumps(store), encoding="utf-8")
+
+    with pytest.raises(DeploymentLedgerError, match="no longer trusted"):
+        broker.deploy_static(
+            output,
+            environment="preview",
+            branch="feature/demo",
+            commit_sha="a" * 40,
+            approval_id=approval_id,
+            factory_project_id="deployment-project",
+            work_item_id=work_item_id,
+        )
+
+    approval = next(
+        item for item in service.list_approvals(database, work_item_id=work_item_id)
+        if item["approval_id"] == approval_id
+    )
+    assert approval["status"] == "Approved"
+    assert list_deployment_runs(database, project_id="deployment-project") == []
+    assert transport.calls == []
