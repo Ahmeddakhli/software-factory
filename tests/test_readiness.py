@@ -17,8 +17,6 @@ def test_readiness_report_is_read_only_and_fails_closed():
     assert report["assessment"] == "foundation_available_execution_blocked"
     assert report["evidence_boundaries"]["backup_restore"] == "not_proven"
     assert report["evidence_boundaries"]["production_recovery"] == "not_proven"
-    assert report["evidence_boundaries"]["backup_restore"] == "not_proven"
-    assert report["evidence_boundaries"]["production_recovery"] == "not_proven"
     assert report["subsystems"]["sandbox"]["qualification_status"] == "not_qualified"
     assert report["subsystems"]["sandbox"]["worker_execution_enabled"] is False
     assert report["subsystems"]["verification"]["trusted_verifier"] == "disabled"
@@ -48,6 +46,7 @@ def test_readiness_cli_prints_json_without_database_initialization(capsys):
     report = json.loads(captured.out)
 
     assert exit_code == 0
+    assert report["report_schema_version"] == 3
     assert report["read_only"] is True
     assert report["side_effects_performed"] is False
     assert report["assessment"] == "foundation_available_execution_blocked"
