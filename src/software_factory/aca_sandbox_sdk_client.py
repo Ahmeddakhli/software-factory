@@ -337,12 +337,18 @@ class AcaSandboxSDKClient:
             preflight = self._exec(
                 sandbox,
                 "python3 -I -c 'import os,pwd,shutil,stat; "
-                "assert os.geteuid() == 0; u=pwd.getpwnam(\"sfproject\"); "
-                "assert u.pw_uid == 10001 and u.pw_gid == 10001; "
+                "u=pwd.getpwnam(\"sfproject\"); "
+                "assert os.geteuid() == u.pw_uid == 10001 and os.getegid() == u.pw_gid == 10001; "
                 "assert shutil.which(\"setpriv\") and shutil.which(\"timeout\"); "
                 "assert not shutil.which(\"sudo\"); "
                 "home_stat=os.stat(u.pw_dir, follow_symlinks=False); "
                 "assert stat.S_IMODE(home_stat.st_mode) == 0o700 and home_stat.st_uid == u.pw_uid and home_stat.st_gid == u.pw_gid; "
+                "workspace_stat=os.stat(\"/workspace\", follow_symlinks=False); "
+                "assert stat.S_ISDIR(workspace_stat.st_mode) and workspace_stat.st_uid == u.pw_uid and workspace_stat.st_gid == u.pw_gid; "
+                "status=open(\"/proc/self/status\", encoding=\"ascii\").read().splitlines(); "
+                "caps={line.split()[0]: int(line.split()[1],16) for line in status if line.startswith((\"CapEff:\",\"CapPrm:\"))}; "
+                "assert caps.get(\"CapEff:\") == 0 and caps.get(\"CapPrm:\") == 0; "
+                "assert next(line.split()[1] for line in status if line.startswith(\"NoNewPrivs:\")) == \"1\"; "
                 "import software_factory.workspace_extract, software_factory.workspace, software_factory.artifacts'",
                 timeout_seconds=15,
             )
@@ -404,7 +410,10 @@ class AcaSandboxSDKClient:
         self._validate_command(command, timeout_seconds)
         wrapped = shlex.join([
             "timeout", "--signal=TERM", "--kill-after=5s",
-            f"{timeout_seconds}s", "sh", "-c", command,
+            f"{timeout_seconds}s", "setpriv", "--no-new-privs", "--",
+            "env", "-i", "HOME=/home/sfproject", "USER=sfproject",
+            "LOGNAME=sfproject", "PATH=/usr/local/bin:/usr/bin:/bin",
+            "TMPDIR=/home/sfproject/.tmp", "sh", "-c", command,
         ])
         return self._run_wrapped(sandbox, wrapped)
 
@@ -413,10 +422,7 @@ class AcaSandboxSDKClient:
         project_command = f"cd /workspace/project && {command}"
         wrapped = shlex.join([
             "timeout", "--signal=TERM", "--kill-after=5s",
-            f"{timeout_seconds}s",
-            "setpriv", "--no-new-privs", "--bounding-set=-all",
-            "--inh-caps=-all", "--ambient-caps=-all",
-            "--reuid=10001", "--regid=10001", "--clear-groups", "--",
+            f"{timeout_seconds}s", "setpriv", "--no-new-privs", "--",
             "env", "-i", "HOME=/home/sfproject", "USER=sfproject",
             "LOGNAME=sfproject", "PATH=/usr/local/bin:/usr/bin:/bin",
             "TMPDIR=/home/sfproject/.tmp", "sh", "-c", project_command,
@@ -514,12 +520,6 @@ class AcaSandboxSDKClient:
             "    expected_source_repository=cfg['source_repository'],",
             "    expected_source_revision=cfg['source_revision'],",
             ")",
-            "import os, pwd",
-            "project_user=pwd.getpwnam('sfproject')",
-            "for current, dirs, files in os.walk(cfg['destination'], topdown=True, followlinks=False):",
-            "    os.chown(current, project_user.pw_uid, project_user.pw_gid, follow_symlinks=False)",
-            "    for name in dirs + files:",
-            "        os.chown(os.path.join(current, name), project_user.pw_uid, project_user.pw_gid, follow_symlinks=False)",
             "print(json.dumps({",
             "    'archive_digest': cfg['artifact_digest'],",
             "    'manifest_digest': result.manifest_digest,",
