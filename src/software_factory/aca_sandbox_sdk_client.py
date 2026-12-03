@@ -115,7 +115,12 @@ args = json.loads(__import__("base64").b64decode(sys.argv[1]).decode("utf-8"))
 relative = args["directory"]
 repository = args["source_repository"]
 revision = args["source_revision"]
-workspace = "/workspace"
+workspace = args.get("workspace_root", "/workspace")
+archive_path = args.get("archive_path", "/tmp/software-factory-build-output.tar.gz")
+if (not isinstance(workspace, str) or not os.path.isabs(workspace)
+        or not isinstance(archive_path, str) or not os.path.isabs(archive_path)
+        or os.path.islink(workspace) or os.path.islink(archive_path)):
+    raise SystemExit("workspace or archive path is unsafe")
 candidate = os.path.abspath(os.path.join(workspace, relative))
 if os.path.commonpath([workspace, candidate]) != workspace or candidate == workspace:
     raise SystemExit("unsafe build output root")
@@ -226,23 +231,28 @@ manifest = {
 }
 manifest_bytes = json.dumps(manifest, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
 manifest_digest = hashlib.sha256(manifest_bytes).hexdigest()
-archive_path = "/tmp/software-factory-build-output.tar.gz"
-with tarfile.open(archive_path, "w:gz") as archive:
-    for item in files:
-        info = tarfile.TarInfo(item["path"])
-        info.size = len(item["data"])
-        info.mode = item["mode"]
+archive_fd = os.open(
+    archive_path,
+    os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0),
+    0o600,
+)
+with os.fdopen(archive_fd, "wb") as archive_stream:
+    with tarfile.open(fileobj=archive_stream, mode="w:gz") as archive:
+        for item in files:
+            info = tarfile.TarInfo(item["path"])
+            info.size = len(item["data"])
+            info.mode = item["mode"]
+            info.uid = info.gid = 0
+            info.uname = info.gname = ""
+            info.mtime = 0
+            archive.addfile(info, __import__("io").BytesIO(item["data"]))
+        info = tarfile.TarInfo("__software_factory__/manifest.json")
+        info.size = len(manifest_bytes)
+        info.mode = 0o600
         info.uid = info.gid = 0
         info.uname = info.gname = ""
         info.mtime = 0
-        archive.addfile(info, __import__("io").BytesIO(item["data"]))
-    info = tarfile.TarInfo("__software_factory__/manifest.json")
-    info.size = len(manifest_bytes)
-    info.mode = 0o600
-    info.uid = info.gid = 0
-    info.uname = info.gname = ""
-    info.mtime = 0
-    archive.addfile(info, __import__("io").BytesIO(manifest_bytes))
+        archive.addfile(info, __import__("io").BytesIO(manifest_bytes))
 size = os.path.getsize(archive_path)
 if size > 25 * 1024 * 1024:
     os.unlink(archive_path)
@@ -476,6 +486,8 @@ class AcaSandboxSdkClient:
             "directory": output_directory,
             "source_repository": source_repository,
             "source_revision": source_revision,
+            "workspace_root": "/workspace",
+            "archive_path": "/tmp/software-factory-build-output.tar.gz",
         }, sort_keys=True, separators=(",", ":")).encode("utf-8")).decode("ascii")
         inner_command = (
             "python3 -c "
@@ -485,13 +497,9 @@ class AcaSandboxSdkClient:
             + " "
             + shlex.quote(payload)
         )
-        unprivileged_command = (
-            "cd /workspace && export HOME=/tmp/sf-nobody-home USER=nobody LOGNAME=nobody && "
-            f"exec /bin/bash -lc {shlex.quote(inner_command)}"
-        )
         command = (
             f"timeout --signal=TERM --kill-after=5s {min(120, self.spec.max_runtime_seconds)}s "
-            f"su -s /bin/bash nobody -c {shlex.quote(unprivileged_command)}"
+            f"/bin/bash -lc {shlex.quote(inner_command)}"
         )
         result = sandbox.exec(command)
         exit_code = _get(result, "exit_code", default=_get(result, "returncode", default=None))
