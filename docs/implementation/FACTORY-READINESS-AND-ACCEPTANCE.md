@@ -116,3 +116,15 @@ sf readiness
 ```
 
 The command emits a JSON snapshot of the control-plane foundations and the runtime, sandbox, Workforce, Coordinator, model, Tool Gateway, verification, review, and delivery gates. It does not initialize or open the Factory database, probe the host, make network requests, start processes, or execute project code. It is a configuration/status summary, not a substitute for the host-specific `sf sandbox inspect` proof suite or exact-commit CI checks. A disabled gate is reported as blocked; the command never enables it.
+
+
+## Readiness report evidence semantics (schema v2)
+
+The JSON report now includes `gate_assessments` and `evidence_boundaries`:
+
+- Each gate has a current `status`, an explicit environment-qualification state, an operational-proof state, and a conservative reason.
+- Worker and Tool execution remain `not_qualified` until host-specific isolation evidence is independently accepted.
+- `automated_tests` is reported as `not_inspected_by_this_read_only_command`; CI must be checked separately against the exact commit SHA.
+- `live_operational_proof` remains `not_proven` and `production_readiness` remains `not_established`. The report does not promote implementation or passing unit tests into operational claims.
+
+This is intentionally a conservative evidence vocabulary, not a readiness percentage or a mechanism for enabling gates.
