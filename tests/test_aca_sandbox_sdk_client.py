@@ -245,7 +245,11 @@ def test_sandbox_build_collector_creates_a_manifest_verified_archive(tmp_path):
     }
     encoded = base64.b64encode(json.dumps(payload).encode("utf-8")).decode("ascii")
     script_path = tmp_path / "collector.py"
-    script_path.write_text(_manifest_script(), encoding="utf-8")
+    script_source = _manifest_script().replace('workspace = "/workspace"', f"workspace = {str(workspace)!r}").replace(
+        'archive_path = "/tmp/software-factory-build-output.tar.gz"',
+        f"archive_path = {str(archive_path)!r}",
+    )
+    script_path.write_text(script_source, encoding="utf-8")
 
     completed = subprocess.run(
         [sys.executable, str(script_path), encoded],
