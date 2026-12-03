@@ -87,3 +87,8 @@ After the worker image has been pushed to an existing registry and its ACA disk 
       --image-digest sha256:YOUR_64_HEX_DIGEST
 
 This command uses `DefaultAzureCredential` and performs a read-only disk-image lookup. It creates no Azure resources, does not start a sandbox, and does not execute project code. A nonzero exit means the group/image could not be verified; it does not imply the environment is qualified for untrusted execution.
+
+
+### SDK version compatibility
+
+The adapter currently pins `azure-containerapps-sandbox==0.1.0b4` because the Factory's supported host baseline is Python 3.12 and the adapter is aligned with the existing ACA canary contract. PyPI's newer `1.0.0b1` release (published November 26, 2026) requires Python 3.13 or newer. Upgrade only after moving the control-plane runtime to Python 3.13 and re-running the SDK contract, egress-policy, lifecycle, and deletion tests; do not silently change the SDK version.
