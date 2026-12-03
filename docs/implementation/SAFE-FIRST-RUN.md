@@ -29,7 +29,7 @@ The package has no mandatory runtime dependencies. The `dev` extra installs the 
 
 ## 2. Create an isolated sample database
 
-Keep the sample database separate from the default user database (`~/.software-factory/factory.sqlite3)):
+Keep the sample database separate from the default user database (`~/.software-factory/factory.sqlite3`):
 
 ```bash
 sf --db "$FACTORY_DEMO_DIR/factory.sqlite3" init
@@ -38,7 +38,7 @@ sf --db "$FACTORY_DEMO_DIR/factory.sqlite3" init
 Register a synthetic project. The repository value below is only a metadata label; the Factory does not contact or clone it:
 
 ```bash
-sf --db $FACTORY_DEMO_DIR/factory.sqlite3 project add \
+sf --db "$FACTORY_DEMO_DIR/factory.sqlite3" project add \
   --id sample-app \
   --name "Disposable Sample App" \
   --repository example/sample-app
@@ -47,7 +47,7 @@ sf --db $FACTORY_DEMO_DIR/factory.sqlite3 project add \
 Create a WorkItem with explicit acceptance criteria:
 
 ```bash
-sf --db $FACTORY_DEMO_DIR/factory.sqlite3 work create \
+sf --db "$FACTORY_DEMO_DIR/factory.sqlite3" work create \
   --project sample-app \
   --title "Document a sample feature" \
   --description "A disposable intake exercise; do not modify external repositories." \
@@ -58,8 +58,8 @@ sf --db $FACTORY_DEMO_DIR/factory.sqlite3 work create \
 Inspect the records:
 
 ```bash
-sf --db $FACTORY_DEMO_DIR/factory.sqlite3 project list
-sf --db $FACTORY_DEMO_DIR/factory.sqlite3 work list --project sample-app
+sf --db "$FACTORY_DEMO_DIR/factory.sqlite3" project list
+sf --db "$FACTORY_DEMO_DIR/factory.sqlite3" work list --project sample-app
 ```
 
 ## 3. Inspect the safety and readiness boundaries
@@ -119,7 +119,7 @@ The remaining acceptance gates and evidence vocabulary are maintained in [Factor
 After you finish, confirm the temporary directory before deleting it:
 
 ```bash
-printf '%s\\n' "$FACTORY_DEMO_DIR"
+printf '%s\n' "$FACTORY_DEMO_DIR"
 deactivate
 rm -rf -- "$FACTORY_DEMO_DIR"
 ```
