@@ -20,7 +20,26 @@ The approval request uses:
 - digest: the plan SHA-256
 - scope: every exact field returned by plan_static(...), including project_id and work_item_id
 
-The `DeploymentRunAuthorizer` consumes the approval atomically and creates the persistent deployment run through Factory's exact action/digest/scope checks. The broker requires a trusted owner identity callback before this consumption. An expired, denied, revoked, mismatched, or already-consumed approval stops before the first provider API request.
+The `DeploymentRunAuthorizer` consumes the approval atomically and creates the persistent deployment run through Factory's exact action/digest/scope checks. The broker requires a trusted owner identity callback before this consumption. The callback is invoked exactly once, immediately before approval consumption and before the first provider request. An expired, denied, revoked, mismatched, or already-consumed approval stops before the first provider API request.
+
+### Trusted host identity binding
+
+A production host must create one `TrustedHostIdentity` instance per authenticated owner request. First call `plan_static(...)`, then bind the signed assertion audience to the exact plan:
+
+```text
+software-factory:deployment:<action>:<subject_digest>
+```
+
+Pass a callback equivalent to:
+
+```python
+approval_identity_check=lambda: host_identity.authorize_deployment(
+    action=plan["action"],
+    subject_digest=plan["subject_digest"],
+)
+```
+
+The assertion must carry the `owner` role, a pinned trusted signer, and the current session-binding digest. The request-scoped identity object is single-use. Do not reuse it for another deployment or plan. If the output changes after planning, the plan digest changes and the identity audience no longer matches.
 
 ## Explicit limitations
 
