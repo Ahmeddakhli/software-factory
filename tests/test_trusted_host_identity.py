@@ -202,3 +202,52 @@ def test_host_identity_context_is_single_use_under_concurrent_calls(tmp_path):
     assert sum(isinstance(result, ValueError) for result in results) == 1
     assert sum(isinstance(result, dict) for result in results) == 1
     assert source.calls == 1
+
+
+
+def test_host_boundary_rejects_assertion_bound_to_another_session(tmp_path):
+    gate, assertion, binding = _host_identity(tmp_path, subject="cross-session", role="product_owner")
+    other_session = {**binding, "session_binding_digest": "b" * 64}
+    host = TrustedHostIdentity(
+        assertion_source=_RequestPrincipal(assertion, other_session),
+        gate=gate,
+    )
+
+    with pytest.raises(ValueError, match="session binding mismatch"):
+        host.register_sdd_revision(
+            tmp_path / "unused.sqlite3",
+            {},
+            actor_role="product_owner",
+        )
+
+
+def test_host_boundary_rejects_wrong_audience(tmp_path):
+    gate, assertion, binding = _host_identity(tmp_path, subject="wrong-audience", role="product_owner")
+    other_audience = {**binding, "audience": "another-application"}
+    host = TrustedHostIdentity(
+        assertion_source=_RequestPrincipal(assertion, other_audience),
+        gate=gate,
+    )
+
+    with pytest.raises(ValueError, match="audience mismatch"):
+        host.register_sdd_revision(
+            tmp_path / "unused.sqlite3",
+            {},
+            actor_role="product_owner",
+        )
+
+
+def test_host_boundary_rejects_legacy_unbound_assertion(tmp_path):
+    gate, assertion = _identity(tmp_path, subject="legacy-host", role="product_owner")
+    binding = {"audience": "software-factory", "session_binding_digest": "a" * 64}
+    host = TrustedHostIdentity(
+        assertion_source=_RequestPrincipal(assertion, binding),
+        gate=gate,
+    )
+
+    with pytest.raises(ValueError, match="session-bound principal assertion required"):
+        host.register_sdd_revision(
+            tmp_path / "unused.sqlite3",
+            {},
+            actor_role="product_owner",
+        )
