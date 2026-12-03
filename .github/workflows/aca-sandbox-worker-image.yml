@@ -29,6 +29,8 @@ jobs:
           persist-credentials: false
       - name: Build the worker image without publishing it
         run: docker build --pull --tag software-factory-aca-worker:test --file deploy/aca-sandbox/worker/Dockerfile .
+      - name: Validate worker smoke script syntax
+        run: bash -n deploy/aca-sandbox/worker/smoke-test.sh
       - name: Verify the built image invariants
         run: |
           docker run --rm --entrypoint /bin/bash \
