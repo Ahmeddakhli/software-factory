@@ -34,7 +34,7 @@ The runtime computes a session deadline as the earlier of the dispatch contract 
 
 ## Process operations
 
-- `process.exec` requires an exact argv array authorized by the dispatch contract; argv is shell-quoted before execution.
+- `process.exec` requires an exact argv array authorized by the dispatch contract; argv is encoded as data and launched by a fixed Python runner with `shell=False`.
 - The command runs as UID/GID 65534, with an outer wall-clock timeout and a `prlimit` CPU-time limit.
 - The adapter requires `su`, `prlimit`, `timeout`, and `pkill` in the pinned worker image.
 - After each command, it terminates any leftover `nobody` processes. If the lease is lost during execution, the whole sandbox is deleted.
