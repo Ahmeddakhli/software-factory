@@ -359,6 +359,10 @@ def tool_gateway_status() -> dict[str, Any]:
         "execution_handoff_contract": "available",
         "tool_execution": "disabled_until_independent_runtime_qualification",
         "execution_backend": "injected_qualified_sandbox_only",
+        "sandbox_runtime_adapter": "aca_sandbox_tool_runtime_implemented_unqualified",
+        "filesystem_tools": "descriptor_relative_no_follow",
+        "process_tools": "unprivileged_nobody_prlimit_timeout",
+        "network_proxy": "not_implemented_direct_egress_denied",
         "lease_revalidation": "required_before_each_runtime_operation",
         "worker_execution_enabled": False,
     }
