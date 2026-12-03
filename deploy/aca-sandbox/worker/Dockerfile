@@ -10,9 +10,14 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
+       build-essential \
        ca-certificates \
        composer \
        git \
+       libffi-dev \
+       libpq-dev \
+       libssl-dev \
+       libsqlite3-dev \
        nodejs \
        npm \
        php-cli \
@@ -21,9 +26,14 @@ RUN apt-get update \
        php-gd \
        php-intl \
        php-mbstring \
+       php-mysql \
+       php-pgsql \
+       php-redis \
        php-sqlite3 \
        php-xml \
        php-zip \
+       pkg-config \
+       unzip \
        util-linux \
     && rm -rf /var/lib/apt/lists/*
 
