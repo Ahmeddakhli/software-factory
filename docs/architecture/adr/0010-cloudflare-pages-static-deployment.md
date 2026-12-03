@@ -60,3 +60,17 @@ Negative:
 - Integrate the adapter with the deployment broker and exact approval consumption.
 - Add independent tests for health-check failure, rollback success/failure, idempotency, and environment promotion.
 - Keep live deployment disabled until the Worker runtime is qualified, the owner configures the three projects and token, and a disposable Preview → Staging → Production drill with rollback passes.
+
+
+## Provider references
+
+- Pages REST API and API-token permission model: https://developers.cloudflare.com/pages/configuration/api/
+- Direct Upload workflow and constraints: https://developers.cloudflare.com/pages/get-started/direct-upload/
+- Create deployment API and manifest contract: https://developers.cloudflare.com/api/resources/pages/subresources/projects/subresources/deployments/methods/create/
+- Upload-token API: https://developers.cloudflare.com/api/resources/pages/subresources/projects/methods/get_upload_token/
+- Missing-assets API: https://developers.cloudflare.com/api/resources/pages/subresources/assets/methods/check_missing/
+- Asset upload API: https://developers.cloudflare.com/api/resources/pages/subresources/assets/methods/upload/
+- Deployment status API: https://developers.cloudflare.com/api/resources/pages/subresources/projects/subresources/deployments/methods/get/
+- Production rollback API: https://developers.cloudflare.com/api/resources/pages/subresources/projects/subresources/deployments/methods/rollback/
+- Pages limits: https://developers.cloudflare.com/pages/platform/limits/
+- Workers Free limits (relevant only if Functions are later enabled): https://developers.cloudflare.com/workers/platform/limits/
