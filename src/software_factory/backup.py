@@ -446,6 +446,7 @@ def restore_backup(
         finally:
             connection.close()
 
+        (staging / "artifacts").mkdir(parents=True, exist_ok=True)
         for name, data in payloads.items():
             if name == "database.sqlite3":
                 continue
