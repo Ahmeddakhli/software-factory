@@ -300,7 +300,7 @@ class AcaSandboxToolRuntime:
                     result_queue.put((True, self.client.execute_argv(
                         active_sandbox_id,
                         argv,
-                        timeout_seconds=min(60, self.spec.max_runtime_seconds),
+                        timeout_seconds=min(60, max(1, self.spec.max_runtime_seconds - 5)),
                         cpu_seconds=self.cpu_seconds,
                         max_output_bytes=min(effective_output_limit, 64 * 1024),
                     )))
