@@ -816,6 +816,30 @@ _MIGRATIONS = {
           AND json_extract(a.scope_json, '$.previous_deployment_id') = COALESCE(NEW.previous_deployment_id, 'none')
     )
     BEGIN SELECT RAISE(ABORT, 'deployment run must bind an exact consumed deployment approval'); END;
+    CREATE TRIGGER deployment_runs_validate_promotion
+    BEFORE INSERT ON deployment_runs
+    WHEN (
+        NEW.environment = 'staging'
+        AND NOT EXISTS (
+            SELECT 1 FROM deployment_runs lower_run
+            WHERE lower_run.project_id = NEW.project_id
+              AND lower_run.environment = 'preview'
+              AND lower_run.artifact_digest = NEW.artifact_digest
+              AND lower_run.commit_sha = NEW.commit_sha
+              AND lower_run.status = 'Healthy'
+        )
+    ) OR (
+        NEW.environment = 'production'
+        AND NOT EXISTS (
+            SELECT 1 FROM deployment_runs lower_run
+            WHERE lower_run.project_id = NEW.project_id
+              AND lower_run.environment = 'staging'
+              AND lower_run.artifact_digest = NEW.artifact_digest
+              AND lower_run.commit_sha = NEW.commit_sha
+              AND lower_run.status = 'Healthy'
+        )
+    )
+    BEGIN SELECT RAISE(ABORT, 'deployment promotion requires a healthy lower-environment run for the same artifact and commit'); END;
     CREATE TRIGGER deployment_runs_update_guard
     BEFORE UPDATE ON deployment_runs
     WHEN
@@ -834,6 +858,18 @@ _MIGRATIONS = {
         OR COALESCE(NEW.previous_deployment_id, '') <> COALESCE(OLD.previous_deployment_id, '')
         OR NEW.created_at <> OLD.created_at
         OR NEW.version <> OLD.version + 1
+        OR (NEW.status = 'Deploying' AND (NEW.provider_deployment_id IS NULL OR NEW.deployment_url IS NULL))
+        OR (NEW.status = 'Healthy' AND (
+            NEW.provider_deployment_id IS NULL OR NEW.deployment_url IS NULL
+            OR NEW.health_status <> 'healthy'
+        ))
+        OR (NEW.status = 'RolledBack' AND (
+            NEW.rollback_status <> 'succeeded' OR NEW.health_status <> 'healthy'
+        ))
+        OR (NEW.status = 'RecoveryRequired' AND (
+            NEW.health_status NOT IN ('unknown', 'unhealthy')
+            AND NEW.rollback_status NOT IN ('failed', 'unavailable_no_previous_release')
+        ))
         OR NOT (
             (OLD.status = 'Prepared' AND NEW.status IN ('Deploying', 'Failed', 'RecoveryRequired'))
             OR (OLD.status = 'Deploying' AND NEW.status IN ('Healthy', 'Failed', 'RecoveryRequired'))
