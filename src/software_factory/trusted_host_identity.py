@@ -139,6 +139,45 @@ class TrustedHostIdentity:
             **registration_options,
         )
 
+    def decide_operation_approval(
+        self,
+        database_path: str | Path,
+        *,
+        approval_id: str,
+        decision: str,
+        expected_version: int,
+    ) -> dict[str, Any]:
+        """Record a generic operation decision using a session-bound owner assertion.
+
+        The assertion audience is bound to the approval ID, requested decision,
+        and resulting version. SDD artifact approvals must use decide_sdd_approval.
+        """
+        if not isinstance(approval_id, str) or not approval_id.strip():
+            raise ValueError("approval_id must be a non-empty string")
+        if decision not in {"Approved", "Denied", "Revoked"}:
+            raise ValueError("decision must be Approved, Denied, or Revoked")
+        if type(expected_version) is not int or expected_version < 0:
+            raise ValueError("expected_version must be a non-negative integer")
+        assertion, principal, audience, session_digest = self._verified_assertion(
+            required_role="owner"
+        )
+        expected_audience = (
+            f"software-factory:approval:{approval_id}:{decision}:{expected_version + 1}"
+        )
+        if audience != expected_audience:
+            raise ValueError("operation approval identity audience does not bind the exact approval, decision, and version")
+        return decide_approval(
+            database_path,
+            approval_id=approval_id,
+            decision=decision,
+            expected_version=expected_version,
+            decision_principal_id=principal["subject_id"],
+            decision_attestation=assertion,
+            decision_gate=self._gate,
+            decision_expected_audience=audience,
+            decision_session_binding_digest=session_digest,
+        )
+
     def decide_sdd_approval(
         self,
         database_path: str | Path,
