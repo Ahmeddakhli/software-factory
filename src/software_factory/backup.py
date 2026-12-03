@@ -63,49 +63,96 @@ def backup_status() -> dict[str, Any]:
     }
 
 
+def _secure_key_parent(path: str | Path, *, create: bool) -> tuple[Path, int | None]:
+    """Resolve and validate the key directory before opening its final component."""
+    target = Path(path).expanduser()
+    if not target.name or target.name in {".", ".."}:
+        raise BackupError("backup key path must name a file")
+    parent = target.parent
+    try:
+        if create:
+            parent.mkdir(parents=True, exist_ok=True)
+        resolved_parent = parent.resolve(strict=True)
+        if not resolved_parent.is_dir():
+            raise BackupError("backup key parent must be a directory")
+        if os.name != "posix":
+            return resolved_parent / target.name, None
+
+        directory_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
+        parent_fd = os.open(resolved_parent, directory_flags)
+        metadata = os.fstat(parent_fd)
+        if not stat.S_ISDIR(metadata.st_mode):
+            os.close(parent_fd)
+            raise BackupError("backup key parent must be a regular directory")
+        if stat.S_IMODE(metadata.st_mode) & 0o022:
+            os.close(parent_fd)
+            raise BackupError("backup key parent must not be group/world writable")
+        if hasattr(os, "geteuid") and metadata.st_uid != os.geteuid():
+            os.close(parent_fd)
+            raise BackupError("backup key parent must be owned by the current user")
+        return resolved_parent / target.name, parent_fd
+    except BackupError:
+        raise
+    except OSError as error:
+        raise BackupError("backup key parent must be an existing, safe directory") from error
+
+
 def create_backup_key(path: str | Path) -> dict[str, Any]:
-    """Create a new 256-bit key file; never overwrite and restrict POSIX access."""
-    target = Path(path).expanduser().absolute()
-    if target.exists() or target.is_symlink():
-        raise BackupError("backup key path already exists")
-    target.parent.mkdir(parents=True, exist_ok=True)
+    """Create a new 256-bit key in a user-owned, non-shared writable directory."""
+    target, parent_fd = _secure_key_parent(path, create=True)
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
     key = secrets.token_bytes(_KEY_BYTES)
+    descriptor: int | None = None
     try:
-        descriptor = os.open(target, flags, 0o600)
+        if parent_fd is None:
+            descriptor = os.open(target, flags, 0o600)
+        else:
+            descriptor = os.open(target.name, flags, 0o600, dir_fd=parent_fd)
         with os.fdopen(descriptor, "wb") as stream:
+            descriptor = None
             stream.write(key)
             stream.flush()
             os.fsync(stream.fileno())
+        if parent_fd is not None:
+            os.fsync(parent_fd)
     except FileExistsError as error:
         raise BackupError("backup key path already exists") from error
+    except OSError as error:
+        raise BackupError("backup key could not be created safely") from error
+    finally:
+        if descriptor is not None:
+            os.close(descriptor)
+        if parent_fd is not None:
+            os.close(parent_fd)
     return {"key_file": str(target), "key_bytes": _KEY_BYTES, "created": True}
 
 
 def _load_key(path: str | Path) -> bytes:
-    target = Path(path).expanduser()
+    target, parent_fd = _secure_key_parent(path, create=False)
     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
     try:
-        descriptor = os.open(target, flags)
-    except OSError as error:
-        raise BackupError("backup key must be a regular, non-symlink file") from error
-    try:
-        metadata = os.fstat(descriptor)
-        if not stat.S_ISREG(metadata.st_mode):
-            raise BackupError("backup key must be a regular, non-symlink file")
-        if os.name == "posix" and stat.S_IMODE(metadata.st_mode) & 0o077:
-            raise BackupError("backup key permissions must be owner-only (0600)")
-        if metadata.st_size != _KEY_BYTES:
-            raise BackupError("backup key must contain exactly 32 bytes")
-        with os.fdopen(descriptor, "rb", closefd=False) as stream:
-            key = stream.read(_KEY_BYTES + 1)
-        if len(key) != _KEY_BYTES:
-            raise BackupError("backup key changed while being read")
-        return key
+        try:
+            descriptor = os.open(target, flags) if parent_fd is None else os.open(target.name, flags, dir_fd=parent_fd)
+        except OSError as error:
+            raise BackupError("backup key must be a regular, non-symlink file") from error
+        try:
+            metadata = os.fstat(descriptor)
+            if not stat.S_ISREG(metadata.st_mode):
+                raise BackupError("backup key must be a regular, non-symlink file")
+            if os.name == "posix" and stat.S_IMODE(metadata.st_mode) & 0o077:
+                raise BackupError("backup key permissions must be owner-only (0600)")
+            if metadata.st_size != _KEY_BYTES:
+                raise BackupError("backup key must contain exactly 32 bytes")
+            with os.fdopen(descriptor, "rb", closefd=False) as stream:
+                key = stream.read(_KEY_BYTES + 1)
+            if len(key) != _KEY_BYTES:
+                raise BackupError("backup key changed while being read")
+            return key
+        finally:
+            os.close(descriptor)
     finally:
-        os.close(descriptor)
-
-
+        if parent_fd is not None:
+            os.close(parent_fd)
 def _require_crypto() -> Any:
     if AESGCM is None:
         raise BackupError("encrypted backups require the optional 'security' extra: pip install '.[security]'")
