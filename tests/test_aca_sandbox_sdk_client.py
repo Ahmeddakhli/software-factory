@@ -375,7 +375,7 @@ def test_shell_free_argv_runner_bounds_execution_time_and_output(tmp_path):
     safe = invoke([sys.executable, "-c", "print('safe-output')"])
     assert safe.returncode == 0, safe.stderr
     safe_metadata = json.loads(safe.stdout)
-    assert base64.b64decode(safe_metadata["stdout_base64"]) == b"safe-output\\n"
+    assert base64.b64decode(safe_metadata["stdout_base64"]) == b"safe-output\n"
     assert safe_metadata["exit_code"] == 0
     assert safe_metadata["timed_out"] is False
     assert safe_metadata["output_exceeded"] is False
