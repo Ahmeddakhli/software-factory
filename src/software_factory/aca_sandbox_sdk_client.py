@@ -131,7 +131,7 @@ relative = args["directory"]
 repository = args["source_repository"]
 revision = args["source_revision"]
 workspace = "/workspace"
-archive_path = "/tmp/software-factory-build-output.tar.gz"
+archive_path = "/run/sf-private/software-factory-build-output.tar.gz"
 
 if (not isinstance(relative, str) or not relative or relative.startswith("/")
         or "\\" in relative or len(relative) > 2048
@@ -381,11 +381,10 @@ try:
             "content_base64": base64.b64encode(data).decode("ascii"),
         }, sort_keys=True, separators=(",", ":")))
     elif operation == "write":
-        temp_path = args.get("temp_path")
+        temp_path = "/run/sf-private/tool-write-payload"
         expected_digest = args.get("sha256")
         limit = int(args.get("max_bytes", 0))
-        if (not isinstance(temp_path, str) or not temp_path.startswith("/tmp/.sf-tool-write-")
-                or os.path.islink(temp_path) or not isinstance(expected_digest, str)
+        if (os.path.islink(temp_path) or not isinstance(expected_digest, str)
                 or len(expected_digest) != 64 or not 1 <= limit <= 1048576):
             raise SystemExit("invalid write payload")
         source_fd = os.open(temp_path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
@@ -484,6 +483,22 @@ class AcaSandboxSdkClient:
             or any(not lines[index].strip().startswith("/") for index in (3, 4, 5, 6))
         ):
             raise AcaSandboxError("sandbox must provide a root supervisor and a verified unprivileged nobody account")
+
+    @staticmethod
+    def _ensure_private_runtime_directory(sandbox: Any) -> None:
+        script = (
+            "import os,stat; path='/run/sf-private'; "
+            "try: os.mkdir(path,0o700) "
+            "except FileExistsError: pass; "
+            "info=os.lstat(path); "
+            "assert stat.S_ISDIR(info.st_mode) and info.st_uid==0 "
+            "and stat.S_IMODE(info.st_mode)==0o700"
+        )
+        _run_root_command(
+            sandbox,
+            "python3 -c " + shlex.quote(script),
+            purpose="create or verify root-only private runtime directory",
+        )
 
     def _sandbox(self, sandbox_id: str) -> Any:
         if sandbox_id in self._sandboxes:
@@ -695,6 +710,7 @@ class AcaSandboxSdkClient:
         if not callable(read_file):
             raise AcaSandboxError("ACA SDK must expose read_file for build artifact collection")
         self._assert_unprivileged_execution_available(sandbox)
+        self._ensure_private_runtime_directory(sandbox)
         script = _manifest_script()
         script_encoded = base64.b64encode(script.encode("utf-8")).decode("ascii")
         payload = base64.b64encode(json.dumps({
@@ -737,7 +753,7 @@ class AcaSandboxSdkClient:
             or any(char not in "0123456789abcdef" for char in metadata["manifest_digest"])
         ):
             raise AcaSandboxError("sandbox build-output collector metadata is invalid")
-        archive = read_file("/tmp/software-factory-build-output.tar.gz")
+        archive = read_file("/run/sf-private/software-factory-build-output.tar.gz")
         if not isinstance(archive, bytes) or len(archive) != metadata["archive_size_bytes"]:
             raise AcaSandboxError("sandbox build-output archive size does not match its metadata")
         return BuildArtifactTransferResult(
@@ -820,7 +836,13 @@ class AcaSandboxSdkClient:
             raise ValueError("workspace tool write payload exceeds 1 MiB")
         sandbox = self._sandbox(sandbox_id)
         self._assert_unprivileged_execution_available(sandbox)
-        temp_path = f"/tmp/.sf-tool-write-{uuid.uuid4().hex}"
+        self._ensure_private_runtime_directory(sandbox)
+        temp_path = "/run/sf-private/tool-write-payload"
+        _run_root_command(
+            sandbox,
+            "rm -f -- /run/sf-private/tool-write-payload",
+            purpose="remove stale private tool-write payload",
+        )
         write_file = getattr(sandbox, "write_file", None)
         if not callable(write_file):
             raise AcaSandboxError("ACA SDK does not expose write_file")
@@ -830,7 +852,6 @@ class AcaSandboxSdkClient:
             metadata = self._run_file_helper(sandbox, {
                 "operation": "write",
                 "path": resource,
-                "temp_path": temp_path,
                 "sha256": digest,
                 "max_bytes": _MAX_TOOL_WRITE_BYTES,
                 "owner_uid": 65534,
