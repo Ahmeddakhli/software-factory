@@ -26,7 +26,7 @@ _BLOCKED_NAMES = {
 }
 _BLOCKED_SUFFIXES = {
     ".pem", ".key", ".p12", ".pfx", ".keystore", ".jks", ".tfstate",
-    ".secret", ".env", ".sqlite", ".sqlite3", ".db",
+    ".secret", ".env", ".sqlite", ".sqlite3", ".db", ".log",
 }
 _REQUIRED_KEYS = {
     "schema_version",
