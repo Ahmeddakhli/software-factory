@@ -883,11 +883,7 @@ _MIGRATIONS = {
 
 
     19: """
-    DROP TRIGGER principal_assertion_consumptions_no_update;
-    DROP TRIGGER principal_assertion_consumptions_no_delete;
-    DROP INDEX idx_principal_assertion_consumptions_subject;
-    ALTER TABLE principal_assertion_consumptions RENAME TO principal_assertion_consumptions_v18;
-    CREATE TABLE principal_assertion_consumptions (
+    CREATE TABLE principal_assertion_consumptions_v19 (
         assertion_id TEXT PRIMARY KEY CHECK (length(assertion_id) BETWEEN 1 AND 256),
         issuer TEXT NOT NULL CHECK (length(issuer) BETWEEN 1 AND 256),
         subject_id TEXT NOT NULL CHECK (length(subject_id) BETWEEN 1 AND 256),
@@ -908,9 +904,10 @@ _MIGRATIONS = {
         operation_id TEXT NOT NULL CHECK (length(operation_id) BETWEEN 1 AND 256),
         consumed_at TEXT NOT NULL
     );
-    INSERT INTO principal_assertion_consumptions
-    SELECT * FROM principal_assertion_consumptions_v18;
-    DROP TABLE principal_assertion_consumptions_v18;
+    INSERT INTO principal_assertion_consumptions_v19
+    SELECT * FROM principal_assertion_consumptions;
+    DROP TABLE principal_assertion_consumptions;
+    ALTER TABLE principal_assertion_consumptions_v19 RENAME TO principal_assertion_consumptions;
     CREATE INDEX idx_principal_assertion_consumptions_subject
         ON principal_assertion_consumptions(subject_id, consumed_at);
     CREATE TRIGGER principal_assertion_consumptions_no_update
