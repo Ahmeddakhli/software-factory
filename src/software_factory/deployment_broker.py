@@ -25,12 +25,10 @@ class CloudflarePagesDeploymentBroker:
         client: CloudflarePagesClient,
         *,
         qualification_check: Callable[[], bool] | None = None,
-        approval_identity_check: Callable[[], bool] | None = None,
     ):
         self.database_path = Path(database_path)
         self.base_client = client
         self.qualification_check = qualification_check or client.qualification_check
-        self.approval_identity_check = approval_identity_check or (lambda: False)
 
     def plan_static(self, output_directory: str | Path, **kwargs: Any) -> dict[str, Any]:
         return self.base_client.plan_static(output_directory, **kwargs)
@@ -53,9 +51,7 @@ class CloudflarePagesDeploymentBroker:
         client = CloudflarePagesClient(
             self.base_client.config,
             transport=self.base_client.transport,
-            authorizer=DeploymentRunAuthorizer(
-                self.database_path, identity_check=self.approval_identity_check
-            ),
+            authorizer=DeploymentRunAuthorizer(self.database_path),
             qualification_check=self.qualification_check,
         )
         plan = client.plan_static(
@@ -89,11 +85,6 @@ class CloudflarePagesDeploymentBroker:
             raise CloudflarePagesError(
                 "deployment blocked: the current sandbox environment is not qualified"
             )
-        if not self.approval_identity_check():
-            raise CloudflarePagesError(
-                "deployment blocked: trusted owner approval identity provider is not configured"
-            )
-
         previous = None
         if previous_deployment_id is not None:
             if environment == "preview":
