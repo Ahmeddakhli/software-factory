@@ -7,7 +7,7 @@ def test_aca_worker_image_has_nonroot_supervisor_and_capability_scoped_project_d
     assert "FROM python:3.12-slim-bookworm@sha256:" in dockerfile
     assert "COPY src/software_factory /usr/local/lib/python3.12/site-packages/software_factory" in dockerfile
     assert "pip install" not in dockerfile
-    assert "USER 10001" in dockerfile
+    assert "USER sfsupervisor" in dockerfile
     assert "USER root" not in dockerfile
     assert "groupadd --gid 10001 sfsupervisor" in dockerfile
     assert "groupadd --gid 10002 sfproject" in dockerfile
