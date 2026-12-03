@@ -807,6 +807,8 @@ finally:
             or len(command.encode("utf-8")) > 8192
         ):
             raise ValueError("trusted sandbox command exceeds its immutable argument limit")
+        if type(timeout_seconds) is not int or not 1 <= timeout_seconds <= self.spec.max_runtime_seconds:
+            raise ValueError("runtime timeout exceeds the immutable sandbox limit")
         effective_timeout = min(timeout_seconds, max(1, self.spec.max_runtime_seconds - 5))
         effective_cpu = cpu_seconds if cpu_seconds is not None else self.spec.max_runtime_seconds
         argv = ["/bin/bash", "-lc", command]
