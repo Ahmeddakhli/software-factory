@@ -1,0 +1,209 @@
+from __future__ import annotations
+
+import hashlib
+import json
+from types import SimpleNamespace
+
+import pytest
+
+from software_factory.aca_sandbox_runtime import AcaSandboxError, AcaSandboxSpec
+from software_factory.aca_sandbox_sdk_client import AcaSandboxSdkClient
+from software_factory.artifacts import ArtifactStore
+from software_factory.workspace import WorkspaceSnapshotBuilder
+
+
+DIGEST = "sha256:" + "a" * 64
+RESOURCE_ID = "/subscriptions/sub/resourceGroups/rg/providers/Microsoft.App/sandboxGroups/grp/diskImages/worker"
+REPOSITORY = "Ahmeddakhli/TransitX"
+REVISION = "b" * 40
+
+
+class FakeSandbox:
+    def __init__(self, sandbox_id="sandbox-1", *, policy=None):
+        self.id = sandbox_id
+        self.status = SimpleNamespace(state="Running")
+        self.policy = policy or {
+            "http": {"default_action": "Allow", "traffic_inspection": "None", "rules": [{"host": "*"}]},
+            "tds": {"default_action": "Allow", "rules": [{"port": 1433}]},
+            "transport_rules": {"default_action": "Allow", "rules": [{"port": 443}]},
+        }
+        self.files = {}
+        self.directories = set()
+        self.commands = []
+        self.build_archive = b""
+        self.deleted = False
+
+    def get_egress_policy(self):
+        return self.policy
+
+    def set_egress_policy(self, policy):
+        self.policy = policy
+
+    def mkdir(self, path):
+        self.directories.add(path)
+
+    def write_file(self, path, content):
+        self.files[path] = content
+
+    def read_file(self, path):
+        assert path == "/tmp/software-factory-build-output.tar.gz"
+        return self.build_archive
+
+    def exec(self, command):
+        self.commands.append(command)
+        if "software-factory-build-output.tar.gz" in command:
+            return SimpleNamespace(
+                exit_code=0,
+                stdout=json.dumps({
+                    "manifest_digest": "c" * 64,
+                    "file_count": 1,
+                    "archive_size_bytes": len(self.build_archive),
+                }),
+                stderr="",
+            )
+        return SimpleNamespace(exit_code=0, stdout="command-output", stderr="")
+
+    def delete(self):
+        self.deleted = True
+
+
+class FakeGroupClient:
+    def __init__(self, sandbox):
+        self.sandbox = sandbox
+        self.create_kwargs = None
+
+    def get_disk_image(self, disk_id):
+        assert disk_id == RESOURCE_ID
+        return SimpleNamespace(
+            status=SimpleNamespace(state="Ready"),
+            image=SimpleNamespace(base=f"ghcr.io/example/factory@{DIGEST}"),
+        )
+
+    def begin_create_sandbox(self, **kwargs):
+        self.create_kwargs = kwargs
+        return SimpleNamespace(result=lambda timeout: self.sandbox)
+
+    def get_sandbox_client(self, sandbox_id):
+        assert sandbox_id == self.sandbox.id
+        return self.sandbox
+
+    def list_sandboxes(self):
+        return [] if self.sandbox.deleted else [self.sandbox]
+
+
+def _spec():
+    return AcaSandboxSpec(
+        region="uaenorth",
+        disk_image_id=RESOURCE_ID,
+        image_digest=DIGEST,
+        cpu_millicores=1000,
+        memory_mib=2048,
+        max_runtime_seconds=120,
+    )
+
+
+def _workspace(tmp_path):
+    root = tmp_path / "source"
+    root.mkdir()
+    (root / "app.php").write_text("<?php echo 'not executed';", encoding="utf-8")
+    store = ArtifactStore(tmp_path / "artifacts")
+    snapshot = WorkspaceSnapshotBuilder(store, allowed_root=tmp_path).build(
+        root,
+        source_revision=REVISION,
+        source_repository=REPOSITORY,
+    )
+    return store.get_bytes(snapshot.artifact_digest), snapshot.to_dispatch_descriptor()
+
+
+def test_sdk_client_verifies_digest_pinned_ready_image():
+    sandbox = FakeSandbox()
+    client = AcaSandboxSdkClient(FakeGroupClient(sandbox), spec=_spec())
+    assert client.verify_disk_image(RESOURCE_ID, "a" * 64) is True
+    assert client.verify_disk_image(RESOURCE_ID, "d" * 64) is False
+
+
+def test_sdk_client_creates_sandbox_and_applies_all_deny_egress_sections():
+    sandbox = FakeSandbox()
+    group = FakeGroupClient(sandbox)
+    client = AcaSandboxSdkClient(group, spec=_spec())
+
+    sandbox_id = client.create_sandbox(_spec().create_request)
+
+    assert sandbox_id == "sandbox-1"
+    assert group.create_kwargs["disk_id"] == RESOURCE_ID
+    assert group.create_kwargs["ports"] == []
+    assert group.create_kwargs["auto_suspend_seconds"] is None
+    assert client.get_sandbox_state(sandbox_id) == "Running"
+    assert client.get_effective_egress_policy(sandbox_id) == _spec().expected_egress_policy
+
+
+def test_sdk_client_cleans_up_if_complete_egress_policy_cannot_be_applied():
+    sandbox = FakeSandbox(policy={"http": {}, "tds": {}})
+    group = FakeGroupClient(sandbox)
+    client = AcaSandboxSdkClient(group, spec=_spec())
+
+    with pytest.raises(AcaSandboxError, match="complete HTTP/TDS/transport"):
+        client.create_sandbox(_spec().create_request)
+
+    assert sandbox.deleted is True
+    assert group.list_sandboxes() == []
+
+
+def test_sdk_client_transfers_only_verified_workspace_files_without_execution(tmp_path):
+    archive, descriptor = _workspace(tmp_path)
+    sandbox = FakeSandbox()
+    client = AcaSandboxSdkClient(FakeGroupClient(sandbox), spec=_spec())
+    client._sandboxes[sandbox.id] = sandbox
+
+    result = client.transfer_workspace(sandbox.id, archive, descriptor)
+
+    assert result.archive_digest == descriptor["artifact_digest"]
+    assert result.manifest_digest == descriptor["manifest_digest"]
+    assert result.file_count == descriptor["file_count"]
+    assert sandbox.files["/workspace/app.php"] == b"<?php echo 'not executed';"
+    assert sandbox.commands == []
+
+
+def test_sdk_client_executes_only_inside_sandbox_with_bounded_timeout():
+    sandbox = FakeSandbox()
+    client = AcaSandboxSdkClient(FakeGroupClient(sandbox), spec=_spec())
+    client._sandboxes[sandbox.id] = sandbox
+
+    result = client.execute(sandbox.id, "phpunit --testsuite Unit", timeout_seconds=60)
+
+    assert result.exit_code == 0
+    assert result.stdout == "command-output"
+    assert sandbox.commands[0].startswith("timeout --signal=TERM --kill-after=5s 60s /bin/bash -lc ")
+    with pytest.raises(ValueError, match="immutable sandbox limit"):
+        client.execute(sandbox.id, "echo unsafe", timeout_seconds=121)
+
+
+def test_sdk_client_collects_build_output_with_source_provenance(tmp_path):
+    build = tmp_path / "build"
+    build.mkdir()
+    (build / "index.html").write_text("<h1>Preview</h1>", encoding="utf-8")
+    store = ArtifactStore(tmp_path / "build-artifacts")
+    snapshot = WorkspaceSnapshotBuilder(store, allowed_root=tmp_path).build(
+        build,
+        source_revision=REVISION,
+        source_repository=REPOSITORY,
+    )
+    archive = store.get_bytes(snapshot.artifact_digest)
+    sandbox = FakeSandbox()
+    sandbox.build_archive = archive
+    group = FakeGroupClient(sandbox)
+    client = AcaSandboxSdkClient(group, spec=_spec())
+    client._sandboxes[sandbox.id] = sandbox
+
+    result = client.collect_build_output(
+        sandbox.id,
+        "dist",
+        source_repository=REPOSITORY,
+        source_revision=REVISION,
+    )
+
+    assert result.archive_bytes == archive
+    assert result.file_count == snapshot.file_count
+    assert result.source_repository == REPOSITORY
+    assert result.source_revision == REVISION
+    assert "base64.b64decode" in sandbox.commands[0]
