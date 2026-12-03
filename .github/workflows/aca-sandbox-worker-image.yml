@@ -1,0 +1,48 @@
+name: ACA Sandbox Worker Image
+
+on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "deploy/aca-sandbox/worker/**"
+      - "requirements/worker-build.lock"
+      - "pyproject.toml"
+      - "src/software_factory/**"
+      - ".github/workflows/aca-sandbox-worker-image.yml"
+  push:
+    branches:
+      - main
+    paths:
+      - "deploy/aca-sandbox/worker/**"
+      - "requirements/worker-build.lock"
+      - "pyproject.toml"
+      - "src/software_factory/**"
+      - ".github/workflows/aca-sandbox-worker-image.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build the pinned worker image without publishing it
+        run: docker build --pull --tag software-factory-aca-worker:test --file deploy/aca-sandbox/worker/Dockerfile .
+      - name: Verify the built image invariants
+        run: |
+          docker run --rm --entrypoint /bin/bash software-factory-aca-worker:test -euo pipefail -c '
+            test "$(id -u)" = "0"
+            test "$(id -u nobody)" = "65534"
+            test "$(id -g nobody)" = "65534"
+            for tool in su prlimit timeout pkill setpriv php composer node npm git; do
+              command -v "$tool" >/dev/null
+            done
+            ! command -v sudo >/dev/null 2>&1
+            test -z "$(find / -xdev -type f -perm /6000 -print -quit)"
+            python3 -I -c "import software_factory.workspace_extract, software_factory.workspace, software_factory.artifacts"
+          '
