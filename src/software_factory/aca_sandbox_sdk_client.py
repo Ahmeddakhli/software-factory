@@ -113,7 +113,7 @@ def _sandbox_identifier(sandbox: Any) -> str | None:
     return value if isinstance(value, str) and value else None
 
 
-def _run_root_command(sandbox: Any, command: str, *, purpose: str) -> None:
+def _run_supervisor_command(sandbox: Any, command: str, *, purpose: str) -> None:
     result = sandbox.exec(command)
     exit_code = _get(result, "exit_code", default=_get(result, "returncode", default=None))
     if type(exit_code) is not int or exit_code != 0:
@@ -297,7 +297,7 @@ print(json.dumps({
 
 
 def _workspace_file_script() -> str:
-    """Fixed root helper using descriptor-relative no-follow file operations."""
+    """Fixed supervisor helper using descriptor-relative no-follow file operations."""
     return r'''
 import base64, hashlib, json, os, stat, sys
 
@@ -339,9 +339,10 @@ try:
         except FileNotFoundError:
             if operation != "write":
                 raise
-            os.mkdir(component, 0o755, dir_fd=parent_fd)
+            os.mkdir(component, 0o2770, dir_fd=parent_fd)
             next_fd = os.open(component, flags, dir_fd=parent_fd)
-            os.fchown(next_fd, int(args.get("owner_uid", 65534)), int(args.get("owner_gid", 65534)))
+            os.fchown(next_fd, int(args.get("owner_uid", 10001)), int(args.get("owner_gid", 10002)))
+            os.fchmod(next_fd, 0o2770)
         info = os.fstat(next_fd)
         if not stat.S_ISDIR(info.st_mode):
             raise SystemExit("workspace parent is not a directory")
@@ -392,7 +393,7 @@ try:
             source_info = os.fstat(source_fd)
             if (not stat.S_ISREG(source_info.st_mode) or source_info.st_nlink != 1
                     or source_info.st_size > limit
-                    or source_info.st_uid != int(args.get("temp_owner_uid", 0))):
+                    or source_info.st_uid != int(args.get("temp_owner_uid", 10001))):
                 raise SystemExit("write payload is not a bounded regular file")
             chunks = []
             remaining = limit + 1
@@ -410,15 +411,17 @@ try:
         digest = hashlib.sha256(data).hexdigest()
         if digest != expected_digest:
             raise SystemExit("write payload digest mismatch")
+        created = False
         try:
             target_fd = os.open(name, os.O_WRONLY | getattr(os, "O_NOFOLLOW", 0), dir_fd=parent_fd)
         except FileNotFoundError:
             target_fd = os.open(
                 name,
                 os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0),
-                0o644,
+                0o660,
                 dir_fd=parent_fd,
             )
+            created = True
         try:
             target_info = os.fstat(target_fd)
             if not stat.S_ISREG(target_info.st_mode) or target_info.st_nlink != 1:
@@ -428,8 +431,14 @@ try:
             while view:
                 written = os.write(target_fd, view)
                 view = view[written:]
-            os.fchown(target_fd, int(args.get("owner_uid", 65534)), int(args.get("owner_gid", 65534)))
-            os.fchmod(target_fd, 0o644)
+            owner_uid = int(args.get("owner_uid", 10001))
+            owner_gid = int(args.get("owner_gid", 10002))
+            if created:
+                os.fchown(target_fd, owner_uid, owner_gid)
+                os.fchmod(target_fd, 0o660)
+            elif target_info.st_uid != owner_uid and (
+                    target_info.st_gid != owner_gid or not target_info.st_mode & 0o020):
+                raise SystemExit("existing workspace file is not writable by the trusted shared group")
             os.fsync(target_fd)
         finally:
             os.close(target_fd)
@@ -477,6 +486,7 @@ environment = {
     "LOGNAME": "nobody",
     "LANG": "C.UTF-8",
 }
+os.umask(0o007)
 stdout_chunks = []
 stderr_chunks = []
 total = 0
@@ -599,20 +609,28 @@ class AcaSandboxSdkClient:
 
     @staticmethod
     def _assert_unprivileged_execution_available(sandbox: Any) -> None:
-        result = sandbox.exec(
-            "id -u; id -u nobody; id -g nobody; command -v su; command -v prlimit; command -v timeout; command -v pkill"
+        command = (
+            'test "$(id -u)" = "10001" && test "$(id -g)" = "10001" && '
+            'id -G | tr " " "\\n" | grep -qx "10002" && '
+            'test "$(id -u nobody)" = "65534" && '
+            'test "$(getent group sfproject | cut -d: -f3)" = "10002" && '
+            "test -x /opt/software-factory/supervisor/setpriv && "
+            "test -x /opt/software-factory/supervisor/pkill && "
+            "test -x /opt/software-factory/supervisor/chown && "
+            "getcap /opt/software-factory/supervisor/setpriv | grep -q cap_setuid && "
+            "getcap /opt/software-factory/supervisor/setpriv | grep -q cap_setgid && "
+            "getcap /opt/software-factory/supervisor/pkill | grep -q cap_kill && "
+            "getcap /opt/software-factory/supervisor/chown | grep -q cap_chown && "
+            "command -v prlimit >/dev/null && command -v timeout >/dev/null && "
+            "printf worker-ready"
         )
+        result = sandbox.exec(command)
         stdout = _get(result, "stdout", default="")
         exit_code = _get(result, "exit_code", default=_get(result, "returncode", default=None))
-        lines = stdout.splitlines() if isinstance(stdout, str) else []
-        if (
-            type(exit_code) is not int or exit_code != 0 or len(lines) < 7
-            or lines[0].strip() != "0"
-            or lines[1].strip() != "65534"
-            or lines[2].strip() != "65534"
-            or any(not lines[index].strip().startswith("/") for index in (3, 4, 5, 6))
-        ):
-            raise AcaSandboxError("sandbox must provide a root supervisor and a verified unprivileged nobody account")
+        if type(exit_code) is not int or exit_code != 0 or stdout != "worker-ready":
+            raise AcaSandboxError(
+                "sandbox must provide the non-root supervisor and isolated, capability-scoped helper binaries"
+            )
 
     @staticmethod
     def _ensure_private_runtime_directory(sandbox: Any) -> None:
@@ -626,8 +644,8 @@ flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 
 descriptor = os.open(path, flags)
 try:
     info = os.fstat(descriptor)
-    if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0:
-        raise SystemExit("private runtime path is not a root-owned directory")
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid():
+        raise SystemExit("private runtime path is not supervisor-owned")
     os.fchmod(descriptor, 0o700)
     info = os.fstat(descriptor)
     if stat.S_IMODE(info.st_mode) != 0o700:
@@ -635,7 +653,7 @@ try:
 finally:
     os.close(descriptor)
 """
-        _run_root_command(
+        _run_supervisor_command(
             sandbox,
             "python3 -c " + shlex.quote(script),
             purpose="create or verify root-only private runtime directory",
@@ -756,33 +774,46 @@ finally:
                 if not item.is_file():
                     raise AcaSandboxError("verified workspace contains a non-regular entry")
                 for parent in remote.parents:
-                    if parent.as_posix() != "/workspace":
+                    if parent.as_posix() not in ("/", "/workspace"):
                         directories.add(parent.as_posix())
                 files.append((remote.as_posix(), item, item.stat().st_mode & 0o111))
             ordered_directories = sorted(directories, key=lambda value: (value.count("/"), value))
             for offset in range(0, len(ordered_directories), 100):
                 batch = ordered_directories[offset:offset + 100]
-                _run_root_command(
+                _run_supervisor_command(
                     sandbox,
                     "mkdir -p -- " + " ".join(shlex.quote(value) for value in batch),
                     purpose="create workspace directories",
                 )
             for remote_path, local_path, _executable in files:
                 write_file(remote_path, local_path.read_bytes())
-            _run_root_command(
+            _run_supervisor_command(
                 sandbox,
-                "mkdir -p -- /tmp/sf-nobody-home && "
-                "chown 65534:65534 /tmp/sf-nobody-home && "
-                "chown -R 65534:65534 /workspace",
-                purpose="assign workspace to the unprivileged worker",
+                "/opt/software-factory/supervisor/chown -R 10001:10002 /workspace",
+                purpose="assign workspace to the non-root supervisor and shared project group",
             )
+            for offset in range(0, len(ordered_directories), 100):
+                batch = ordered_directories[offset:offset + 100]
+                _run_supervisor_command(
+                    sandbox,
+                    "chmod 2770 -- " + " ".join(shlex.quote(value) for value in batch),
+                    purpose="set supervisor/project shared workspace directory permissions",
+                )
+            regular_paths = [path for path, _local, mode in files if not mode]
+            for offset in range(0, len(regular_paths), 100):
+                batch = regular_paths[offset:offset + 100]
+                _run_supervisor_command(
+                    sandbox,
+                    "chmod 0660 -- " + " ".join(shlex.quote(value) for value in batch),
+                    purpose="set supervisor/project shared workspace file permissions",
+                )
             executable_paths = [path for path, _local, mode in files if mode]
             for offset in range(0, len(executable_paths), 100):
                 batch = executable_paths[offset:offset + 100]
-                _run_root_command(
+                _run_supervisor_command(
                     sandbox,
-                    "chmod 0755 -- " + " ".join(shlex.quote(value) for value in batch),
-                    purpose="preserve executable workspace file modes",
+                    "chmod 0770 -- " + " ".join(shlex.quote(value) for value in batch),
+                    purpose="preserve executable workspace file modes with shared write access",
                 )
         return WorkspaceTransferResult(
             archive_digest=digest,
@@ -862,13 +893,22 @@ finally:
             + shlex.quote(payload)
             + " SF_ARGV_RUNNER_V1"
         )
-        worker_command = f"su -s /bin/bash nobody -c {shlex.quote(launcher)}"
-        worker_command = f"prlimit --cpu={cpu_seconds}:{cpu_seconds} -- {worker_command}"
+        worker_command = (
+            "/opt/software-factory/supervisor/setpriv --reuid=65534 --regid=10002 --clear-groups --no-new-privs -- "
+            "env -i HOME=/tmp/sf-nobody-home USER=nobody LOGNAME=nobody "
+            "PATH=/usr/local/bin:/usr/bin:/bin "
+            + launcher
+        )
+        worker_command = (
+            f"prlimit --cpu={cpu_seconds}:{cpu_seconds} "
+            "--nproc=256:256 --nofile=512:512 --fsize=209715200:209715200 -- "
+            f"{worker_command}"
+        )
         wrapped = f"timeout --signal=TERM --kill-after=5s {timeout_seconds + 5}s {worker_command}"
         result = sandbox.exec(wrapped)
-        _run_root_command(
+        _run_supervisor_command(
             sandbox,
-            "pkill -TERM -u nobody || true; sleep 0.2; pkill -KILL -u nobody || true",
+            "/opt/software-factory/supervisor/pkill -TERM -u 65534 || true; sleep 0.2; /opt/software-factory/supervisor/pkill -KILL -u 65534 || true",
             purpose="terminate any leftover unprivileged project processes",
         )
         exit_code = _get(result, "exit_code", default=_get(result, "returncode", default=None))
@@ -1051,7 +1091,7 @@ finally:
         self._assert_unprivileged_execution_available(sandbox)
         self._ensure_private_runtime_directory(sandbox)
         temp_path = "/run/sf-private/tool-write-payload"
-        _run_root_command(
+        _run_supervisor_command(
             sandbox,
             "rm -f -- /run/sf-private/tool-write-payload",
             purpose="remove stale private tool-write payload",
@@ -1060,6 +1100,12 @@ finally:
         if not callable(write_file):
             raise AcaSandboxError("ACA SDK does not expose write_file")
         write_file(temp_path, payload)
+        _run_supervisor_command(
+            sandbox,
+            "/opt/software-factory/supervisor/chown 10001:10001 /run/sf-private/tool-write-payload && "
+            "chmod 0600 -- /run/sf-private/tool-write-payload",
+            purpose="secure the temporary tool-write payload for the supervisor",
+        )
         digest = hashlib.sha256(payload).hexdigest()
         try:
             metadata = self._run_file_helper(sandbox, {
@@ -1067,13 +1113,13 @@ finally:
                 "path": resource,
                 "sha256": digest,
                 "max_bytes": _MAX_TOOL_WRITE_BYTES,
-                "owner_uid": 65534,
-                "owner_gid": 65534,
-                "temp_owner_uid": 0,
+                "owner_uid": 10001,
+                "owner_gid": 10002,
+                "temp_owner_uid": 10001,
             })
         except Exception:
             try:
-                _run_root_command(sandbox, "rm -f -- " + shlex.quote(temp_path), purpose="remove temporary tool write")
+                _run_supervisor_command(sandbox, "rm -f -- " + shlex.quote(temp_path), purpose="remove temporary tool write")
             except Exception:
                 pass
             raise

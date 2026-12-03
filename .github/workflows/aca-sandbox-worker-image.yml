@@ -1,0 +1,38 @@
+name: ACA Sandbox Worker Image
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "deploy/aca-sandbox/worker/**"
+      - "pyproject.toml"
+      - "src/software_factory/**"
+      - ".github/workflows/aca-sandbox-worker-image.yml"
+  push:
+    branches: [main]
+    paths:
+      - "deploy/aca-sandbox/worker/**"
+      - "pyproject.toml"
+      - "src/software_factory/**"
+      - ".github/workflows/aca-sandbox-worker-image.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build the worker image without publishing it
+        run: docker build --pull --tag software-factory-aca-worker:test --file deploy/aca-sandbox/worker/Dockerfile .
+      - name: Validate worker smoke script syntax
+        run: bash -n deploy/aca-sandbox/worker/smoke-test.sh
+      - name: Verify the built image invariants
+        run: |
+          docker run --rm --entrypoint /bin/bash \
+            --volume "$GITHUB_WORKSPACE/deploy/aca-sandbox/worker/smoke-test.sh:/tmp/sf-worker-smoke.sh:ro" \
+            software-factory-aca-worker:test -euo pipefail /tmp/sf-worker-smoke.sh

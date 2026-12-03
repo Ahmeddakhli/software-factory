@@ -57,8 +57,8 @@ class FakeSandbox:
 
     def exec(self, command):
         self.commands.append(command)
-        if command == "id -u; id -u nobody; id -g nobody; command -v su; command -v prlimit; command -v timeout; command -v pkill":
-            return SimpleNamespace(exit_code=0, stdout="0\n65534\n65534\n/usr/bin/su\n/usr/bin/prlimit\n/usr/bin/timeout\n/usr/bin/pkill\n", stderr="")
+        if "printf worker-ready" in command:
+            return SimpleNamespace(exit_code=0, stdout="worker-ready", stderr="")
         if "SF_ARGV_RUNNER_V1" in command:
             return SimpleNamespace(
                 exit_code=0,
@@ -185,11 +185,14 @@ def test_sdk_client_transfers_only_verified_workspace_files_without_execution(tm
     assert result.file_count == descriptor["file_count"]
     assert sandbox.files["/workspace/app.php"] == b"<?php echo 'not executed';"
     assert sandbox.files["/workspace/build.sh"] == b"#!/bin/sh\necho build\n"
-    assert sandbox.commands[0] == "id -u; id -u nobody; id -g nobody; command -v su; command -v prlimit; command -v timeout; command -v pkill"
+    assert 'test "$(id -u)" = "10001"' in sandbox.commands[0]
+    assert "getcap /opt/software-factory/supervisor/setpriv" in sandbox.commands[0]
     assert "/run/sf-private" in sandbox.commands[1]
-    assert sandbox.commands[2] == "mkdir -p -- / /workspace /workspace/__software_factory__"
-    assert sandbox.commands[3] == "mkdir -p -- /tmp/sf-nobody-home && chown 65534:65534 /tmp/sf-nobody-home && chown -R 65534:65534 /workspace"
-    assert sandbox.commands[4] == "chmod 0755 -- /workspace/build.sh"
+    assert sandbox.commands[2] == "mkdir -p -- /workspace /workspace/__software_factory__"
+    assert sandbox.commands[3] == "/opt/software-factory/supervisor/chown -R 10001:10002 /workspace"
+    assert sandbox.commands[4] == "chmod 2770 -- /workspace /workspace/__software_factory__"
+    assert sandbox.commands[5] == "chmod 0660 -- /workspace/__software_factory__/manifest.json /workspace/app.php"
+    assert sandbox.commands[6] == "chmod 0770 -- /workspace/build.sh"
 
 
 def test_sdk_client_executes_only_inside_sandbox_with_bounded_timeout():
@@ -201,9 +204,16 @@ def test_sdk_client_executes_only_inside_sandbox_with_bounded_timeout():
 
     assert result.exit_code == 0
     assert result.stdout == "argv-ok"
-    assert sandbox.commands[0] == "id -u; id -u nobody; id -g nobody; command -v su; command -v prlimit; command -v timeout; command -v pkill"
+    assert 'test "$(id -u)" = "10001"' in sandbox.commands[0]
+    assert "getcap /opt/software-factory/supervisor/setpriv" in sandbox.commands[0]
     assert "SF_ARGV_RUNNER_V1" in sandbox.commands[1]
     assert "prlimit --cpu=30:30" in sandbox.commands[1]
+    assert "--nproc=256:256" in sandbox.commands[1]
+    assert "--nofile=512:512" in sandbox.commands[1]
+    assert "--fsize=209715200:209715200" in sandbox.commands[1]
+    assert "/opt/software-factory/supervisor/setpriv --reuid=65534 --regid=10002 --clear-groups --no-new-privs --" in sandbox.commands[1]
+    assert "env -i HOME=/tmp/sf-nobody-home USER=nobody LOGNAME=nobody" in sandbox.commands[1]
+    assert "su -s /bin/bash nobody" not in sandbox.commands[1]
     with pytest.raises(ValueError, match="immutable sandbox limit"):
         client.execute(sandbox.sandbox_id, "echo unsafe", timeout_seconds=121)
 
@@ -236,7 +246,8 @@ def test_sdk_client_collects_build_output_with_source_provenance(tmp_path):
     assert result.file_count == snapshot.file_count
     assert result.source_repository == REPOSITORY
     assert result.source_revision == REVISION
-    assert sandbox.commands[0] == "id -u; id -u nobody; id -g nobody; command -v su; command -v prlimit; command -v timeout; command -v pkill"
+    assert 'test "$(id -u)" = "10001"' in sandbox.commands[0]
+    assert "getcap /opt/software-factory/supervisor/setpriv" in sandbox.commands[0]
     assert "base64.b64decode" in sandbox.commands[2]
     assert "timeout --signal=TERM" in sandbox.commands[2]
     assert "su -s /bin/bash nobody" not in sandbox.commands[2]
