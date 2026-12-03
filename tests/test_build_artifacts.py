@@ -5,7 +5,11 @@ import json
 import pytest
 
 from software_factory.artifacts import ArtifactStore
-from software_factory.build_artifacts import BuildArtifactError, materialize_static_build_artifact
+from software_factory.build_artifacts import (
+    BuildArtifactError,
+    materialize_static_build_artifact,
+    validate_static_build_tree,
+)
 from software_factory.cli import main
 from software_factory.workspace import WorkspaceSnapshotBuilder
 
@@ -109,6 +113,19 @@ def test_materialize_static_build_artifact_never_overwrites_existing_directory(t
         materialize_static_build_artifact(store, descriptor_digest, destination)
 
     assert (destination / "keep.txt").read_text(encoding="utf-8") == "keep"
+
+
+@pytest.mark.parametrize("sensitive_path", [".env", ".env.production", "secrets/token.json", ".aws/credentials", "private.key"])
+def test_static_build_tree_rejects_sensitive_files(tmp_path, sensitive_path):
+    root = tmp_path / "dist"
+    root.mkdir()
+    (root / "index.html").write_text("<html>safe</html>", encoding="utf-8")
+    target = root / sensitive_path
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text("must not leave the sandbox", encoding="utf-8")
+
+    with pytest.raises(BuildArtifactError, match="protected"):
+        validate_static_build_tree(root)
 
 
 def test_artifact_materialize_build_cli_command(tmp_path, monkeypatch, capsys):
