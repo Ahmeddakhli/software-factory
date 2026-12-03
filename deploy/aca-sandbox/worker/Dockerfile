@@ -79,7 +79,7 @@ RUN groupadd --gid 10001 sfsupervisor \
     && setpriv --reuid=10001 --regid=10001 --groups=10001,10002 -- /opt/software-factory/supervisor/setpriv --reuid=65534 --regid=10002 --clear-groups --no-new-privs -- env -i HOME=/tmp/sf-nobody-home USER=nobody LOGNAME=nobody PATH=/usr/local/bin:/usr/bin:/bin /usr/local/bin/python3 -I -c "import os; s=open('/proc/self/status').read().splitlines(); n=next(x.split()[1] for x in s if x.startswith('NoNewPrivs:')); c={x.split()[0]:int(x.split()[1],16) for x in s if x.startswith(('CapEff:','CapPrm:'))}; assert os.geteuid()==65534 and os.getegid()==10002 and n=='1' and c.get('CapEff:')==0 and c.get('CapPrm:')==0" \
     && setpriv --reuid=10001 --regid=10001 --groups=10001,10002 -- /opt/software-factory/supervisor/setpriv --reuid=65534 --regid=10002 --clear-groups --no-new-privs -- env -i HOME=/tmp/sf-nobody-home USER=nobody LOGNAME=nobody PATH=/usr/local/bin:/usr/bin:/bin /bin/bash -c 'test ! -x /opt/software-factory/supervisor/setpriv && test ! -x /opt/software-factory/supervisor/pkill && test ! -x /opt/software-factory/supervisor/chown'
 
-USER 10001:10001
+USER 10001
 ENV HOME=/home/sfsupervisor
 WORKDIR /workspace
 CMD ["python3", "-c", "import time; time.sleep(600)"]
