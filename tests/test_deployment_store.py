@@ -329,3 +329,21 @@ def test_database_trigger_rejects_direct_staging_insert_without_healthy_preview(
             )
     finally:
         connection.close()
+
+
+
+def test_deployment_run_authorizer_requires_trusted_identity_by_default(tmp_path):
+    database, work_item_id = _fixture(tmp_path)
+    run, approval_id, digest, scope = _prepare(database, work_item_id, "preview")
+    # The run already exists; a default authorizer must still not be usable as
+    # an identity provider for any new deployment operation.
+    second_approval, second_digest, second_scope = _approval(database, work_item_id, "preview", artifact="c" * 64)
+    authorizer = DeploymentRunAuthorizer(database)
+    with pytest.raises(DeploymentLedgerError, match="trusted owner approval identity provider"):
+        authorizer.consume(
+            approval_id=second_approval,
+            action="deploy.preview",
+            subject_digest=second_digest,
+            scope=second_scope,
+        )
+    assert service.list_approvals(database, work_item_id=work_item_id)[0]["status"] in {"Approved", "Consumed"}
