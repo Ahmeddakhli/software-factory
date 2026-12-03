@@ -21,10 +21,11 @@ change their ownership, and collect build output. It does not run project
 commands as root.
 
 The ACA SDK adapter checks for the root supervisor and the `nobody` account.
-Before a project argv is launched it switches to UID/GID 65534, then invokes
-`setpriv --no-new-privs` with inheritable and ambient capabilities cleared.
-The test/build step verifies that the project process has effective and
-permitted capability sets equal to zero and `NoNewPrivs=1`.
+Before a project argv is launched, the root supervisor uses `setpriv`
+to switch to UID/GID 65534, clear supplementary groups, and set
+`no_new_privs`. The image also removes all SUID/SGID bits. The build step
+verifies that the project process has effective and permitted capability sets
+equal to zero and `NoNewPrivs=1`.
 
 The image strips all set-user-ID and set-group-ID bits, does not install
 `sudo`, exposes no inbound port, and includes only the bounded process
