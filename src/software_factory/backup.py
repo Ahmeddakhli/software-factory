@@ -373,7 +373,7 @@ def restore_backup(
         "restored": True,
         "destination": str(target),
         "database_path": str(target / "database.sqlite3"),
-        "artifact_root": str(target),
+        "artifact_root": str(target / "artifacts"),
         "database_schema_version": schema_version,
         "artifact_count": len(payloads) - 1,
         "active_factory_overwritten": False,
