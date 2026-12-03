@@ -417,19 +417,27 @@ class AcaSandboxSDKClient:
             raise ValueError("unsupported Factory temporary directory prefix")
         script = chr(10).join([
             "import json, os, stat, tempfile",
-            f"path=tempfile.mkdtemp(prefix={prefix!r}, dir='/tmp')",
+            "from pathlib import Path",
+            "home=str(Path.home())",
+            f"path=tempfile.mkdtemp(prefix={prefix!r}, dir=home)",
             "mode=stat.S_IMODE(os.stat(path, follow_symlinks=False).st_mode)",
-            "print(json.dumps({'path': path, 'mode': mode}, sort_keys=True))",
+            "home_mode=stat.S_IMODE(os.stat(home, follow_symlinks=False).st_mode)",
+            "print(json.dumps({'path': path, 'home': home, 'mode': mode, 'home_mode': home_mode}, sort_keys=True))",
         ])
         result = self._python_json(sandbox, script, timeout_seconds=15)
         path = result.get("path")
-        expected_prefix = f"/tmp/{prefix}"
+        home = result.get("home")
         if (
             not isinstance(path, str)
-            or not path.startswith(expected_prefix)
-            or len(path) <= len(expected_prefix)
-            or "/" in path[len(expected_prefix):]
+            or not isinstance(home, str)
+            or not home.startswith("/")
+            or PurePosixPath(home).as_posix() != home
+            or PurePosixPath(path).parent != PurePosixPath(home)
+            or not PurePosixPath(path).name.startswith(prefix)
+            or len(PurePosixPath(path).name) <= len(prefix)
             or result.get("mode") != 0o700
+            or type(result.get("home_mode")) is not int
+            or result["home_mode"] & 0o077
         ):
             raise AcaSandboxError("sandbox failed to create a private temporary directory")
         return path
