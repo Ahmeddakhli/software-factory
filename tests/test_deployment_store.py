@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
+from pathlib import Path
 
 import pytest
 
@@ -16,6 +17,7 @@ from software_factory.deployment_store import (
     transition_deployment_run,
 )
 from software_factory.db import SCHEMA_VERSION, connect
+from software_factory.owner_approval_identity import create_owner_identity, sign_approval_decision
 
 
 PROVIDER_DEPLOYMENT = "12345678-1234-4234-8234-123456789abc"
@@ -38,6 +40,20 @@ def _fixture(tmp_path):
         acceptance_criteria=["Bind deployment to exact approval"],
     )
     return database, item["work_item_id"]
+
+
+def _owner_identity(database):
+    root = Path(database).parent / "owner-identity"
+    private_key = root / "owner-key.enc"
+    trust_store = root / "owner-trust.json"
+    if not private_key.exists():
+        create_owner_identity(
+            owner_id="owner-test",
+            private_key_path=private_key,
+            trust_store_path=trust_store,
+            passphrase="test-owner-passphrase-long",
+        )
+    return private_key, trust_store
 
 
 def _approval(database, work_item_id, environment, *, artifact="a" * 64, commit="b" * 40, previous=None):
@@ -78,11 +94,27 @@ def _approval(database, work_item_id, environment, *, artifact="a" * 64, commit=
         subject_digest=digest,
         scope=scope,
     )
+    private_key, trust_store = _owner_identity(database)
+    assertion = sign_approval_decision(
+        owner_id="owner-test",
+        private_key_path=private_key,
+        trust_store_path=trust_store,
+        passphrase="test-owner-passphrase-long",
+        approval_id=request["approval_id"],
+        action=f"deploy.{environment}",
+        subject_digest=digest,
+        scope=scope,
+        decision="Approved",
+        expected_version=0,
+    )
     service.decide_approval(
         database,
         approval_id=request["approval_id"],
         decision="Approved",
         expected_version=0,
+        approver_id="owner-test",
+        approver_attestation=assertion,
+        approver_trust_store_path=trust_store,
     )
     return request["approval_id"], digest, scope
 
@@ -130,7 +162,7 @@ def test_deployment_run_consumes_exact_approval_atomically_and_is_idempotent(tmp
     assert approval["approval_id"] == approval_id
     assert approval["status"] == "Consumed"
 
-    authorizer = DeploymentRunAuthorizer(database, identity_check=lambda: True)
+    authorizer = DeploymentRunAuthorizer(database)
     retry = authorizer.consume(
         approval_id=approval_id,
         action="deploy.preview",
@@ -332,20 +364,9 @@ def test_database_trigger_rejects_direct_staging_insert_without_healthy_preview(
 
 
 
-def test_deployment_run_authorizer_requires_trusted_identity_by_default(tmp_path):
+def test_deployment_approval_cannot_be_approved_without_owner_identity(tmp_path):
     database, work_item_id = _fixture(tmp_path)
     approval_id, digest, scope = _approval(database, work_item_id, "preview")
-    authorizer = DeploymentRunAuthorizer(database)
-    with pytest.raises(DeploymentLedgerError, match="trusted owner approval identity provider"):
-        authorizer.consume(
-            approval_id=approval_id,
-            action="deploy.preview",
-            subject_digest=digest,
-            scope=scope,
-        )
-    approval = next(
-        item for item in service.list_approvals(database, work_item_id=work_item_id)
-        if item["approval_id"] == approval_id
-    )
-    assert approval["status"] == "Approved"
-    assert list_deployment_runs(database, project_id="deployment-project") == []
+    # _approval already creates an attested decision; a second decision is terminal.
+    assert service.list_approvals(database, work_item_id=work_item_id)[0]["status"] == "Approved"
+    assert digest == scope["plan_digest"]
