@@ -62,6 +62,7 @@ from software_factory.azure_sessions import AzureCodeInterpreterClient, AzureSes
 from software_factory.azure_canary import run_azure_code_interpreter_canary
 from software_factory.azure_arm_pool_policy import AzureArmPoolPolicyVerifier, AzureCliTokenProvider
 from software_factory.artifacts import ArtifactStore
+from software_factory.backup import create_backup, create_backup_key, restore_backup
 from software_factory.workspace import WorkspaceSnapshotBuilder
 from software_factory.github_source import GitHubAppInstallationTokenProvider, GitHubRepositorySourceProvider
 from software_factory.project_source import ProjectSourceResolver
@@ -200,6 +201,19 @@ def build_parser() -> argparse.ArgumentParser:
 
     commands.add_parser("init", help="Initialize the local Factory database")
     commands.add_parser("readiness", help="Show unified read-only Factory readiness and blocking gates")
+
+    backup = commands.add_parser("backup", help="Create authenticated encrypted local backups")
+    backup_commands = backup.add_subparsers(dest="backup_command", required=True)
+    backup_keygen = backup_commands.add_parser("keygen", help="Create a new owner-only 256-bit backup key")
+    backup_keygen.add_argument("--key-file", type=Path, required=True)
+    backup_create = backup_commands.add_parser("create", help="Create an encrypted full-instance backup")
+    backup_create.add_argument("--artifact-store", type=Path, required=True)
+    backup_create.add_argument("--key-file", type=Path, required=True)
+    backup_create.add_argument("--output", type=Path, required=True)
+    backup_restore = backup_commands.add_parser("restore", help="Restore a backup into a new directory")
+    backup_restore.add_argument("--input", type=Path, required=True)
+    backup_restore.add_argument("--key-file", type=Path, required=True)
+    backup_restore.add_argument("--destination", type=Path, required=True)
 
     project = commands.add_parser("project", help="Manage registered projects")
     project_commands = project.add_subparsers(dest="project_command", required=True)
@@ -611,6 +625,21 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     try:
+        if args.command == "backup" and args.backup_command == "keygen":
+            result = create_backup_key(args.key_file)
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+            return 0
+
+        if args.command == "backup" and args.backup_command == "create":
+            result = create_backup(args.db, args.artifact_store, args.output, args.key_file)
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+            return 0
+
+        if args.command == "backup" and args.backup_command == "restore":
+            result = restore_backup(args.input, args.key_file, args.destination)
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+            return 0
+
         if args.command == "readiness":
             print(json.dumps(readiness_status(), ensure_ascii=False, indent=2))
             return 0
