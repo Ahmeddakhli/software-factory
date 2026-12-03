@@ -384,9 +384,16 @@ class AcaSandboxSDKClient:
             raise ValueError("sandbox command must be a bounded non-empty string")
         if type(timeout_seconds) is not int or not 1 <= timeout_seconds <= 600:
             raise ValueError("sandbox command timeout must be between 1 and 600 seconds")
+        project_command = f"cd /workspace/project && {command}"
         wrapped = shlex.join([
             "timeout", "--signal=TERM", "--kill-after=5s",
-            f"{timeout_seconds}s", "sh", "-c", command,
+            f"{timeout_seconds}s",
+            "setpriv", "--no-new-privs", "--bounding-set=-all",
+            "--inh-caps=-all", "--ambient-caps=-all",
+            "--reuid=sfproject", "--regid=sfproject", "--clear-groups", "--",
+            "env", "-i", "HOME=/home/sfproject", "USER=sfproject",
+            "LOGNAME=sfproject", "PATH=/usr/local/bin:/usr/bin:/bin",
+            "TMPDIR=/home/sfproject/.tmp", "sh", "-c", project_command,
         ])
         try:
             response = sandbox.exec(wrapped)
