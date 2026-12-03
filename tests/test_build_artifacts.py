@@ -81,7 +81,7 @@ def test_materialize_static_build_artifact_rejects_descriptor_path_traversal(tmp
     invalid["output_directory"] = "../secrets"
     descriptor_digest = store.put_bytes(
         json.dumps(invalid, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    )
+    )["digest"]
 
     with pytest.raises(BuildArtifactError, match="output directory"):
         materialize_static_build_artifact(store, descriptor_digest, tmp_path / "materialized")
