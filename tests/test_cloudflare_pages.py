@@ -105,6 +105,7 @@ def test_pages_direct_upload_uses_short_lived_token_and_prebuilt_manifest(tmp_pa
         _response({"jwt": "short-lived-upload-jwt"}),
         _response(["62ef4bdcb9af85d34e0afaecd218a19b"]),
         _response({}),
+        _response({}),
         _response({
             "id": DEPLOYMENT,
             "url": "https://preview.factory-preview.pages.dev",
@@ -121,7 +122,7 @@ def test_pages_direct_upload_uses_short_lived_token_and_prebuilt_manifest(tmp_pa
     assert result["build_executed_by_provider"] is False
     assert result["asset_count"] == 2
     assert result["uploaded_asset_count"] == 1
-    assert len(transport.calls) == 4
+    assert len(transport.calls) == 5
     assert authorizer.calls[0]["action"] == "deploy.preview"
     assert authorizer.calls[0]["approval_id"] == APPROVAL
     assert authorizer.calls[0]["subject_digest"] == result["plan_digest"]
@@ -129,7 +130,8 @@ def test_pages_direct_upload_uses_short_lived_token_and_prebuilt_manifest(tmp_pa
     assert transport.calls[0]["headers"]["Authorization"] == "Bearer test-token"
     assert transport.calls[1]["headers"]["Authorization"] == "Bearer short-lived-upload-jwt"
     assert transport.calls[2]["url"].endswith("/pages/assets/upload")
-    form = transport.calls[3]["body"].decode()
+    assert transport.calls[3]["url"].endswith("/pages/assets/upsert-hashes")
+    form = transport.calls[4]["body"].decode()
     assert 'name="environment"\r\n\r\npreview' in form
     assert 'name="branch"\r\n\r\nfeature/demo' in form
     assert "npm" not in form and "build_command" not in form
@@ -153,7 +155,8 @@ def test_staging_and_production_use_separate_projects_and_production_api_environ
             _client(transport), _output(tmp_path / environment), environment
         )
         assert result["project"] == expected_project
-        assert len(transport.calls) == 3
+        assert len(transport.calls) == 4
+        assert transport.calls[2]["url"].endswith("/pages/assets/upsert-hashes")
         form = transport.calls[-1]["body"].decode()
         assert 'name="environment"\r\n\r\nproduction' in form
 
@@ -162,6 +165,7 @@ def test_provider_does_not_upload_assets_already_present(tmp_path):
     transport = FakeTransport([
         _response({"jwt": "jwt"}),
         _response([]),
+        _response({}),
         _response({
             "id": DEPLOYMENT,
             "url": "https://release.factory-preview.pages.dev",
@@ -170,7 +174,8 @@ def test_provider_does_not_upload_assets_already_present(tmp_path):
     ])
     result = _deploy(_client(transport), _output(tmp_path), "preview")
     assert result["uploaded_asset_count"] == 0
-    assert len(transport.calls) == 3
+    assert len(transport.calls) == 4
+    assert transport.calls[2]["url"].endswith("/pages/assets/upsert-hashes")
 
 
 def test_deployment_is_disabled_without_approval_authorizer(tmp_path):
@@ -293,6 +298,7 @@ def test_deployment_plan_is_bound_to_and_consumes_exact_factory_approval(tmp_pat
     transport = FakeTransport([
         _response({"jwt": "jwt"}),
         _response([]),
+        _response({}),
         _response({
             "id": DEPLOYMENT,
             "url": "https://release.factory-preview.pages.dev",
@@ -368,6 +374,7 @@ def test_deploy_and_verify_returns_healthy_after_provider_success(tmp_path):
     transport = FakeTransport([
         _response({"jwt": "jwt"}),
         _response([]),
+        _response({}),
         _response({
             "id": DEPLOYMENT,
             "url": "https://release.factory-preview.pages.dev",
@@ -397,6 +404,7 @@ def test_deploy_and_verify_rolls_back_staging_when_health_check_fails(tmp_path):
         _response({"latest_stage": {"status": "success"}, "url": "https://old.factory-staging.pages.dev"}),
         _response({"jwt": "jwt"}),
         _response([]),
+        _response({}),
         _response({
             "id": DEPLOYMENT,
             "url": "https://new.factory-staging.pages.dev",
@@ -433,6 +441,7 @@ def test_deploy_and_verify_marks_production_recovery_required_without_previous_r
     transport = FakeTransport([
         _response({"jwt": "jwt"}),
         _response([]),
+        _response({}),
         _response({
             "id": DEPLOYMENT,
             "url": "https://new.factory-production.pages.dev",
@@ -461,6 +470,7 @@ def test_deploy_and_verify_marks_recovery_required_when_rollback_fails(tmp_path)
         _response({"latest_stage": {"status": "success"}, "url": "https://old.factory-production.pages.dev"}),
         _response({"jwt": "jwt"}),
         _response([]),
+        _response({}),
         _response({
             "id": DEPLOYMENT,
             "url": "https://new.factory-production.pages.dev",
