@@ -7,6 +7,7 @@ import sqlite3
 import uuid
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import urlsplit
 from typing import Any
 
 from software_factory.db import session
@@ -15,6 +16,8 @@ from software_factory.service import _append_event, _approval_scope, _now
 _SHA = re.compile(r"^[0-9a-f]{64}$")
 _COMMIT = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
 _UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+_TARGET = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
+_BRANCH = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$")
 _ENVIRONMENTS = {"preview", "staging", "production"}
 _TRANSITIONS = {
     "Prepared": {"Deploying", "Failed", "RecoveryRequired"},
@@ -124,6 +127,10 @@ def prepare_deployment_run(
 
         if provider_id != "cloudflare_pages":
             raise DeploymentLedgerError("only the Cloudflare Pages adapter is currently supported")
+        if not _TARGET.fullmatch(target_id):
+            raise DeploymentLedgerError("Cloudflare Pages target ID is invalid")
+        if not _BRANCH.fullmatch(branch) or ".." in branch.split("/"):
+            raise DeploymentLedgerError("deployment branch is invalid")
         if not _COMMIT.fullmatch(commit_sha):
             raise DeploymentLedgerError("commit_sha is invalid")
         if not _SHA.fullmatch(artifact_digest) or not _SHA.fullmatch(plan_digest):
@@ -286,6 +293,17 @@ def transition_deployment_run(
                 f"invalid deployment transition: {row['status']} -> {status}"
             )
 
+        if provider_deployment_id is not None and not _UUID.fullmatch(provider_deployment_id):
+            raise DeploymentLedgerError("provider_deployment_id must be a UUID")
+        if deployment_url is not None:
+            parsed = urlsplit(deployment_url)
+            if (
+                parsed.scheme != "https" or not parsed.hostname
+                or not parsed.hostname.endswith(".pages.dev")
+                or parsed.username or parsed.password or parsed.port not in {None, 443}
+                or parsed.query or parsed.fragment
+            ):
+                raise DeploymentLedgerError("deployment_url must be an HTTPS Pages deployment URL")
         next_provider_id = provider_deployment_id or row["provider_deployment_id"]
         next_url = deployment_url or row["deployment_url"]
         next_health = health_status or row["health_status"]
