@@ -431,6 +431,7 @@ def test_operation_approval_identity_assertion_cannot_be_replayed(tmp_path):
     host.decide_operation_approval(
         database, approval_id=approval["approval_id"], decision="Approved", expected_version=0,
     )
+    from software_factory.db import connect
     from software_factory.principal_assertion_replay import consume_principal_assertion
 
     verified = gate.verify(
