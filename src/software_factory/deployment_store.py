@@ -438,4 +438,5 @@ class DeploymentRunAuthorizer:
             "status": "Consumed",
             "deployment_run_id": run["deployment_id"],
             "version": run["version"],
+            "idempotent": run.get("idempotent", False),
         }
