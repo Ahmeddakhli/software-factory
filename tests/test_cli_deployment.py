@@ -21,6 +21,7 @@ def test_deployment_cli_status_and_list_are_read_only(tmp_path, capsys):
     assert status["persistent_ledger"] == "available"
     assert status["deployment_broker"] == "available"
     assert status["cloudflare_pages_adapter"] == "available"
+    assert status["trusted_owner_identity"] == "local_owner_attestation_required"
     assert status["live_deployment_enabled"] is False
 
     assert main([
