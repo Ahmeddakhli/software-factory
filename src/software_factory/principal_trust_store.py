@@ -67,7 +67,10 @@ def load_principal_trust_store(
         or not store["trusted_signers"]
     ):
         raise SandboxProofError("principal trust store schema v2 is required")
-    current = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    current_value = now or datetime.now(timezone.utc)
+    if current_value.tzinfo is None:
+        raise SandboxProofError("principal trust verification time must include a timezone")
+    current = current_value.astimezone(timezone.utc)
     keys: dict[str, bytes] = {}
     for signer_id, item in store["trusted_signers"].items():
         if not isinstance(signer_id, str) or not _ID.fullmatch(signer_id):
@@ -82,10 +85,6 @@ def load_principal_trust_store(
         ends = _timestamp(item.get("not_after"), "not_after")
         if ends <= starts:
             raise SandboxProofError(f"principal trust key {signer_id!r} has an invalid validity window")
-        if item["status"] == "revoked":
-            continue
-        if current < starts or current >= ends:
-            continue
         encoded = item.get("public_key")
         if not isinstance(encoded, str):
             raise SandboxProofError(f"principal trust key {signer_id!r} has no public key")
@@ -95,6 +94,8 @@ def load_principal_trust_store(
             raise SandboxProofError(f"principal trust key {signer_id!r} has invalid base64") from error
         if len(public_key) != 32:
             raise SandboxProofError(f"principal trust key {signer_id!r} must contain a 32-byte public key")
+        if item["status"] == "revoked" or current < starts or current >= ends:
+            continue
         keys[signer_id] = public_key
     if not keys:
         raise SandboxProofError("principal trust store has no currently active signing keys")
