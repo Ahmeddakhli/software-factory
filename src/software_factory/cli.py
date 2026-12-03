@@ -616,6 +616,16 @@ def build_parser() -> argparse.ArgumentParser:
     sandbox_attest_image.add_argument("--output", type=Path, required=True)
     sandbox_attest_image.add_argument("--reviewed", action="store_true", required=True, help="Confirm the exact image digest and GitHub build run were independently reviewed")
 
+    sandbox_inspect_aca = sandbox_commands.add_parser(
+        "inspect-aca", help="Read-only verify an existing ACA Sandbox group and pinned disk image"
+    )
+    sandbox_inspect_aca.add_argument("--region", required=True)
+    sandbox_inspect_aca.add_argument("--subscription-id", required=True)
+    sandbox_inspect_aca.add_argument("--resource-group", required=True)
+    sandbox_inspect_aca.add_argument("--sandbox-group", required=True)
+    sandbox_inspect_aca.add_argument("--disk-image-id", required=True)
+    sandbox_inspect_aca.add_argument("--image-digest", required=True)
+
     sandbox_canary_aca = sandbox_commands.add_parser(
         "canary-aca", help="Run one explicitly authorized, billable ACA Sandbox G-A evidence canary"
     )
@@ -1410,6 +1420,27 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "sandbox" and args.sandbox_command == "status":
             print(json.dumps(sandbox_status(), ensure_ascii=False, indent=2))
             return 0
+
+        if args.command == "sandbox" and args.sandbox_command == "inspect-aca":
+            from software_factory.aca_sandbox_sdk_client import AcaSandboxSDKClient
+
+            with AcaSandboxSDKClient.connect(
+                region=args.region,
+                subscription_id=args.subscription_id,
+                resource_group=args.resource_group,
+                sandbox_group=args.sandbox_group,
+            ) as client:
+                verified = client.verify_disk_image(args.disk_image_id, args.image_digest)
+            report = {
+                "provider": "azure-container-apps-sandbox",
+                "disk_image_verified": verified,
+                "image_digest": args.image_digest,
+                "resources_created": False,
+                "project_code_executed": False,
+                "network_egress_enabled": False,
+            }
+            print(json.dumps(report, ensure_ascii=False, indent=2))
+            return 0 if verified else 2
 
         if args.command == "sandbox" and args.sandbox_command == "plan-aca":
             result = build_aca_sandbox_plan(
