@@ -148,7 +148,7 @@ def test_host_identity_context_is_consumed_even_when_assertion_is_invalid(tmp_pa
     source = _RequestPrincipal({**assertion, "subject_id": "tampered-subject"})
     host = TrustedHostIdentity(assertion_source=source, gate=gate)
 
-    with pytest.raises(ValueError, match="subject mismatch"):
+    with pytest.raises(ValueError, match="report digest mismatch"):
         host.register_sdd_revision(
             database,
             _artifact(work_item_id),
