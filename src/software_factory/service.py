@@ -573,26 +573,29 @@ def decide_approval(
         verified_reviewer = None
         verified_approver = None
         author_subject_id = None
-        if row["action"].startswith("deploy.") and status != "Expired":
-            if approver_id is None:
-                raise ValueError("deployment approval decisions require a passphrase-protected local owner identity")
-            binding_digest = approval_decision_binding_digest(
-                approval_id=approval_id,
-                action=row["action"],
-                subject_digest=row["subject_digest"],
-                scope=json.loads(row["scope_json"]),
-                decision=status,
-                expected_version=expected_version,
-            )
-            try:
-                verified_approver = verify_owner_approval_assertion(
-                    dict(approver_attestation),
-                    owner_id=_required(approver_id, "approver id"),
-                    trust_store_path=approver_trust_store_path,
-                    expected_binding_digest=binding_digest,
+        if row["action"].startswith("deploy."):
+            if status != "Expired":
+                if approver_id is None:
+                    raise ValueError("deployment approval decisions require a passphrase-protected local owner identity")
+                binding_digest = approval_decision_binding_digest(
+                    approval_id=approval_id,
+                    action=row["action"],
+                    subject_digest=row["subject_digest"],
+                    scope=json.loads(row["scope_json"]),
+                    decision=status,
+                    expected_version=expected_version,
                 )
-            except (TypeError, ValueError, OwnerApprovalIdentityError) as error:
-                raise ValueError(f"deployment approver identity verification failed: {error}") from error
+                try:
+                    verified_approver = verify_owner_approval_assertion(
+                        dict(approver_attestation),
+                        owner_id=_required(approver_id, "approver id"),
+                        trust_store_path=approver_trust_store_path,
+                        expected_binding_digest=binding_digest,
+                    )
+                except (TypeError, ValueError, OwnerApprovalIdentityError) as error:
+                    raise ValueError(f"deployment approver identity verification failed: {error}") from error
+            elif any(value is not None for value in approver_values):
+                raise ValueError("expired approvals cannot accept owner identity assertions")
         elif any(value is not None for value in approver_values):
             raise ValueError("local owner approval identity is only valid for deploy.* decisions")
 
