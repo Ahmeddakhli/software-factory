@@ -13,6 +13,11 @@ from typing import Any
 from software_factory.db import session
 from software_factory.principal_attestation import TrustedPrincipalAttestationGate
 from software_factory.principal_assertion_replay import consume_principal_assertion
+from software_factory.owner_approval_identity import (
+    OwnerApprovalIdentityError,
+    approval_decision_binding_digest,
+    verify_owner_approval_assertion,
+)
 
 
 WORK_ITEM_TRANSITIONS = {
@@ -463,6 +468,24 @@ def request_approval(
     }
 
 
+def get_approval(database_path: str | Path, *, approval_id: str) -> dict[str, Any]:
+    approval_id = _required(approval_id, "approval id")
+    with session(database_path) as connection:
+        row = connection.execute(
+            """
+            SELECT approval_id, work_item_id, action, subject_digest, scope_json,
+                   status, expires_at, created_at, updated_at, version
+            FROM approvals WHERE approval_id = ?
+            """,
+            (approval_id,),
+        ).fetchone()
+    if row is None:
+        raise ValueError(f"Unknown approval: {approval_id}")
+    result = dict(row)
+    result["scope"] = json.loads(result.pop("scope_json"))
+    return result
+
+
 def decide_approval(
     database_path: str | Path,
     *,
@@ -474,6 +497,9 @@ def decide_approval(
     reviewer_gate: TrustedPrincipalAttestationGate | None = None,
     reviewer_expected_audience: str | None = None,
     reviewer_session_binding_digest: str | None = None,
+    approver_id: str | None = None,
+    approver_attestation: dict[str, Any] | None = None,
+    approver_trust_store_path: str | Path | None = None,
 ) -> dict[str, Any]:
     """Decide an approval and optionally bind a trusted SDD reviewer identity.
 
@@ -498,6 +524,12 @@ def decide_approval(
         or not all(value is not None for value in reviewer_values)
     ):
         raise ValueError("reviewer session binding requires reviewer identity verification")
+
+    approver_values = (approver_id, approver_attestation, approver_trust_store_path)
+    if any(value is not None for value in approver_values) and not all(
+        value is not None for value in approver_values
+    ):
+        raise ValueError("approver_id, approver_attestation, and approver_trust_store_path must be supplied together")
 
     with session(database_path) as connection:
         connection.execute("BEGIN IMMEDIATE")
@@ -539,7 +571,31 @@ def decide_approval(
             }[decision]
 
         verified_reviewer = None
+        verified_approver = None
         author_subject_id = None
+        if row["action"].startswith("deploy.") and status != "Expired":
+            if approver_id is None:
+                raise ValueError("deployment approval decisions require a passphrase-protected local owner identity")
+            binding_digest = approval_decision_binding_digest(
+                approval_id=approval_id,
+                action=row["action"],
+                subject_digest=row["subject_digest"],
+                scope=json.loads(row["scope_json"]),
+                decision=status,
+                expected_version=expected_version,
+            )
+            try:
+                verified_approver = verify_owner_approval_assertion(
+                    dict(approver_attestation),
+                    owner_id=_required(approver_id, "approver id"),
+                    trust_store_path=approver_trust_store_path,
+                    expected_binding_digest=binding_digest,
+                )
+            except (TypeError, ValueError, OwnerApprovalIdentityError) as error:
+                raise ValueError(f"deployment approver identity verification failed: {error}") from error
+        elif any(value is not None for value in approver_values):
+            raise ValueError("local owner approval identity is only valid for deploy.* decisions")
+
         if row["revision_id"] and status != "Expired":
             if reviewer_id is not None:
                 author = connection.execute(
@@ -599,6 +655,31 @@ def decide_approval(
             ),
         )
 
+        if verified_approver is not None:
+            connection.execute(
+                """
+                INSERT INTO approval_principal_bindings(
+                    binding_id, approval_id, decision_version, decision_status,
+                    action, subject_digest, issuer, subject_id, roles_json,
+                    authn_context, assurance_level, signer_id, claims_digest,
+                    assertion_id, audience, session_binding_digest,
+                    attestation_json, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    str(uuid.uuid4()), approval_id, next_version, status,
+                    row["action"], row["subject_digest"], verified_approver["issuer"],
+                    verified_approver["subject_id"],
+                    json.dumps(verified_approver["roles"], sort_keys=True),
+                    verified_approver["authn_context"], verified_approver["assurance_level"],
+                    verified_approver["signer_id"], verified_approver["claims_digest"],
+                    verified_approver["assertion_id"], verified_approver["audience"],
+                    verified_approver["session_binding_digest"],
+                    json.dumps(verified_approver["manifest"], ensure_ascii=False, sort_keys=True, separators=(",", ":")),
+                    now,
+                ),
+            )
+
         reviewer_identity_kind = "not_applicable" if status == "Expired" else (
             "externally_attested" if verified_reviewer is not None else "caller_asserted"
         )
@@ -641,6 +722,14 @@ def decide_approval(
                 "reviewer_claims_digest": verified_reviewer["claims_digest"] if verified_reviewer else None,
                 "trusted_review": trusted_review,
             })
+        if verified_approver is not None:
+            event_payload.update({
+                "approver_identity_kind": "local_owner_attested",
+                "approver_subject_id": verified_approver["subject_id"],
+                "approver_signer_id": verified_approver["signer_id"],
+                "approver_claims_digest": verified_approver["claims_digest"],
+                "approver_assertion_id": verified_approver["assertion_id"],
+            })
         _append_event(
             connection,
             aggregate_type="Approval",
@@ -658,6 +747,9 @@ def decide_approval(
     if row["revision_id"]:
         result["reviewer_identity_kind"] = reviewer_identity_kind
         result["trusted_review"] = trusted_review
+    if verified_approver is not None:
+        result["approver_identity_kind"] = "local_owner_attested"
+        result["approver_subject_id"] = verified_approver["subject_id"]
     return result
 
 def consume_approval(
