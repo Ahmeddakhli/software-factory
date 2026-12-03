@@ -4,7 +4,7 @@ import base64, hashlib, json, re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
-from software_factory.sandbox import SandboxProofError, attestation_signing_payload, load_attestation_trust_store
+from software_factory.sandbox import SandboxProofError, attestation_signing_payload\nfrom software_factory.principal_trust_store import load_principal_trust_store
 
 _HEX = re.compile(r"^[0-9a-f]{64}$")
 _ID = re.compile(r"^[A-Za-z0-9._:@/-]{1,256}$")
@@ -85,7 +85,7 @@ class TrustedPrincipalAttestationGate:
     def verify(self,manifest:dict[str,Any],*,expected_subject_id:str,required_role:str,expected_audience:str|None=None,expected_session_binding_digest:str|None=None,now:datetime|None=None)->dict[str,Any]:
         self._validate(manifest,expected_subject_id,required_role,now or datetime.now(timezone.utc),expected_audience,expected_session_binding_digest)
         try:
-            trust=load_attestation_trust_store(self.path); signer=manifest["attestation"]["signer_id"]
+            trust=load_principal_trust_store(self.path, now=now); signer=manifest["attestation"]["signer_id"]
             public=trust.public_key_for(signer); fingerprint=self.signers.get(signer)
             if signer in self.owners or fingerprint is None or public is None or hashlib.sha256(public).hexdigest()!=fingerprint or trust(manifest)is not True:
                 raise PrincipalAttestationError("principal is not signed by an independently pinned key")
