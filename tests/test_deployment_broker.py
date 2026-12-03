@@ -119,10 +119,19 @@ def test_broker_persists_healthy_preview_and_prevents_duplicate_provider_calls(t
         _response({"latest_stage": {"status": "success"}}),
         HttpResponse(200, {"content-type": "text/html"}, b"healthy"),
     ])
+    identity_calls = 0
+
+    def single_use_identity_check():
+        nonlocal identity_calls
+        identity_calls += 1
+        if identity_calls > 1:
+            raise AssertionError("request-scoped owner identity must be consumed exactly once")
+        return True
+
     broker = CloudflarePagesDeploymentBroker(
         database, CloudflarePagesClient(_config(), transport=transport),
         qualification_check=lambda: True,
-        approval_identity_check=lambda: True,
+        approval_identity_check=single_use_identity_check,
     )
     approval_id = _approve(database, broker, output, work_item_id, "preview")
 
@@ -140,6 +149,7 @@ def test_broker_persists_healthy_preview_and_prevents_duplicate_provider_calls(t
     assert result["run"]["provider_deployment_id"] == PREVIEW_ID
     assert result["run"]["health_status"] == "healthy"
     assert len(transport.calls) == 6
+    assert identity_calls == 1
 
     retry = broker.deploy_static(
         output,
