@@ -471,8 +471,8 @@ class AcaSandboxSDKClient:
             or result.get("mode") != 0o700
             or type(result.get("home_mode")) is not int
             or result["home_mode"] & 0o077
-            or result.get("home_uid") != os.geteuid()
-            or result.get("home_gid") != os.getegid()
+            or result.get("home_uid") != 10001
+            or result.get("home_gid") != 10001
         ):
             raise AcaSandboxError("sandbox failed to create a private temporary directory")
         return path
