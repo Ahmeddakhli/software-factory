@@ -82,6 +82,20 @@ def _validate_payload(payload: dict[str, Any]) -> tuple[list[str], dict[str, int
     ):
         raise RunnerInputError("argv is not exactly authorized by the dispatch contract")
 
+    shell_names = {"sh", "bash", "dash", "zsh", "fish", "cmd", "cmd.exe", "powershell", "pwsh"}
+    inline_flags = {
+        "python": {"-c"},
+        "python3": {"-c"},
+        "node": {"-e", "--eval"},
+        "ruby": {"-e"},
+        "php": {"-r"},
+    }
+    for authorized_argv in allowed:
+        executable = Path(authorized_argv[0]).name.lower()
+        if executable in shell_names:
+            raise RunnerInputError("shell interpreters are not permitted by dispatch schema v1")
+        if any(flag in authorized_argv[1:] for flag in inline_flags.get(executable, set())):
+            raise RunnerInputError("inline-code interpreter flags are not permitted by dispatch schema v1")
     limits = payload["limits"]
     required_limits = {"wall_seconds", "cpu_seconds", "memory_mb", "max_output_bytes"}
     if not isinstance(limits, dict) or set(limits) != required_limits:
