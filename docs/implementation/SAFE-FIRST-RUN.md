@@ -12,8 +12,9 @@ This guide supersedes the original v0.1 walkthrough for a current installation. 
 From a trusted checkout of `Ahmeddakhli/software-factory`:
 
 ```bash
-python3.12 -m venv .venv
-. .venv/bin/activate
+FACTORY_DEMO_DIR="$(mktemp -d)"
+python3.12 -m venv "$FACTORY_DEMO_DIR/.venv"
+. "$FACTORY_DEMO_DIR/.venv/bin/activate"
 python -m pip install -e ".[dev]"
 ```
 
@@ -31,14 +32,13 @@ The package has no mandatory runtime dependencies. The `dev` extra installs the 
 Keep the sample database separate from the default user database (`~/.software-factory/factory.sqlite3)):
 
 ```bash
-mkdir -p .factory-sample
-sf --db .factory-sample/factory.sqlite3 init
+sf --db "$FACTORY_DEMO_DIR/factory.sqlite3" init
 ```
 
 Register a synthetic project. The repository value below is only a metadata label; the Factory does not contact or clone it:
 
 ```bash
-sf --db .factory-sample/factory.sqlite3 project add \
+sf --db $FACTORY_DEMO_DIR/factory.sqlite3 project add \
   --id sample-app \
   --name "Disposable Sample App" \
   --repository example/sample-app
@@ -47,7 +47,7 @@ sf --db .factory-sample/factory.sqlite3 project add \
 Create a WorkItem with explicit acceptance criteria:
 
 ```bash
-sf --db .factory-sample/factory.sqlite3 work create \
+sf --db $FACTORY_DEMO_DIR/factory.sqlite3 work create \
   --project sample-app \
   --title "Document a sample feature" \
   --description "A disposable intake exercise; do not modify external repositories." \
@@ -58,8 +58,8 @@ sf --db .factory-sample/factory.sqlite3 work create \
 Inspect the records:
 
 ```bash
-sf --db .factory-sample/factory.sqlite3 project list
-sf --db .factory-sample/factory.sqlite3 work list --project sample-app
+sf --db $FACTORY_DEMO_DIR/factory.sqlite3 project list
+sf --db $FACTORY_DEMO_DIR/factory.sqlite3 work list --project sample-app
 ```
 
 ## 3. Inspect the safety and readiness boundaries
@@ -116,10 +116,12 @@ The remaining acceptance gates and evidence vocabulary are maintained in [Factor
 
 ## 6. Clean up the disposable sample
 
-After you finish, stop any active virtual environment and remove only the two directories created by this guide if you no longer need them:
+After you finish, confirm the temporary directory before deleting it:
 
 ```bash
-rm -rf .factory-sample .venv
+printf '%s\\n' "$FACTORY_DEMO_DIR"
+deactivate
+rm -rf -- "$FACTORY_DEMO_DIR"
 ```
 
-Do not run this cleanup command if either directory contains files you want to keep.
+Only run the removal command when the printed path is the temporary directory created by this guide and contains no files you want to keep.
