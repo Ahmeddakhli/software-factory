@@ -355,3 +355,94 @@ def test_failed_approval_stops_before_any_provider_request(tmp_path):
             work_item_id="work-item-1",
         )
     assert transport.calls == []
+
+
+
+def test_deploy_and_verify_returns_healthy_after_provider_success(tmp_path):
+    transport = FakeTransport([
+        _response({"jwt": "jwt"}),
+        _response([]),
+        _response({
+            "id": DEPLOYMENT,
+            "url": "https://release.factory-preview.pages.dev",
+            "latest_stage": {"status": "queued"},
+        }),
+        _response({"latest_stage": {"status": "success"}}),
+        HttpResponse(200, {"content-type": "text/html"}, b"ok"),
+    ])
+    client = _client(transport)
+    result = client.deploy_and_verify(
+        _output(tmp_path),
+        environment="preview",
+        branch="feature/demo",
+        commit_sha="f" * 40,
+        approval_id=APPROVAL,
+        factory_project_id="factory-project",
+        work_item_id="work-item-1",
+    )
+    assert result["status"] == "healthy"
+    assert result["health_check"]["healthy"] is True
+    assert result["rollback_status"] == "not_needed"
+
+
+def test_deploy_and_verify_rolls_back_staging_when_health_check_fails(tmp_path):
+    previous_id = "11111111-1111-4111-8111-111111111111"
+    transport = FakeTransport([
+        _response({"latest_stage": {"status": "success"}, "url": "https://old.factory-staging.pages.dev"}),
+        _response({"jwt": "jwt"}),
+        _response([]),
+        _response({
+            "id": DEPLOYMENT,
+            "url": "https://new.factory-staging.pages.dev",
+            "latest_stage": {"status": "queued"},
+        }),
+        _response({"latest_stage": {"status": "success"}}),
+        HttpResponse(503, {"content-type": "text/plain"}, b"unhealthy"),
+        _response({
+            "id": previous_id,
+            "url": "https://old.factory-staging.pages.dev",
+            "latest_stage": {"status": "queued"},
+        }),
+        _response({"latest_stage": {"status": "success"}}),
+        HttpResponse(200, {"content-type": "text/html"}, b"restored"),
+    ])
+    client = _client(transport)
+    result = client.deploy_and_verify(
+        _output(tmp_path),
+        environment="staging",
+        branch="main",
+        commit_sha="1" * 40,
+        approval_id=APPROVAL,
+        factory_project_id="factory-project",
+        work_item_id="work-item-1",
+        previous_deployment_id=previous_id,
+    )
+    assert result["status"] == "rolled_back"
+    assert result["rollback_status"] == "success"
+    assert result["rollback_deployment_id"] == previous_id
+    assert result["rollback_health_check"]["healthy"] is True
+
+
+def test_deploy_and_verify_marks_production_recovery_required_without_previous_release(tmp_path):
+    transport = FakeTransport([
+        _response({"jwt": "jwt"}),
+        _response([]),
+        _response({
+            "id": DEPLOYMENT,
+            "url": "https://new.factory-production.pages.dev",
+            "latest_stage": {"status": "queued"},
+        }),
+        _response({"latest_stage": {"status": "success"}}),
+        HttpResponse(500, {"content-type": "text/plain"}, b"unhealthy"),
+    ])
+    result = _client(transport).deploy_and_verify(
+        _output(tmp_path),
+        environment="production",
+        branch="main",
+        commit_sha="2" * 40,
+        approval_id=APPROVAL,
+        factory_project_id="factory-project",
+        work_item_id="work-item-1",
+    )
+    assert result["status"] == "recovery_required"
+    assert result["rollback_status"] == "unavailable_no_previous_release"
