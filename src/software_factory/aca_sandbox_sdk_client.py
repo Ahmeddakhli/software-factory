@@ -450,6 +450,136 @@ finally:
 
 
 
+def _argv_runner_script() -> str:
+    """Fixed argv runner; project arguments are decoded as data and never shell-parsed."""
+    return r'''
+import base64, json, os, select, signal, subprocess, sys, time
+
+if len(sys.argv) != 3 or sys.argv[2] != "SF_ARGV_RUNNER_V1":
+    raise SystemExit("invalid argv runner invocation")
+args = json.loads(base64.b64decode(sys.argv[1]).decode("utf-8"))
+argv = args.get("argv")
+allowed_argv = args.get("allowed_argv")
+timeout_seconds = args.get("timeout_seconds")
+max_output_bytes = args.get("max_output_bytes")
+if (not isinstance(argv, list) or not argv or len(argv) > 128
+        or any(not isinstance(item, str) or not item or "\x00" in item or len(item) > 2048 for item in argv)
+        or sum(len(item.encode("utf-8")) for item in argv) > 8192
+        or not isinstance(allowed_argv, list) or argv not in allowed_argv
+        or type(timeout_seconds) is not int or not 1 <= timeout_seconds <= 600
+        or type(max_output_bytes) is not int or not 1 <= max_output_bytes <= 65536):
+    raise SystemExit("invalid or unauthorized bounded argv request")
+
+environment = {
+    "PATH": os.environ.get("PATH", "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"),
+    "HOME": "/tmp/sf-nobody-home",
+    "USER": "nobody",
+    "LOGNAME": "nobody",
+    "LANG": "C.UTF-8",
+}
+stdout_chunks = []
+stderr_chunks = []
+total = 0
+timed_out = False
+output_exceeded = False
+
+def terminate_group(process):
+    try:
+        os.killpg(process.pid, signal.SIGTERM)
+    except ProcessLookupError:
+        return
+    try:
+        process.wait(timeout=0.5)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        process.wait()
+
+try:
+    process = subprocess.Popen(
+        argv,
+        cwd="/workspace",
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        env=environment,
+        shell=False,
+        close_fds=True,
+        start_new_session=True,
+    )
+except OSError as error:
+    result = {
+        "exit_code": 127,
+        "timed_out": False,
+        "output_exceeded": False,
+        "stdout_base64": "",
+        "stderr_base64": base64.b64encode(str(error).encode("utf-8")[:4096]).decode("ascii"),
+    }
+else:
+    streams = {process.stdout.fileno(): ("stdout", process.stdout), process.stderr.fileno(): ("stderr", process.stderr)}
+    for descriptor in streams:
+        os.set_blocking(descriptor, False)
+    deadline = time.monotonic() + timeout_seconds
+    while streams:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            timed_out = True
+            terminate_group(process)
+            break
+        readable, _, _ = select.select(list(streams), [], [], min(0.1, remaining))
+        if not readable and process.poll() is not None:
+            readable = list(streams)
+        for descriptor in readable:
+            name, stream = streams[descriptor]
+            try:
+                chunk = os.read(descriptor, 8192)
+            except BlockingIOError:
+                continue
+            if not chunk:
+                stream.close()
+                del streams[descriptor]
+                continue
+            available = max_output_bytes - total
+            if len(chunk) > available:
+                output_exceeded = True
+                chunk = chunk[:max(0, available)]
+            if chunk:
+                (stdout_chunks if name == "stdout" else stderr_chunks).append(chunk)
+                total += len(chunk)
+            if output_exceeded:
+                terminate_group(process)
+                break
+        if output_exceeded:
+            break
+    if streams:
+        for _descriptor, (_name, stream) in list(streams.items()):
+            try:
+                stream.close()
+            except Exception:
+                pass
+    if process.poll() is None:
+        terminate_group(process)
+    exit_code = process.wait()
+    if timed_out:
+        exit_code = 124
+    elif output_exceeded:
+        exit_code = 125
+    result = {
+        "exit_code": exit_code,
+        "timed_out": timed_out,
+        "output_exceeded": output_exceeded,
+        "stdout_base64": base64.b64encode(b"".join(stdout_chunks)).decode("ascii"),
+        "stderr_base64": base64.b64encode(b"".join(stderr_chunks)).decode("ascii"),
+    }
+
+print(json.dumps(result, sort_keys=True, separators=(",", ":")))
+'''
+
+
+
+
 class AcaSandboxSdkClient:
     """Adapter over an authenticated ACA SandboxGroupClient SDK object.
 
