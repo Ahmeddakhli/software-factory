@@ -309,6 +309,12 @@ class CloudflarePagesClient:
             "manifest_sha256": hashlib.sha256(
                 json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode()
             ).hexdigest(),
+            "content_manifest_sha256": hashlib.sha256(
+                json.dumps(
+                    {asset.path: asset.sha256 for asset in assets},
+                    sort_keys=True, separators=(",", ":"),
+                ).encode()
+            ).hexdigest(),
             "provider_stage": result.get("latest_stage", {}),
             "build_executed_by_provider": False,
         }
@@ -384,11 +390,14 @@ class CloudflarePagesClient:
                 raise CloudflarePagesError("Pages deployment polling timed out")
             time.sleep(poll_interval_seconds)
 
-    def rollback(self, project: str, deployment_id: str) -> dict[str, Any]:
+    def rollback(self, environment: str, deployment_id: str) -> dict[str, Any]:
+        if environment not in {"staging", "production"}:
+            raise CloudflarePagesError("Pages rollback is supported only for staging and production projects")
         if not isinstance(deployment_id, str) or not re.fullmatch(
             r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", deployment_id
         ):
             raise CloudflarePagesError("rollback target must be a deployment UUID")
+        project = self.config.project_names[environment]
         response = self._api(
             "POST",
             f"/accounts/{self.config.account_id}/pages/projects/{urllib.parse.quote(project, safe='')}/deployments/{deployment_id}/rollback",
@@ -402,7 +411,12 @@ class CloudflarePagesClient:
 
     def health_check(self, url: str, *, path: str = "/") -> dict[str, Any]:
         self._validate_deployment_url(url)
-        if not isinstance(path, str) or not path.startswith("/") or path.startswith("//") or "\\" in path:
+        if (
+            not isinstance(path, str) or not path.startswith("/") or path.startswith("//")
+            or "\\" in path or "?" in path or "#" in path
+            or any(part in {"", ".", ".."} for part in path.split("/")[1:])
+            or any(ord(char) < 32 for char in path)
+        ):
             raise CloudflarePagesError("health-check path must be a safe absolute path")
         target = url.rstrip("/") + path
         response = self.transport.request(
