@@ -81,7 +81,7 @@ class FakeSandbox:
 def _tempdir_response(prefix):
     return SimpleNamespace(
         exit_code=0,
-        stdout=json.dumps({"path": f"/home/sandbox/{prefix}test", "home": "/home/sandbox", "mode": 0o700, "home_mode": 0o700}),
+        stdout=json.dumps({"path": f"/home/sfproject/{prefix}test", "home": "/home/sfproject", "mode": 0o700, "home_mode": 0o700, "home_uid": 10001, "home_gid": 10001}),
         stderr="",
     )
 
@@ -172,7 +172,8 @@ def test_sdk_adapter_verifies_image_creates_deny_all_sandbox_and_transfers_works
     assert group.create_kwargs["memory"] == "512Mi"
     assert group.create_kwargs["ports"] == []
     assert "pwd.getpwnam" in sandbox.commands[0]
-    assert "sfproject" in sandbox.commands[0]
+    assert "os.geteuid()" in sandbox.commands[0]
+    assert "10001" in sandbox.commands[0]
     assert "setpriv" in sandbox.commands[0]
     assert client.get_sandbox_state(sandbox_id) == "Running"
     assert client.get_effective_egress_policy(sandbox_id) == spec.expected_egress_policy
@@ -204,8 +205,9 @@ def test_sdk_adapter_executes_only_inside_created_sandbox_with_timeout_wrapper()
     assert result.stdout == "build complete"
     assert "timeout --signal=TERM --kill-after=5s 42s setpriv" in sandbox.commands[-1]
     assert "--no-new-privs" in sandbox.commands[-1]
-    assert "--bounding-set=-all" in sandbox.commands[-1]
-    assert "--reuid=10001" in sandbox.commands[-1]
+    assert "env -i" in sandbox.commands[-1]
+    assert "HOME=/home/sfproject" in sandbox.commands[-1]
+    assert "--reuid" not in sandbox.commands[-1]
     assert "cd /workspace/project" in sandbox.commands[-1]
 
 
@@ -327,10 +329,12 @@ def test_sdk_adapter_rejects_public_or_non_private_temp_directory():
         SimpleNamespace(
             exit_code=0,
             stdout=json.dumps({
-                "path": "/home/sandbox/sf-workspace-test",
-                "home": "/home/sandbox",
+                "path": "/home/sfproject/sf-workspace-test",
+                "home": "/home/sfproject",
                 "mode": 0o755,
                 "home_mode": 0o700,
+                "home_uid": 10001,
+                "home_gid": 10001,
             }),
             stderr="",
         ),
