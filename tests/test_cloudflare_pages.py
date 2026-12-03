@@ -210,12 +210,14 @@ def test_deployment_status_polling_stops_on_failure():
 def test_rollback_uses_only_fixed_api_origin_and_exact_deployment_id():
     transport = FakeTransport([_response({"id": DEPLOYMENT})])
     client = CloudflarePagesClient(_config(), transport=transport)
-    result = client.rollback("factory-production", DEPLOYMENT)
+    result = client.rollback("production", DEPLOYMENT)
     assert result["id"] == DEPLOYMENT
     assert transport.calls[0]["method"] == "POST"
     assert transport.calls[0]["url"].startswith("https://api.cloudflare.com/client/v4/")
     with pytest.raises(CloudflarePagesError, match="UUID"):
-        client.rollback("factory-production", "not-a-uuid")
+        client.rollback("production", "not-a-uuid")
+    with pytest.raises(CloudflarePagesError, match="only for staging and production"):
+        client.rollback("preview", DEPLOYMENT)
 
 
 def test_health_check_refuses_non_pages_urls_and_does_not_follow_redirects():
