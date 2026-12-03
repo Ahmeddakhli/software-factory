@@ -366,7 +366,34 @@ def test_database_trigger_rejects_direct_staging_insert_without_healthy_preview(
 
 def test_deployment_approval_cannot_be_approved_without_owner_identity(tmp_path):
     database, work_item_id = _fixture(tmp_path)
-    approval_id, digest, scope = _approval(database, work_item_id, "preview")
-    # _approval already creates an attested decision; a second decision is terminal.
-    assert service.list_approvals(database, work_item_id=work_item_id)[0]["status"] == "Approved"
-    assert digest == scope["plan_digest"]
+    request = service.request_approval(
+        database,
+        work_item_id=work_item_id,
+        action="deploy.preview",
+        subject_digest="a" * 64,
+        scope={
+            "project_id": "deployment-project",
+            "work_item_id": work_item_id,
+            "provider_id": "cloudflare_pages",
+            "target_id": "factory-preview",
+            "environment": "preview",
+            "branch": "feature/demo",
+            "commit_sha": "b" * 40,
+            "artifact_digest": "c" * 64,
+            "plan_digest": "a" * 64,
+            "previous_deployment_id": "none",
+        },
+    )
+    with pytest.raises(ValueError, match="passphrase-protected local owner identity"):
+        service.decide_approval(
+            database,
+            approval_id=request["approval_id"],
+            decision="Approved",
+            expected_version=0,
+        )
+    approval = next(
+        item for item in service.list_approvals(database, work_item_id=work_item_id)
+        if item["approval_id"] == request["approval_id"]
+    )
+    assert approval["status"] == "Pending"
+    assert list_deployment_runs(database, project_id="deployment-project") == []
