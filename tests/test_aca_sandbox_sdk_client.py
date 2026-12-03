@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import os
 import subprocess
 import sys
 from types import SimpleNamespace
@@ -10,7 +11,7 @@ from types import SimpleNamespace
 import pytest
 
 from software_factory.aca_sandbox_runtime import AcaSandboxError, AcaSandboxSpec
-from software_factory.aca_sandbox_sdk_client import AcaSandboxSdkClient, _manifest_script
+from software_factory.aca_sandbox_sdk_client import AcaSandboxSdkClient, _manifest_script, _workspace_file_script
 from software_factory.artifacts import ArtifactStore
 from software_factory.workspace import WorkspaceSnapshotBuilder
 
@@ -270,3 +271,79 @@ def test_sandbox_build_collector_creates_a_manifest_verified_archive(tmp_path):
     assert metadata["file_count"] == 1
     assert result.file_count == 1
     assert (extracted / "index.html").read_text(encoding="utf-8") == "<h1>Preview</h1>"
+
+
+
+def test_workspace_file_helper_uses_no_follow_and_descriptor_relative_paths(tmp_path):
+    workspace = tmp_path / "workspace"
+    source = workspace / "src"
+    source.mkdir(parents=True)
+    (source / "readme.txt").write_text("read-safe", encoding="utf-8")
+    script_path = tmp_path / "file-helper.py"
+    script_path.write_text(_workspace_file_script(), encoding="utf-8")
+
+    def invoke(payload):
+        encoded = base64.b64encode(json.dumps(payload).encode("utf-8")).decode("ascii")
+        return subprocess.run(
+            [sys.executable, str(script_path), encoded],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+
+    read_result = invoke({
+        "operation": "read",
+        "path": "src/readme.txt",
+        "workspace_root": str(workspace),
+        "max_bytes": 512 * 1024,
+    })
+    assert read_result.returncode == 0, read_result.stderr
+    read_metadata = json.loads(read_result.stdout)
+    assert base64.b64decode(read_metadata["content_base64"]) == b"read-safe"
+
+    payload = b"write-safe"
+    temp_file = tmp_path / ".sf-tool-write-test"
+    temp_file.write_bytes(payload)
+    write_result = invoke({
+        "operation": "write",
+        "path": "src/new.txt",
+        "workspace_root": str(workspace),
+        "temp_path": str(temp_file),
+        "sha256": hashlib.sha256(payload).hexdigest(),
+        "max_bytes": 1024 * 1024,
+        "owner_uid": os.getuid(),
+        "owner_gid": os.getgid(),
+        "temp_owner_uid": os.getuid(),
+    })
+    assert write_result.returncode == 0, write_result.stderr
+    assert (source / "new.txt").read_bytes() == payload
+    assert not temp_file.exists()
+
+    outside = tmp_path / "outside.txt"
+    outside.write_text("must-not-change", encoding="utf-8")
+    (source / "link.txt").symlink_to(outside)
+    rejected_read = invoke({
+        "operation": "read",
+        "path": "src/link.txt",
+        "workspace_root": str(workspace),
+        "max_bytes": 512 * 1024,
+    })
+    assert rejected_read.returncode != 0
+
+    replacement = b"must-not-write"
+    replacement_file = tmp_path / ".sf-tool-write-link"
+    replacement_file.write_bytes(replacement)
+    rejected_write = invoke({
+        "operation": "write",
+        "path": "src/link.txt",
+        "workspace_root": str(workspace),
+        "temp_path": str(replacement_file),
+        "sha256": hashlib.sha256(replacement).hexdigest(),
+        "max_bytes": 1024 * 1024,
+        "owner_uid": os.getuid(),
+        "owner_gid": os.getgid(),
+        "temp_owner_uid": os.getuid(),
+    })
+    assert rejected_write.returncode != 0
+    assert outside.read_text(encoding="utf-8") == "must-not-change"
