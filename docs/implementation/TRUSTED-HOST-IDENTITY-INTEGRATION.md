@@ -30,6 +30,38 @@ signed assertion through newly constructed instances. The host assertion
 source and identity authority remain responsible for binding the assertion to
 the currently authenticated session and preventing cross-session reuse.
 
+## Session-bound assertion schema v2
+
+The host identity boundary requires schema v2 assertions that sign all three
+session-scoping claims:
+
+- `audience`: the intended Factory host/application identifier;
+- `session_binding_digest`: a SHA-256 digest representing the currently
+  authenticated host session, supplied independently by the request-scoped host
+  adapter and compared exactly by the verifier;
+- `assertion_id`: a unique, opaque identifier for the signed assertion.
+
+The host adapter must derive the session digest from a session-specific,
+high-entropy value held by the authenticated host session. It must never expose
+or persist raw cookies, bearer tokens, or session secrets through this boundary.
+The identity authority must sign the digest and audience into the assertion.
+The host adapter returns the current session binding separately from the signed
+assertion so the verifier does not trust the assertion to define its own expected
+session.
+
+Schema v1 remains available to internal/legacy verification paths, but the
+host identity boundary rejects it. Session-bound v2 assertions are checked
+again by the revision/approval persistence services using the same expected
+audience and session digest.
+
+This prevents a valid assertion bound to one session or audience from being
+accepted through this boundary in a different session or application. It is
+not yet a distributed one-time assertion registry: `assertion_id` is signed
+and validated, but replay of the same assertion within the same bound session
+is not globally consumed across processes. The host identity authority remains
+responsible for short lifetimes and issuance discipline until a persistent
+replay-consumption mechanism is implemented.
+
 ## Trust requirements
 
 A production host must:

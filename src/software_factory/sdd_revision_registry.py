@@ -84,6 +84,8 @@ def register_sdd_revision(
     workforce_plan: Mapping[str, Any] | None = None,
     principal_attestation: Mapping[str, Any] | None = None,
     principal_gate: TrustedPrincipalAttestationGate | None = None,
+    principal_expected_audience: str | None = None,
+    principal_session_binding_digest: str | None = None,
     evidence_for_revision_id: str | None = None,
 ) -> dict[str, Any]:
     """Validate and append one immutable revision against the current WorkItem version."""
@@ -113,10 +115,17 @@ def register_sdd_revision(
     provenance_value = _provenance(provenance)
     if (principal_attestation is None) != (principal_gate is None):
         raise SDDRevisionError('principal_attestation and principal_gate must be supplied together')
+    principal_session_values = (principal_expected_audience, principal_session_binding_digest)
+    if any(value is not None for value in principal_session_values) and (
+        not all(value is not None for value in principal_session_values)
+        or principal_attestation is None
+        or principal_gate is None
+    ):
+        raise SDDRevisionError("principal session binding requires principal attestation verification")
     verified_principal = None
     if principal_attestation is not None:
         try:
-            verified_principal = principal_gate.verify(dict(principal_attestation), expected_subject_id=actor_id, required_role=actor_role)
+            verified_principal = principal_gate.verify(dict(principal_attestation), expected_subject_id=actor_id, required_role=actor_role, expected_audience=principal_expected_audience, expected_session_binding_digest=principal_session_binding_digest)
         except (TypeError, ValueError) as error:
             raise SDDRevisionError(f'revision author identity verification failed: {error}') from error
     content_json = _canonical(normalized)

@@ -19,6 +19,10 @@ from software_factory.service import decide_approval
 class PrincipalAssertionSource(Protocol):
     """Request-scoped host adapter backed by the host's authenticated session."""
 
+    def current_session_binding(self) -> Mapping[str, Any]:
+        """Return the trusted audience and digest of the current authenticated session."""
+        ...
+
     def current_principal_assertion(self) -> Mapping[str, Any]:
         """Return a signed assertion for the currently authenticated principal."""
         ...
@@ -39,8 +43,8 @@ class TrustedHostIdentity:
         assertion_source: PrincipalAssertionSource,
         gate: TrustedPrincipalAttestationGate,
     ) -> None:
-        if not callable(getattr(assertion_source, "current_principal_assertion", None)):
-            raise TypeError("assertion_source must provide current_principal_assertion()")
+        if not callable(getattr(assertion_source, "current_principal_assertion", None)) or not callable(getattr(assertion_source, "current_session_binding", None)):
+            raise TypeError("assertion_source must provide current_session_binding() and current_principal_assertion()")
         if not isinstance(gate, TrustedPrincipalAttestationGate):
             raise TypeError("gate must be a TrustedPrincipalAttestationGate")
         self._source = assertion_source
@@ -48,7 +52,7 @@ class TrustedHostIdentity:
         self._assertion_consumed = False
         self._assertion_lock = Lock()
 
-    def _verified_assertion(self, *, required_role: str) -> tuple[dict[str, Any], dict[str, Any]]:
+    def _verified_assertion(self, *, required_role: str) -> tuple[dict[str, Any], dict[str, Any], str, str]:
         # Make the one-attempt transition atomic for concurrent callers.
         with self._assertion_lock:
             if self._assertion_consumed:
@@ -56,6 +60,15 @@ class TrustedHostIdentity:
             # Consume before reading or verifying so failures cannot be retried
             # with a different payload inside the same request context.
             self._assertion_consumed = True
+        binding = self._source.current_session_binding()
+        if not isinstance(binding, Mapping):
+            raise ValueError("host session binding must be an object")
+        audience = binding.get("audience")
+        session_digest = binding.get("session_binding_digest")
+        if not isinstance(audience, str) or not audience.strip():
+            raise ValueError("host session binding has no audience")
+        if not isinstance(session_digest, str) or len(session_digest) != 64 or any(c not in "0123456789abcdef" for c in session_digest):
+            raise ValueError("host session binding digest is invalid")
         raw = self._source.current_principal_assertion()
         if not isinstance(raw, Mapping):
             raise ValueError("host principal assertion must be an object")
@@ -67,8 +80,10 @@ class TrustedHostIdentity:
             assertion,
             expected_subject_id=subject_id,
             required_role=required_role,
+            expected_audience=audience,
+            expected_session_binding_digest=session_digest,
         )
-        return assertion, verified
+        return assertion, verified, audience, session_digest
 
     def register_sdd_revision(
         self,
@@ -82,7 +97,7 @@ class TrustedHostIdentity:
         forbidden = {"actor_id", "principal_attestation", "principal_gate"}
         if forbidden.intersection(registration_options):
             raise ValueError("identity fields are supplied by TrustedHostIdentity, not callers")
-        assertion, principal = self._verified_assertion(required_role=actor_role)
+        assertion, principal, audience, session_digest = self._verified_assertion(required_role=actor_role)
         return register_sdd_revision(
             database_path,
             artifact,
@@ -90,6 +105,8 @@ class TrustedHostIdentity:
             actor_role=actor_role,
             principal_attestation=assertion,
             principal_gate=self._gate,
+            principal_expected_audience=audience,
+            principal_session_binding_digest=session_digest,
             **registration_options,
         )
 
@@ -102,7 +119,7 @@ class TrustedHostIdentity:
         expected_version: int,
     ) -> dict[str, Any]:
         """Record an SDD decision using the host-authenticated reviewer."""
-        assertion, principal = self._verified_assertion(required_role="reviewer")
+        assertion, principal, audience, session_digest = self._verified_assertion(required_role="reviewer")
         return decide_approval(
             database_path,
             approval_id=approval_id,
@@ -111,4 +128,6 @@ class TrustedHostIdentity:
             reviewer_id=principal["subject_id"],
             reviewer_attestation=assertion,
             reviewer_gate=self._gate,
+            reviewer_expected_audience=audience,
+            reviewer_session_binding_digest=session_digest,
         )

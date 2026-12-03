@@ -471,6 +471,8 @@ def decide_approval(
     reviewer_id: str | None = None,
     reviewer_attestation: dict[str, Any] | None = None,
     reviewer_gate: TrustedPrincipalAttestationGate | None = None,
+    reviewer_expected_audience: str | None = None,
+    reviewer_session_binding_digest: str | None = None,
 ) -> dict[str, Any]:
     """Decide an approval and optionally bind a trusted SDD reviewer identity.
 
@@ -489,6 +491,12 @@ def decide_approval(
         value is not None for value in reviewer_values
     ):
         raise ValueError("reviewer_id, reviewer_attestation, and reviewer_gate must be supplied together")
+    reviewer_session_values = (reviewer_expected_audience, reviewer_session_binding_digest)
+    if any(value is not None for value in reviewer_session_values) and (
+        not all(value is not None for value in reviewer_session_values)
+        or not all(value is not None for value in reviewer_values)
+    ):
+        raise ValueError("reviewer session binding requires reviewer identity verification")
 
     with session(database_path) as connection:
         connection.execute("BEGIN IMMEDIATE")
@@ -557,6 +565,8 @@ def decide_approval(
                         dict(reviewer_attestation),
                         expected_subject_id=_required(reviewer_id, "reviewer id"),
                         required_role="reviewer",
+                        expected_audience=reviewer_expected_audience,
+                        expected_session_binding_digest=reviewer_session_binding_digest,
                     )
                 except (TypeError, ValueError) as error:
                     raise ValueError(f"reviewer identity verification failed: {error}") from error

@@ -32,7 +32,7 @@ def _artifact(work_item_id):
         "assumptions":[],"dependencies":[],"unresolved_questions":[],
     }
 
-def _identity(tmp_path, subject="author-1", role="product_owner"):
+def _identity(tmp_path, subject="author-1", role="product_owner", session_binding=None):
     key=Ed25519PrivateKey.generate()
     public=key.public_key().public_bytes(Encoding.Raw,PublicFormat.Raw)
     trust=tmp_path/"identity-trust.json"
@@ -48,6 +48,11 @@ def _identity(tmp_path, subject="author-1", role="product_owner"):
         issuer="https://id.example",subject_id=subject,roles=[role],
         authn_context="mfa",assurance_level="high",signer_id="idp",
         issued_at=now.isoformat(),expires_at=(now+timedelta(minutes=5)).isoformat(),
+        **({
+            "audience": session_binding["audience"],
+            "session_binding_digest": session_binding["session_binding_digest"],
+            "assertion_id": "test-assertion-" + subject,
+        } if session_binding is not None else {}),
     )
     manifest=finalize_principal_attestation(manifest,signature=key.sign(principal_attestation_signing_payload(manifest)))
     return gate,manifest
