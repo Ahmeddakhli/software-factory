@@ -879,8 +879,8 @@ class AcaSandboxSdkClient:
             reported_exit = 128 + abs(reported_exit)
         return ExecutionResult(
             exit_code=reported_exit,
-            stdout=stdout_bytes.decode("utf-8", errors="replace"),
-            stderr=stderr_bytes.decode("utf-8", errors="replace"),
+            stdout=stdout_bytes.decode("utf-8", errors="surrogateescape"),
+            stderr=stderr_bytes.decode("utf-8", errors="surrogateescape"),
         )
 
     def _run_file_helper(self, sandbox: Any, payload: dict[str, Any]) -> dict[str, Any]:
