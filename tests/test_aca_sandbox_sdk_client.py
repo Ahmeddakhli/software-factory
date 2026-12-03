@@ -57,6 +57,15 @@ class FakeSandbox:
 
     def exec(self, command):
         self.commands.append(command)
+        if "SF_ARGV_RUNNER_V1" in command:
+            output = json.dumps({
+                "exit_code": 0,
+                "timed_out": False,
+                "output_exceeded": False,
+                "stdout_base64": base64.b64encode(b"argv-ok").decode("ascii"),
+                "stderr_base64": "",
+            })
+            return SimpleNamespace(exit_code=0, stdout=output, stderr="")
         if command == "id -u; id -u nobody; id -g nobody; command -v su; command -v prlimit; command -v timeout; command -v pkill":
             return SimpleNamespace(exit_code=0, stdout="0\n65534\n65534\n/usr/bin/su\n/usr/bin/prlimit\n/usr/bin/timeout\n/usr/bin/pkill\n", stderr="")
         if "base64.b64decode" in command:
@@ -395,3 +404,22 @@ def test_shell_free_argv_runner_bounds_execution_time_and_output(tmp_path):
     timeout_metadata = json.loads(timed_out.stdout)
     assert timeout_metadata["timed_out"] is True
     assert timeout_metadata["exit_code"] == 124
+
+
+
+def test_sdk_client_uses_shell_free_argv_runner_with_cpu_and_output_bounds():
+    sandbox = FakeSandbox()
+    client, _group = make_client(sandbox)
+    result = client.execute_argv(
+        sandbox.sandbox_id,
+        ["python", "-m", "pytest"],
+        timeout_seconds=60,
+        cpu_seconds=30,
+        max_output_bytes=1024,
+    )
+    assert result.exit_code == 0
+    assert result.stdout == "argv-ok"
+    assert any(
+        "SF_ARGV_RUNNER_V1" in command and "prlimit --cpu=30:30" in command
+        for command in sandbox.commands
+    )
