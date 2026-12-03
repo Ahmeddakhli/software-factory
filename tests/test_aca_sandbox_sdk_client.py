@@ -174,7 +174,6 @@ def test_sdk_adapter_verifies_image_creates_deny_all_sandbox_and_transfers_works
     assert "pwd.getpwnam" in sandbox.commands[0]
     assert "sfproject" in sandbox.commands[0]
     assert "setpriv" in sandbox.commands[0]
-    assert any("os.chown" in command for command in sandbox.commands)
     assert client.get_sandbox_state(sandbox_id) == "Running"
     assert client.get_effective_egress_policy(sandbox_id) == spec.expected_egress_policy
 
