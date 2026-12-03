@@ -340,4 +340,9 @@ def test_session_bound_reviewer_assertion_cannot_approve_two_revisions(tmp_path)
     assert len(rows) == 1
     assert rows[0]["operation_kind"] == "sdd.approval.decide"
     assert rows[0]["operation_id"] == f"{first_approval['approval_id']}:1"
-    assert service.list_approvals(database, work_item_id=item["work_item_id"])[1]["status"] == "Pending"
+    with connect(database) as connection:
+        pending = connection.execute(
+            "SELECT status FROM approvals WHERE approval_id = ?",
+            (second_approval["approval_id"],),
+        ).fetchone()
+    assert pending["status"] == "Pending"
