@@ -9,7 +9,7 @@ from software_factory.readiness import readiness_status
 def test_readiness_report_is_read_only_and_fails_closed():
     report = readiness_status()
 
-    assert report["report_schema_version"] == 2
+    assert report["report_schema_version"] == 3
     assert report["read_only"] is True
     assert report["side_effects_performed"] is False
     assert report["project_code_executed"] is False
@@ -27,6 +27,14 @@ def test_readiness_report_is_read_only_and_fails_closed():
     assert report["gate_assessments"]["worker_execution"]["status"] == "blocked"
     assert report["gate_assessments"]["worker_execution"]["environment_qualification"] == "not_qualified"
     assert report["gate_assessments"]["deployment"]["operational_proof"] == "not_proven"
+    assert report["gate_assessments"]["deployment"]["implementation"] == "not_implemented"
+    assert report["gate_assessments"]["deployment"]["source"] == "delivery.deployment"
+    assert "No deployment broker" in report["gate_assessments"]["deployment"]["reason"]
+    assert report["gate_assessments"]["worker_execution"]["environment_qualification"] == "not_qualified"
+    assert report["gate_assessments"]["worker_execution"]["implementation"] == "present_fail_closed"
+    assert report["gate_assessments"]["remote_model_invocation"]["implementation"] == "adapter_contract_present_invocation_disabled"
+    assert report["gate_assessments"]["trusted_verification"]["implementation"] == "fixture_only_trusted_path_unqualified"
+    assert report["gate_assessments"]["github_draft_pr_creation"]["implementation"] == "payload_contract_only"
     assert report["evidence_boundaries"]["automated_tests"] == "not_inspected_by_this_read_only_command"
     assert report["evidence_boundaries"]["live_operational_proof"] == "not_proven"
     assert report["evidence_boundaries"]["production_readiness"] == "not_established"
