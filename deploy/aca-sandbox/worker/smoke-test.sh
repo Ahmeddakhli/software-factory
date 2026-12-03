@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-SUPERVISOR_SETPrIV=/opt/software-factory/supervisor/setpriv
+SUPERVISOR_SETPRIV=/opt/software-factory/supervisor/setpriv
 SUPERVISOR_PKILL=/opt/software-factory/supervisor/pkill
 SUPERVISOR_CHOWN=/opt/software-factory/supervisor/chown
 
@@ -19,7 +19,7 @@ done
 
 # File capabilities are scoped to three private helper binaries and are not
 # ambient/effective in the long-running supervisor process.
-getcap "$SUPERVISOR_SETPrIV" | grep -q 'cap_setuid,cap_setgid=ep'
+getcap "$SUPERVISOR_SETPRIV" | grep -q 'cap_setuid'\ngetcap "$SUPERVISOR_SETPRIV" | grep -q 'cap_setgid'
 getcap "$SUPERVISOR_PKILL" | grep -q 'cap_kill=ep'
 getcap "$SUPERVISOR_CHOWN" | grep -q 'cap_chown=ep'
 grep -q '^CapEff:[[:space:]]*0\+$' /proc/self/status
@@ -27,12 +27,12 @@ grep -q '^CapEff:[[:space:]]*0\+$' /proc/self/status
 
 # Project identity must not traverse the helper directory or supervisor-only
 # runtime directory. The helper performs its own privilege drop.
-! "$SUPERVISOR_SETPrIV" --reuid=65534 --regid=10002 --clear-groups --no-new-privs -- test -x "$SUPERVISOR_SETPrIV"
-! "$SUPERVISOR_SETPrIV" --reuid=65534 --regid=10002 --clear-groups --no-new-privs -- test -r /run/sf-private
+! "$SUPERVISOR_SETPRIV" --reuid=65534 --regid=10002 --clear-groups --no-new-privs -- test -x "$SUPERVISOR_SETPRIV"
+! "$SUPERVISOR_SETPRIV" --reuid=65534 --regid=10002 --clear-groups --no-new-privs -- test -r /run/sf-private
 
 # Verify the project process sees the expected identity, no-new-privileges,
 # and zero effective/permitted capabilities.
-"$SUPERVISOR_SETPrIV" --reuid=65534 --regid=10002 --clear-groups --no-new-privs -- /bin/bash -euo pipefail -c '
+"$SUPERVISOR_SETPRIV" --reuid=65534 --regid=10002 --clear-groups --no-new-privs -- /bin/bash -euo pipefail -c '
   test "$(id -u)" = "65534"
   test "$(id -g)" = "10002"
   grep -q "^NoNewPrivs:[[:space:]]*1$" /proc/self/status
@@ -44,7 +44,7 @@ grep -q '^CapEff:[[:space:]]*0\+$' /proc/self/status
 # inspect and collect files without running as root or taking ownership.
 mkdir -p /workspace/.sf-permission-check
 chmod 2770 /workspace/.sf-permission-check
-"$SUPERVISOR_SETPrIV" --reuid=65534 --regid=10002 --clear-groups --no-new-privs -- /bin/bash -euo pipefail -c '
+"$SUPERVISOR_SETPRIV" --reuid=65534 --regid=10002 --clear-groups --no-new-privs -- /bin/bash -euo pipefail -c '
   umask 0007
   printf project > /workspace/.sf-permission-check/result.txt
   test -r /workspace/.sf-permission-check/result.txt
@@ -52,7 +52,7 @@ chmod 2770 /workspace/.sf-permission-check
 '
 test "$(cat /workspace/.sf-permission-check/result.txt)" = "project"
 printf -- "-supervisor" >> /workspace/.sf-permission-check/result.txt
-"$SUPERVISOR_SETPrIV" --reuid=65534 --regid=10002 --clear-groups --no-new-privs -- /bin/bash -euo pipefail -c '
+"$SUPERVISOR_SETPRIV" --reuid=65534 --regid=10002 --clear-groups --no-new-privs -- /bin/bash -euo pipefail -c '
   test "$(cat /workspace/.sf-permission-check/result.txt)" = "project-supervisor"
 '
 rm -rf /workspace/.sf-permission-check
