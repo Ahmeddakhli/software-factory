@@ -1,6 +1,11 @@
 from __future__ import annotations
 
 import os
+import hashlib
+import json
+import secrets
+import tarfile
+from io import BytesIO
 import sqlite3
 
 import pytest
@@ -12,7 +17,7 @@ from software_factory.backup import (
     create_backup_key,
     restore_backup,
 )
-from software_factory.db import connect
+from software_factory.db import SCHEMA_VERSION, connect
 
 
 def _factory_fixture(tmp_path):
@@ -138,3 +143,57 @@ def test_restore_rejects_missing_key_file(tmp_path):
     key.unlink()
     with pytest.raises(BackupError, match="regular"):
         restore_backup(backup, key, tmp_path / "restore")
+
+
+
+def test_restore_remains_compatible_with_legacy_v1_gzip_backups(tmp_path):
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+    database, artifact_root, digest = _factory_fixture(tmp_path)
+    key_path = tmp_path / "legacy-key.bin"
+    create_backup_key(key_path)
+    database_bytes = database.read_bytes()
+    artifact_path = artifact_root / "sha256" / digest[:2] / digest
+    artifact_bytes = artifact_path.read_bytes()
+    manifest = {
+        "format": "software-factory-full-backup",
+        "manifest_version": 1,
+        "created_at": "2026-12-03T00:00:00+00:00",
+        "database_schema_version": SCHEMA_VERSION,
+        "entries": [
+            {
+                "path": "database.sqlite3",
+                "sha256": hashlib.sha256(database_bytes).hexdigest(),
+                "size_bytes": len(database_bytes),
+            },
+            {
+                "path": f"artifacts/sha256/{digest[:2]}/{digest}",
+                "sha256": hashlib.sha256(artifact_bytes).hexdigest(),
+                "size_bytes": len(artifact_bytes),
+            },
+        ],
+    }
+    archive_buffer = BytesIO()
+    with tarfile.open(fileobj=archive_buffer, mode="w:gz") as archive:
+        for name, data in [
+            ("database.sqlite3", database_bytes),
+            (f"artifacts/sha256/{digest[:2]}/{digest}", artifact_bytes),
+            ("manifest.json", json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode()),
+        ]:
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            info.mode = 0o600
+            archive.addfile(info, BytesIO(data))
+    magic = b"SFBK\x01"
+    nonce = secrets.token_bytes(12)
+    legacy_file = tmp_path / "legacy-v1.sfb"
+    legacy_file.write_bytes(
+        magic + nonce + AESGCM(key_path.read_bytes()).encrypt(
+            nonce, archive_buffer.getvalue(), magic
+        )
+    )
+
+    restored = restore_backup(legacy_file, key_path, tmp_path / "legacy-restored")
+    restored_store = ArtifactStore(tmp_path / "legacy-restored" / "artifacts")
+    assert restored["restored"] is True
+    assert restored_store.get_bytes(digest) == b"verified immutable artifact"
