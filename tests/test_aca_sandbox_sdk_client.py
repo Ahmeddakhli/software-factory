@@ -81,7 +81,7 @@ class FakeSandbox:
 def _tempdir_response(prefix):
     return SimpleNamespace(
         exit_code=0,
-        stdout=json.dumps({"path": f"/tmp/{prefix}test", "mode": 0o700}),
+        stdout=json.dumps({"path": f"/home/sandbox/{prefix}test", "home": "/home/sandbox", "mode": 0o700, "home_mode": 0o700}),
         stderr="",
     )
 
