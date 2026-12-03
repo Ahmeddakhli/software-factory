@@ -279,6 +279,7 @@ def create_backup(
     return {
         "backup_file": str(output),
         "encrypted": True,
+        "format_version": 2,
         "cipher": "AES-256-GCM",
         "database_schema_version": schema_version,
         "artifact_count": len(artifacts),
@@ -301,16 +302,24 @@ def restore_backup(
     if target.exists() or target.is_symlink() or not target.name:
         raise BackupError("restore destination must be a new directory")
     encrypted = _read_regular_file_no_follow(source, _MAX_BACKUP_BYTES)
-    if len(encrypted) > _MAX_BACKUP_BYTES or len(encrypted) < len(_MAGIC) + _NONCE_BYTES + 16:
+    if len(encrypted) > _MAX_BACKUP_BYTES:
         raise BackupError("encrypted backup has an invalid size")
-    if encrypted[:len(_MAGIC)] != _MAGIC:
+    if encrypted.startswith(_MAGIC_V1):
+        format_magic = _MAGIC_V1
+        archive_mode = "r:gz"
+    elif encrypted.startswith(_MAGIC_V2):
+        format_magic = _MAGIC_V2
+        archive_mode = "r:"
+    else:
         raise BackupError("backup format or version is unsupported")
+    if len(encrypted) < len(format_magic) + _NONCE_BYTES + 16:
+        raise BackupError("encrypted backup has an invalid size")
     key = _load_key(key_path)
-    nonce_start = len(_MAGIC)
+    nonce_start = len(format_magic)
     nonce = encrypted[nonce_start:nonce_start + _NONCE_BYTES]
     try:
         plaintext = crypto(key).decrypt(
-            nonce, encrypted[nonce_start + _NONCE_BYTES:], _MAGIC
+            nonce, encrypted[nonce_start + _NONCE_BYTES:], format_magic
         )
     except Exception as error:
         raise BackupError("backup authentication failed (wrong key or modified ciphertext)") from error
@@ -318,7 +327,7 @@ def restore_backup(
         raise BackupError("decrypted backup exceeds its size limit")
 
     payloads: dict[str, bytes] = {}
-    with tarfile.open(fileobj=BytesIO(plaintext), mode="r:") as archive:
+    with tarfile.open(fileobj=BytesIO(plaintext), mode=archive_mode) as archive:
         members = archive.getmembers()
         if not members or len(members) > _MAX_ARTIFACTS + 2:
             raise BackupError("backup archive contains an invalid number of entries")
