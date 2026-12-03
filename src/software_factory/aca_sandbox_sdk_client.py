@@ -333,13 +333,14 @@ class AcaSandboxSDKClient:
             if effective != create_request["egress_policy"]:
                 raise AcaSandboxError("Azure sandbox did not apply exact deny-by-default egress policy")
 
-            preflight = sandbox.exec(
+            preflight = self._exec(
+                sandbox,
                 "command -v timeout >/dev/null 2>&1 && "
                 "python3 -I -c 'import software_factory.workspace_extract, "
-                "software_factory.workspace, software_factory.artifacts'"
+                "software_factory.workspace, software_factory.artifacts'",
+                timeout_seconds=15,
             )
-            exit_code = _get(preflight, "exit_code", "returncode", default=None)
-            if type(exit_code) is not int or exit_code != 0:
+            if preflight.exit_code != 0:
                 raise AcaSandboxError("pinned Worker image lacks required Factory runtime dependencies")
             return sandbox_id
         except Exception as error:
