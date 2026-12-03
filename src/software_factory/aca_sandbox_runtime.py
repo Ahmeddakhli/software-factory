@@ -171,6 +171,7 @@ def _validate_build_output_request(value: Any) -> str:
         or len(directory) > 256
         or path.as_posix() != directory
         or any(part in {"", ".", ".."} for part in path.parts)
+        or any(part.lower() in {".git", ".ssh", ".aws", ".azure", ".kube", ".gnupg", ".docker", ".config", ".terraform", "secrets"} or part.lower().startswith(".env") for part in path.parts)
         or any(ord(char) < 32 for char in directory)
     ):
         raise ValueError("build output directory must be a safe relative POSIX path")
