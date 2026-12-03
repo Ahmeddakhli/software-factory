@@ -14,6 +14,7 @@ from software_factory.deployment_store import (
     DeploymentLedgerError,
     DeploymentRunAuthorizer,
     get_deployment_run_by_approval,
+    list_deployment_runs,
     transition_deployment_run,
 )
 
@@ -98,14 +99,25 @@ class CloudflarePagesDeploymentBroker:
         if previous_deployment_id is not None:
             if environment == "preview":
                 raise CloudflarePagesError("preview deployments do not support rollback targets")
-            previous = client.get_deployment(project, previous_deployment_id)
-            previous_stage = previous.get("latest_stage")
-            if not isinstance(previous_stage, dict) or previous_stage.get("status") != "success":
-                raise CloudflarePagesError("rollback target must be a previously successful deployment")
-            previous_url = previous.get("url")
-            if not isinstance(previous_url, str):
-                raise CloudflarePagesError("rollback target is missing its deployment URL")
-            client._validate_deployment_url(previous_url)
+            previous = next(
+                (
+                    run for run in list_deployment_runs(
+                        self.database_path,
+                        project_id=factory_project_id,
+                        environment=environment,
+                    )
+                    if run["provider_deployment_id"] == previous_deployment_id
+                    and run["status"] == "Healthy"
+                    and run["target_id"] == project
+                    and isinstance(run["deployment_url"], str)
+                ),
+                None,
+            )
+            if previous is None:
+                raise CloudflarePagesError(
+                    "rollback target must be a Factory-recorded healthy deployment for this exact project and environment"
+                )
+            client._validate_deployment_url(previous["deployment_url"])
 
         try:
             created = client.deploy_static(
@@ -245,7 +257,7 @@ class CloudflarePagesDeploymentBroker:
         try:
             rollback_result = client.rollback(environment, previous_deployment_id)
             rollback_id = rollback_result.get("id", previous_deployment_id)
-            rollback_url = rollback_result.get("url", previous["url"])
+            rollback_url = rollback_result.get("url", previous["deployment_url"])
             client._validate_deployment_url(rollback_url)
             client.wait_for_deployment(
                 project,
