@@ -1,6 +1,20 @@
-# Build context: repository root
-# This is a trusted control/worker image. Project code is always launched as
-# the separate unprivileged sfproject account by AcaSandboxSDKClient.
+# Build context: repository root.
+# The runtime image is non-root by default; all project code and helpers run
+# as sfproject (UID/GID 10001) with no-new-privileges and no capabilities.
+
+FROM python:3.12-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64 AS build
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1
+
+WORKDIR /build
+COPY pyproject.toml README.md ./
+COPY src ./src
+COPY requirements/worker-build.lock ./requirements/worker-build.lock
+
+RUN python -m pip install --only-binary=:all: --no-cache-dir -r requirements/worker-build.lock \
+    && python -m build --wheel --no-isolation --outdir /wheels .
 
 FROM python:3.12-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64
 
@@ -37,20 +51,17 @@ RUN apt-get update \
        util-linux \
     && rm -rf /var/lib/apt/lists/*
 
-WORKDIR /opt/software-factory
-COPY pyproject.toml README.md ./
-COPY src ./src
+COPY --from=build /wheels /wheels
 
-RUN python -m pip install --no-cache-dir . \
+RUN python -m pip install --only-binary=:all: --no-cache-dir --no-deps /wheels/software_factory-0.1.0-py3-none-any.whl \
     && groupadd --gid 10001 sfproject \
     && useradd --uid 10001 --gid 10001 --create-home \
        --home-dir /home/sfproject --shell /usr/sbin/nologin sfproject \
     && install -d -o sfproject -g sfproject -m 0700 /home/sfproject/.tmp \
     && chmod 0700 /home/sfproject /root \
-    && install -d -o root -g root -m 0755 /workspace \
+    && install -d -o sfproject -g sfproject -m 0700 /workspace \
     && find / -xdev -type f -perm /6000 -exec chmod a-s {} + \
     && test -x /usr/bin/setpriv \
-    && test -x /usr/bin/runuser \
     && test -x /usr/bin/timeout \
     && ! command -v sudo \
     && test -z "$(find / -xdev -type f -perm /6000 -print -quit)" \
@@ -60,7 +71,7 @@ RUN python -m pip install --no-cache-dir . \
        HOME=/home/sfproject USER=sfproject LOGNAME=sfproject \
        PATH=/usr/local/bin:/usr/bin:/bin /usr/bin/id -u | grep -qx 10001
 
-USER root
+USER sfproject
 WORKDIR /workspace
 
 # SandboxGroupClient supplies its own idle entrypoint/cmd at sandbox creation.
