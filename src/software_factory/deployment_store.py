@@ -409,14 +409,14 @@ def deployment_ledger_status() -> dict[str, Any]:
         "cloudflare_pages_adapter": "available",
         "approval_bound": True,
         "trusted_owner_identity": "not_configured",
-        "sandbox_provider_client": "not_configured",
-        "build_artifact_handoff": "runtime_contract_and_materializer_present_provider_collection_not_configured",
+        "sandbox_provider_client": "sdk_adapter_present_not_configured",
+        "build_artifact_handoff": "sdk_collection_and_materializer_present_not_configured",
         "promotion_order": "preview_to_staging_to_production",
         "same_artifact_and_commit_required": True,
         "live_deployment_enabled": False,
         "reason": (
             "The broker and provider adapter are implemented, but live enablement still requires "
-            "a concrete qualified isolated build runtime and provider-backed build-output collection, "
+            "a qualified sandbox group and signed G-A/G-B proof for the SDK adapter, "
             "a trusted owner identity provider, owner-configured Pages projects and credentials, "
             "and a disposable promotion/rollback drill."
         ),
