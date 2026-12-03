@@ -117,7 +117,8 @@ def test_broker_persists_healthy_preview_and_prevents_duplicate_provider_calls(t
         HttpResponse(200, {"content-type": "text/html"}, b"healthy"),
     ])
     broker = CloudflarePagesDeploymentBroker(
-        database, CloudflarePagesClient(_config(), transport=transport)
+        database, CloudflarePagesClient(_config(), transport=transport),
+        qualification_check=lambda: True,
     )
     approval_id = _approve(database, broker, output, work_item_id, "preview")
 
@@ -167,7 +168,8 @@ def test_broker_requires_preview_and_rolls_back_unhealthy_staging_release(tmp_pa
         HttpResponse(200, {"content-type": "text/html"}, b"preview healthy"),
     ])
     preview_broker = CloudflarePagesDeploymentBroker(
-        database, CloudflarePagesClient(_config(), transport=preview_transport)
+        database, CloudflarePagesClient(_config(), transport=preview_transport),
+        qualification_check=lambda: True,
     )
     preview_approval = _approve(database, preview_broker, output, work_item_id, "preview")
     preview = preview_broker.deploy_static(
@@ -194,7 +196,8 @@ def test_broker_requires_preview_and_rolls_back_unhealthy_staging_release(tmp_pa
         HttpResponse(200, {"content-type": "text/html"}, b"staging healthy"),
     ])
     first_staging_broker = CloudflarePagesDeploymentBroker(
-        database, CloudflarePagesClient(_config(), transport=first_staging_transport)
+        database, CloudflarePagesClient(_config(), transport=first_staging_transport),
+        qualification_check=lambda: True,
     )
     first_approval = _approve(database, first_staging_broker, output, work_item_id, "staging")
     first_staging = first_staging_broker.deploy_static(
@@ -229,7 +232,8 @@ def test_broker_requires_preview_and_rolls_back_unhealthy_staging_release(tmp_pa
         HttpResponse(200, {"content-type": "text/html"}, b"restored"),
     ])
     second_staging_broker = CloudflarePagesDeploymentBroker(
-        database, CloudflarePagesClient(_config(), transport=second_staging_transport)
+        database, CloudflarePagesClient(_config(), transport=second_staging_transport),
+        qualification_check=lambda: True,
     )
     second_approval = _approve(
         database, second_staging_broker, output, work_item_id, "staging",
@@ -271,7 +275,8 @@ def test_broker_marks_production_recovery_required_when_no_previous_release_exis
         HttpResponse(200, {"content-type": "text/html"}, b"preview healthy"),
     ])
     preview_broker = CloudflarePagesDeploymentBroker(
-        database, CloudflarePagesClient(_config(), transport=preview_transport)
+        database, CloudflarePagesClient(_config(), transport=preview_transport),
+        qualification_check=lambda: True,
     )
     preview_approval = _approve(database, preview_broker, output, work_item_id, "preview", commit="b" * 40)
     preview = preview_broker.deploy_static(
@@ -298,7 +303,8 @@ def test_broker_marks_production_recovery_required_when_no_previous_release_exis
         HttpResponse(200, {"content-type": "text/html"}, b"staging healthy"),
     ])
     staging_broker = CloudflarePagesDeploymentBroker(
-        database, CloudflarePagesClient(_config(), transport=staging_transport)
+        database, CloudflarePagesClient(_config(), transport=staging_transport),
+        qualification_check=lambda: True,
     )
     staging_approval = _approve(database, staging_broker, output, work_item_id, "staging", commit="b" * 40)
     staging = staging_broker.deploy_static(
@@ -325,7 +331,8 @@ def test_broker_marks_production_recovery_required_when_no_previous_release_exis
         HttpResponse(500, {"content-type": "text/plain"}, b"unhealthy"),
     ])
     production_broker = CloudflarePagesDeploymentBroker(
-        database, CloudflarePagesClient(_config(), transport=production_transport)
+        database, CloudflarePagesClient(_config(), transport=production_transport),
+        qualification_check=lambda: True,
     )
     production_approval = _approve(
         database, production_broker, output, work_item_id, "production", commit="b" * 40
