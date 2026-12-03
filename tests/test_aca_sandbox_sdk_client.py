@@ -238,8 +238,8 @@ def test_sdk_client_collects_build_output_with_source_provenance(tmp_path):
     assert result.source_revision == REVISION
     assert sandbox.commands[0] == "id -u; id -u nobody; id -g nobody; command -v su; command -v prlimit; command -v timeout; command -v pkill"
     assert "base64.b64decode" in sandbox.commands[2]
-    assert "timeout --signal=TERM" in sandbox.commands[1]
-    assert "su -s /bin/bash nobody" not in sandbox.commands[1]
+    assert "timeout --signal=TERM" in sandbox.commands[2]
+    assert "su -s /bin/bash nobody" not in sandbox.commands[2]
 
 
 
