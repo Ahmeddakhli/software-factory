@@ -39,7 +39,7 @@ does not itself establish a sandbox boundary.
 - PHP CLI and common Laravel extensions, plus Composer.
 - Node.js and npm.
 - Git.
-- `su`, `setpriv`, `prlimit`, `timeout`, and `pkill` for the supervisor's
+- `setpriv`, `prlimit`, `timeout`, and `pkill` for the supervisor's
   bounded process lifecycle.
 
 This image supplies toolchains, not project dependencies. Composer/npm/pip
