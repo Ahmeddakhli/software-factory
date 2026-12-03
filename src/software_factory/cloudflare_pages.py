@@ -466,6 +466,7 @@ class CloudflarePagesClient:
             ).hexdigest(),
             "content_manifest_sha256": plan["content_manifest_sha256"],
             "plan_digest": plan["plan_digest"],
+            "deployment_run_id": authorization.get("deployment_run_id"),
             "provider_stage": result.get("latest_stage", {}),
             "build_executed_by_provider": False,
         }
