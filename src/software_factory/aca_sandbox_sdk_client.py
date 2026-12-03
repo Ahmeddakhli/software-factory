@@ -877,6 +877,95 @@ class AcaSandboxSdkClient:
         )
 
 
+    def execute_argv(
+        self,
+        sandbox_id: str,
+        argv: list[str],
+        *,
+        timeout_seconds: int,
+        cpu_seconds: int,
+        max_output_bytes: int,
+    ) -> ExecutionResult:
+        sandbox = self._sandbox(sandbox_id)
+        if (
+            not isinstance(argv, list) or not argv or len(argv) > 128
+            or any(not isinstance(part, str) or not part or "\x00" in part or len(part) > 2048 for part in argv)
+            or sum(len(part.encode("utf-8")) for part in argv) > 8192
+        ):
+            raise ValueError("process argv exceeds its immutable argument limits")
+        if type(timeout_seconds) is not int or not 1 <= timeout_seconds <= self.spec.max_runtime_seconds:
+            raise ValueError("runtime timeout exceeds the immutable sandbox limit")
+        if type(cpu_seconds) is not int or not 1 <= cpu_seconds <= self.spec.max_runtime_seconds:
+            raise ValueError("runtime CPU limit exceeds the immutable sandbox limit")
+        if type(max_output_bytes) is not int or not 1 <= max_output_bytes <= _MAX_COMMAND_OUTPUT_BYTES:
+            raise ValueError("command output limit must be between 1 and 64 KiB")
+        self._assert_unprivileged_execution_available(sandbox)
+        payload = base64.b64encode(json.dumps({
+            "argv": argv,
+            "timeout_seconds": timeout_seconds,
+            "max_output_bytes": max_output_bytes,
+        }, sort_keys=True, separators=(",", ":")).encode("utf-8")).decode("ascii")
+        script = base64.b64encode(_argv_runner_script().encode("utf-8")).decode("ascii")
+        launcher = (
+            "python3 -c "
+            + shlex.quote("import base64,sys;exec(base64.b64decode(sys.argv[1]))")
+            + " "
+            + shlex.quote(script)
+            + " "
+            + shlex.quote(payload)
+            + " SF_ARGV_RUNNER_V1"
+        )
+        worker_command = f"su -s /bin/bash nobody -c {shlex.quote(launcher)}"
+        worker_command = f"prlimit --cpu={cpu_seconds}:{cpu_seconds} -- {worker_command}"
+        wrapped = (
+            f"timeout --signal=TERM --kill-after=5s {timeout_seconds + 5}s "
+            f"{worker_command}"
+        )
+        result = sandbox.exec(wrapped)
+        _run_root_command(
+            sandbox,
+            "pkill -TERM -u nobody || true; sleep 0.2; pkill -KILL -u nobody || true",
+            purpose="terminate any leftover unprivileged project processes",
+        )
+        exit_code = _get(result, "exit_code", default=_get(result, "returncode", default=None))
+        stdout = _get(result, "stdout", default="")
+        if type(exit_code) is not int or exit_code != 0 or not isinstance(stdout, str):
+            raise AcaSandboxError("bounded argv runner failed inside the sandbox")
+        if len(stdout.encode("utf-8")) > 96 * 1024:
+            raise AcaSandboxError("bounded argv runner metadata exceeds its output limit")
+        try:
+            metadata = json.loads(stdout)
+        except json.JSONDecodeError as error:
+            raise AcaSandboxError("bounded argv runner returned invalid metadata") from error
+        if (
+            set(metadata) != {"exit_code", "timed_out", "output_exceeded", "stdout_base64", "stderr_base64"}
+            or type(metadata.get("exit_code")) is not int
+            or type(metadata.get("timed_out")) is not bool
+            or type(metadata.get("output_exceeded")) is not bool
+            or not isinstance(metadata.get("stdout_base64"), str)
+            or not isinstance(metadata.get("stderr_base64"), str)
+        ):
+            raise AcaSandboxError("bounded argv runner metadata is invalid")
+        try:
+            stdout_bytes = base64.b64decode(metadata["stdout_base64"], validate=True)
+            stderr_bytes = base64.b64decode(metadata["stderr_base64"], validate=True)
+        except ValueError as error:
+            raise AcaSandboxError("bounded argv runner output is invalid base64") from error
+        if len(stdout_bytes) + len(stderr_bytes) > max_output_bytes:
+            raise AcaSandboxError("bounded argv runner exceeded its output limit")
+        if metadata["timed_out"]:
+            raise AcaSandboxError("sandbox process exceeded its wall-clock timeout")
+        if metadata["output_exceeded"]:
+            raise AcaSandboxError("sandbox process exceeded its output limit")
+        reported_exit = metadata["exit_code"]
+        if reported_exit < 0:
+            reported_exit = 128 + abs(reported_exit)
+        return ExecutionResult(
+            exit_code=reported_exit,
+            stdout=stdout_bytes.decode("utf-8", errors="replace"),
+            stderr=stderr_bytes.decode("utf-8", errors="replace"),
+        )
+
     def _run_file_helper(self, sandbox: Any, payload: dict[str, Any]) -> dict[str, Any]:
         encoded_script = base64.b64encode(_workspace_file_script().encode("utf-8")).decode("ascii")
         encoded_payload = base64.b64encode(
