@@ -185,7 +185,7 @@ def test_sdk_client_transfers_only_verified_workspace_files_without_execution(tm
     assert result.file_count == descriptor["file_count"]
     assert sandbox.files["/workspace/app.php"] == b"<?php echo 'not executed';"
     assert sandbox.files["/workspace/build.sh"] == b"#!/bin/sh\necho build\n"
-    assert sandbox.commands[0] == "id -u; id -u nobody; id -g nobody; command -v su; command -v prlimit; command -v timeout; command -v pkill; command -v setpriv"
+    assert sandbox.commands[0] == "id -u; id -u nobody; id -g nobody; command -v prlimit; command -v timeout; command -v pkill; command -v setpriv"
     assert "/run/sf-private" in sandbox.commands[1]
     assert sandbox.commands[2] == "mkdir -p -- / /workspace /workspace/__software_factory__"
     assert sandbox.commands[3] == "mkdir -p -- /tmp/sf-nobody-home && chown 65534:65534 /tmp/sf-nobody-home && chown -R 65534:65534 /workspace"
@@ -201,7 +201,7 @@ def test_sdk_client_executes_only_inside_sandbox_with_bounded_timeout():
 
     assert result.exit_code == 0
     assert result.stdout == "argv-ok"
-    assert sandbox.commands[0] == "id -u; id -u nobody; id -g nobody; command -v su; command -v prlimit; command -v timeout; command -v pkill; command -v setpriv"
+    assert sandbox.commands[0] == "id -u; id -u nobody; id -g nobody; command -v prlimit; command -v timeout; command -v pkill; command -v setpriv"
     assert "SF_ARGV_RUNNER_V1" in sandbox.commands[1]
     assert "prlimit --cpu=30:30" in sandbox.commands[1]
     assert "setpriv --reuid=65534 --regid=65534 --clear-groups --no-new-privs --" in sandbox.commands[1]
@@ -239,7 +239,7 @@ def test_sdk_client_collects_build_output_with_source_provenance(tmp_path):
     assert result.file_count == snapshot.file_count
     assert result.source_repository == REPOSITORY
     assert result.source_revision == REVISION
-    assert sandbox.commands[0] == "id -u; id -u nobody; id -g nobody; command -v su; command -v prlimit; command -v timeout; command -v pkill; command -v setpriv"
+    assert sandbox.commands[0] == "id -u; id -u nobody; id -g nobody; command -v prlimit; command -v timeout; command -v pkill; command -v setpriv"
     assert "base64.b64decode" in sandbox.commands[2]
     assert "timeout --signal=TERM" in sandbox.commands[2]
     assert "su -s /bin/bash nobody" not in sandbox.commands[2]
