@@ -266,9 +266,26 @@ class AcaSandboxSdkClient:
     def __init__(self, group_client: Any, *, spec: AcaSandboxSpec) -> None:
         if group_client is None:
             raise TypeError("an authenticated ACA SandboxGroupClient is required")
+        if not isinstance(spec, AcaSandboxSpec):
+            raise TypeError("spec must be an immutable AcaSandboxSpec")
         self.group_client = group_client
         self.spec = spec
         self._sandboxes: dict[str, Any] = {}
+
+    @staticmethod
+    def _assert_unprivileged_execution_available(sandbox: Any) -> None:
+        result = sandbox.exec("id -u; id -u nobody; id -g nobody; command -v su")
+        stdout = _get(result, "stdout", default="")
+        exit_code = _get(result, "exit_code", default=_get(result, "returncode", default=None))
+        lines = stdout.splitlines() if isinstance(stdout, str) else []
+        if (
+            type(exit_code) is not int or exit_code != 0 or len(lines) < 4
+            or lines[0].strip() != "0"
+            or lines[1].strip() != "65534"
+            or lines[2].strip() != "65534"
+            or not lines[3].strip().startswith("/")
+        ):
+            raise AcaSandboxError("sandbox must provide a root supervisor and a verified unprivileged nobody account")
 
     def _sandbox(self, sandbox_id: str) -> Any:
         if sandbox_id in self._sandboxes:
@@ -371,6 +388,7 @@ class AcaSandboxSdkClient:
             write_file = getattr(sandbox, "write_file", None)
             if not callable(mkdir) or not callable(write_file):
                 raise AcaSandboxError("ACA SDK must expose mkdir and write_file for workspace transfer")
+            self._assert_unprivileged_execution_available(sandbox)
             mkdir("/workspace")
             directories: set[str] = set()
             files: list[tuple[str, Path]] = []
@@ -392,6 +410,14 @@ class AcaSandboxSdkClient:
                 mkdir(directory)
             for remote_path, local_path in files:
                 write_file(remote_path, local_path.read_bytes())
+            ownership = sandbox.exec(
+                "mkdir -p -- /tmp/sf-nobody-home && "
+                "chown 65534:65534 /tmp/sf-nobody-home && "
+                "chown -R 65534:65534 /workspace"
+            )
+            ownership_code = _get(ownership, "exit_code", default=_get(ownership, "returncode", default=None))
+            if type(ownership_code) is not int or ownership_code != 0:
+                raise AcaSandboxError("could not transfer workspace ownership to the unprivileged worker identity")
         return WorkspaceTransferResult(
             archive_digest=digest,
             manifest_digest=result.manifest_digest,
@@ -410,9 +436,14 @@ class AcaSandboxSdkClient:
         sandbox = self._sandbox(sandbox_id)
         if type(timeout_seconds) is not int or not 1 <= timeout_seconds <= self.spec.max_runtime_seconds:
             raise ValueError("runtime timeout exceeds the immutable sandbox limit")
+        self._assert_unprivileged_execution_available(sandbox)
+        inner = (
+            "cd /workspace && export HOME=/tmp/sf-nobody-home USER=nobody LOGNAME=nobody && "
+            f"exec /bin/bash -lc {shlex.quote(command)}"
+        )
         wrapped = (
             f"timeout --signal=TERM --kill-after=5s {timeout_seconds}s "
-            f"/bin/bash -lc {shlex.quote(command)}"
+            f"su -s /bin/bash nobody -c {shlex.quote(inner)}"
         )
         result = sandbox.exec(wrapped)
         stdout = _get(result, "stdout", default="")
@@ -438,6 +469,7 @@ class AcaSandboxSdkClient:
         read_file = getattr(sandbox, "read_file", None)
         if not callable(read_file):
             raise AcaSandboxError("ACA SDK must expose read_file for build artifact collection")
+        self._assert_unprivileged_execution_available(sandbox)
         script = _manifest_script()
         script_encoded = base64.b64encode(script.encode("utf-8")).decode("ascii")
         payload = base64.b64encode(json.dumps({
@@ -453,9 +485,13 @@ class AcaSandboxSdkClient:
             + " "
             + shlex.quote(payload)
         )
+        unprivileged_command = (
+            "cd /workspace && export HOME=/tmp/sf-nobody-home USER=nobody LOGNAME=nobody && "
+            f"exec /bin/bash -lc {shlex.quote(inner_command)}"
+        )
         command = (
             f"timeout --signal=TERM --kill-after=5s {min(120, self.spec.max_runtime_seconds)}s "
-            f"/bin/bash -lc {shlex.quote(inner_command)}"
+            f"su -s /bin/bash nobody -c {shlex.quote(unprivileged_command)}"
         )
         result = sandbox.exec(command)
         exit_code = _get(result, "exit_code", default=_get(result, "returncode", default=None))
