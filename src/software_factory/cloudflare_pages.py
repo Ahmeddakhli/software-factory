@@ -264,6 +264,7 @@ class CloudflarePagesClient:
         commit_sha: str,
         factory_project_id: str,
         work_item_id: str,
+        previous_deployment_id: str | None = None,
     ) -> tuple[list[StaticAsset], dict[str, str], dict[str, Any]]:
         if environment not in {"preview", "staging", "production"}:
             raise CloudflarePagesError("environment must be preview, staging, or production")
@@ -281,6 +282,13 @@ class CloudflarePagesClient:
         content_manifest_digest = hashlib.sha256(
             json.dumps(content_manifest, sort_keys=True, separators=(",", ":")).encode()
         ).hexdigest()
+        if previous_deployment_id is not None and not re.fullmatch(
+            r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+            previous_deployment_id,
+        ):
+            raise CloudflarePagesError("previous_deployment_id must be a deployment UUID")
+        if environment == "preview" and previous_deployment_id is not None:
+            raise CloudflarePagesError("preview deployments do not support rollback targets")
         plan = {
             "provider_id": "cloudflare_pages",
             "environment": environment,
@@ -288,6 +296,7 @@ class CloudflarePagesClient:
             "branch": branch,
             "commit_sha": commit_sha,
             "artifact_digest": content_manifest_digest,
+            "previous_deployment_id": previous_deployment_id or "none",
             "profile": "static_spa",
         }
         plan_digest = hashlib.sha256(
@@ -303,6 +312,7 @@ class CloudflarePagesClient:
             "commit_sha": commit_sha,
             "artifact_digest": content_manifest_digest,
             "plan_digest": plan_digest,
+            "previous_deployment_id": previous_deployment_id or "none",
         }
         return assets, scope, {
             **plan,
@@ -319,6 +329,7 @@ class CloudflarePagesClient:
         commit_sha: str,
         factory_project_id: str,
         work_item_id: str,
+        previous_deployment_id: str | None = None,
     ) -> dict[str, Any]:
         """Create a no-network deployment plan suitable for an exact approval request."""
         _, scope, plan = self._build_plan(
@@ -328,6 +339,7 @@ class CloudflarePagesClient:
             commit_sha=commit_sha,
             factory_project_id=factory_project_id,
             work_item_id=work_item_id,
+            previous_deployment_id=previous_deployment_id,
         )
         return {"action": f"deploy.{environment}", "subject_digest": plan["plan_digest"], "scope": scope, **plan}
 
@@ -341,6 +353,7 @@ class CloudflarePagesClient:
         approval_id: str,
         factory_project_id: str,
         work_item_id: str,
+        previous_deployment_id: str | None = None,
     ) -> dict[str, Any]:
         """Upload prebuilt assets after consuming exact-scope approval; never run a build."""
         project = self.config.project_names.get(environment)
@@ -353,6 +366,7 @@ class CloudflarePagesClient:
             commit_sha=commit_sha,
             factory_project_id=factory_project_id,
             work_item_id=work_item_id,
+            previous_deployment_id=previous_deployment_id,
         )
         if self.authorizer is None:
             raise CloudflarePagesError("deployment is disabled without an approval authorizer")
@@ -448,6 +462,111 @@ class CloudflarePagesClient:
             "provider_stage": result.get("latest_stage", {}),
             "build_executed_by_provider": False,
         }
+
+    def deploy_and_verify(
+        self,
+        output_directory: str | Path,
+        *,
+        environment: str,
+        branch: str,
+        commit_sha: str,
+        approval_id: str,
+        factory_project_id: str,
+        work_item_id: str,
+        previous_deployment_id: str | None = None,
+        health_path: str = "/",
+        timeout_seconds: int = 600,
+        poll_interval_seconds: int = 5,
+    ) -> dict[str, Any]:
+        """Deploy, wait for provider success, run HTTPS health check, and roll back on failure."""
+        project = self.config.project_names.get(environment)
+        if project is None:
+            raise CloudflarePagesError("environment must be preview, staging, or production")
+        previous = None
+        if previous_deployment_id is not None:
+            if environment == "preview":
+                raise CloudflarePagesError("preview deployments do not support rollback targets")
+            previous = self.get_deployment(project, previous_deployment_id)
+            previous_stage = previous.get("latest_stage")
+            if not isinstance(previous_stage, dict) or previous_stage.get("status") != "success":
+                raise CloudflarePagesError("rollback target must be a previously successful deployment")
+            previous_url = previous.get("url")
+            if not isinstance(previous_url, str):
+                raise CloudflarePagesError("rollback target is missing its deployment URL")
+            self._validate_deployment_url(previous_url)
+
+        created = self.deploy_static(
+            output_directory,
+            environment=environment,
+            branch=branch,
+            commit_sha=commit_sha,
+            approval_id=approval_id,
+            factory_project_id=factory_project_id,
+            work_item_id=work_item_id,
+            previous_deployment_id=previous_deployment_id,
+        )
+        try:
+            deployed = self.wait_for_deployment(
+                project, created["deployment_id"],
+                timeout_seconds=timeout_seconds,
+                poll_interval_seconds=poll_interval_seconds,
+            )
+        except CloudflarePagesError as error:
+            return {
+                **created,
+                "status": "failed",
+                "reason": str(error),
+                "rollback_status": "not_needed_provider_deployment_failed",
+            }
+
+        health = self.health_check(created["url"], path=health_path)
+        if health["healthy"]:
+            return {**created, "status": "healthy", "health_check": health, "rollback_status": "not_needed"}
+
+        if environment == "preview" or previous is None:
+            return {
+                **created,
+                "status": "recovery_required" if environment != "preview" else "failed",
+                "health_check": health,
+                "rollback_status": "unavailable_no_previous_release",
+            }
+
+        try:
+            rolled_back = self.rollback(environment, previous_deployment_id)
+            rollback_id = rolled_back.get("id", previous_deployment_id)
+            rollback_url = rolled_back.get("url", previous["url"])
+            self._validate_deployment_url(rollback_url)
+            self.wait_for_deployment(
+                project, rollback_id,
+                timeout_seconds=timeout_seconds,
+                poll_interval_seconds=poll_interval_seconds,
+            )
+            rollback_health = self.health_check(rollback_url, path=health_path)
+            if rollback_health["healthy"]:
+                return {
+                    **created,
+                    "status": "rolled_back",
+                    "health_check": health,
+                    "rollback_status": "success",
+                    "rollback_deployment_id": rollback_id,
+                    "rollback_url": rollback_url,
+                    "rollback_health_check": rollback_health,
+                }
+            return {
+                **created,
+                "status": "recovery_required",
+                "health_check": health,
+                "rollback_status": "rollback_health_check_failed",
+                "rollback_health_check": rollback_health,
+            }
+        except Exception as error:
+            return {
+                **created,
+                "status": "recovery_required",
+                "health_check": health,
+                "rollback_status": "failed",
+                "rollback_error": type(error).__name__,
+            }
 
     def _upload_batch(self, token: str, batch: list[dict[str, Any]]) -> None:
         self._api(
