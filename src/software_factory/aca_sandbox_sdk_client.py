@@ -451,6 +451,7 @@ class AcaSandboxSDKClient:
             "from pathlib import Path",
             "from software_factory.workspace_extract import safe_extract_workspace_archive",
             f"cfg=json.loads({json.dumps(json.dumps(config))})",
+            "Path('/workspace').mkdir(parents=True, exist_ok=True)",
             "archive=Path(cfg['archive_path']).read_bytes()",
             "result=safe_extract_workspace_archive(",
             "    archive, Path(cfg['destination']),",
@@ -546,7 +547,8 @@ class AcaSandboxSDKClient:
         if not isinstance(archive_bytes, bytes):
             raise AcaSandboxError("Azure SDK returned a non-binary build archive")
         if (
-            not isinstance(metadata.get("archive_digest"), str)
+            len(archive_bytes) != metadata["archive_size_bytes"]
+            or not isinstance(metadata.get("archive_digest"), str)
             or hashlib.sha256(archive_bytes).hexdigest() != metadata["archive_digest"]
         ):
             raise AcaSandboxError("sandbox build output archive digest mismatch")
