@@ -9,6 +9,7 @@ from typing import Any
 from software_factory.backup import backup_status
 from software_factory.coordinator import coordinator_status
 from software_factory.delivery import handoff_status
+from software_factory.deployment_store import deployment_ledger_status
 from software_factory.inference import resource_aware_status
 from software_factory.models import model_route_status
 from software_factory.review import reviewer_status
@@ -32,6 +33,7 @@ def readiness_status() -> dict[str, Any]:
     verifier = verifier_status()
     reviewer = reviewer_status()
     delivery = handoff_status()
+    deployment = deployment_ledger_status()
 
     gates = {
         "backup_restore": backup["operational_proof"] == "proven",
@@ -43,7 +45,7 @@ def readiness_status() -> dict[str, Any]:
         "remote_model_invocation": model["provider_invocation"] == "available",
         "github_draft_pr_creation": delivery["github_draft_pr_creation"] == "available",
         "merge": delivery["merge"] == "available",
-        "deployment": delivery["deployment"] == "available",
+        "deployment": deployment["live_deployment_enabled"],
     }
     blockers = [name for name, enabled in gates.items() if not enabled]
 
@@ -112,11 +114,11 @@ def readiness_status() -> dict[str, Any]:
             "reason": delivery["reason"],
         },
         "deployment": {
-            "source": "delivery.deployment",
-            "source_status": delivery["deployment"],
-            "implementation": "not_implemented",
-            "environment_qualification": "not_established",
-            "reason": "No deployment broker or provider adapter is implemented; ADR-0008 defers live deployment until security, health, rollback, and cost-control proof exists.",
+            "source": "deployment_ledger.live_deployment_enabled",
+            "source_status": deployment["live_deployment_enabled"],
+            "implementation": "persistent_broker_and_provider_adapter_present_fail_closed",
+            "environment_qualification": "not_qualified",
+            "reason": deployment["reason"],
         },
     }
     gate_assessments = {
@@ -129,7 +131,7 @@ def readiness_status() -> dict[str, Any]:
     }
 
     return {
-        "report_schema_version": 4,
+        "report_schema_version": 5,
         "assessment": "foundation_available_execution_blocked" if blockers else "operational_gates_available",
         "read_only": True,
         "side_effects_performed": False,
@@ -145,6 +147,7 @@ def readiness_status() -> dict[str, Any]:
             "encrypted_local_backup_and_restore": backup["encrypted_backup"],
             "source_and_workspace_contracts": "available",
             "immutable_delivery_handoff_package": "available",
+            "persistent_deployment_ledger_and_broker": "available",
         },
         "subsystems": {
             "backup": backup,
@@ -158,6 +161,7 @@ def readiness_status() -> dict[str, Any]:
             "verification": verifier,
             "review": reviewer,
             "delivery": delivery,
+            "deployment": deployment,
         },
         "gates": gates,
         "blocking_gates": blockers,
