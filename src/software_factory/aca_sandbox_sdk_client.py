@@ -204,7 +204,7 @@ class AcaSandboxSDKClient:
         credential = DefaultAzureCredential()
         try:
             group_client = SandboxGroupClient(
-                endpoint_for_region(region),
+                endpoint_for_region(region.lower()),
                 credential,
                 subscription_id=subscription_id,
                 resource_group=resource_group,
@@ -541,7 +541,6 @@ class AcaSandboxSDKClient:
         metadata = self._python_json(sandbox, script, timeout_seconds=120)
         if type(metadata.get("archive_size_bytes")) is not int or not 0 < metadata["archive_size_bytes"] <= _MAX_ARCHIVE_BYTES:
             raise AcaSandboxError("sandbox build output archive exceeds the transfer limit")
-        archive_bytes = sandbox.read_file(archive_path)
         archive_bytes = sandbox.read_file(archive_path)
         if not isinstance(archive_bytes, bytes):
             raise AcaSandboxError("Azure SDK returned a non-binary build archive")
