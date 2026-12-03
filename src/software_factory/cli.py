@@ -63,7 +63,7 @@ from software_factory.azure_canary import run_azure_code_interpreter_canary
 from software_factory.azure_arm_pool_policy import AzureArmPoolPolicyVerifier, AzureCliTokenProvider
 from software_factory.artifacts import ArtifactStore
 from software_factory.build_artifacts import materialize_static_build_artifact
-from software_factory.backup import create_backup, create_backup_key, restore_backup
+from software_factory.backup import create_backup, create_backup_key, restore_backup, run_backup_restore_drill
 from software_factory.cloudflare_pages import CloudflarePagesError
 from software_factory.workspace import WorkspaceSnapshotBuilder
 from software_factory.github_source import GitHubAppInstallationTokenProvider, GitHubRepositorySourceProvider
@@ -237,6 +237,11 @@ def build_parser() -> argparse.ArgumentParser:
     backup_restore.add_argument("--input", type=Path, required=True)
     backup_restore.add_argument("--key-file", type=Path, required=True)
     backup_restore.add_argument("--destination", type=Path, required=True)
+    backup_drill = backup_commands.add_parser(
+        "drill", help="Run a non-destructive encrypted backup/restore round trip against the local Factory"
+    )
+    backup_drill.add_argument("--artifact-store", type=Path, required=True)
+    backup_drill.add_argument("--key-file", type=Path, required=True)
 
     deployment = commands.add_parser("deployment", help="Inspect persistent deployment runs")
     deployment_commands = deployment.add_subparsers(dest="deployment_command", required=True)
@@ -695,6 +700,11 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.command == "backup" and args.backup_command == "restore":
             result = restore_backup(args.input, args.key_file, args.destination)
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+            return 0
+
+        if args.command == "backup" and args.backup_command == "drill":
+            result = run_backup_restore_drill(args.db, args.artifact_store, args.key_file)
             print(json.dumps(result, ensure_ascii=False, indent=2))
             return 0
 
