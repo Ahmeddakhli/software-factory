@@ -133,8 +133,11 @@ def test_cli_client_creates_only_deny_egress_sandbox_and_normalizes_policy():
     client = _client(runner)
     client.verify_disk_image(DISK_ID, DIGEST)
     request = {
+        "region": "uaenorth",
         "disk_image_id": DISK_ID,
+        "image_digest": DIGEST,
         "cpu_millicores": 250,
+        "max_runtime_seconds": 120,
         "memory_mib": 512,
         "egress_policy": {
             "http": {"default_action": "Deny", "traffic_inspection": "Full", "rules": []},
