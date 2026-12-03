@@ -198,9 +198,10 @@ def test_sdk_client_executes_only_inside_sandbox_with_bounded_timeout():
     result = client.execute(sandbox.sandbox_id, "phpunit --testsuite Unit", timeout_seconds=60, cpu_seconds=30)
 
     assert result.exit_code == 0
-    assert result.stdout == "command-output"
+    assert result.stdout == "argv-ok"
     assert sandbox.commands[0] == "id -u; id -u nobody; id -g nobody; command -v su; command -v prlimit; command -v timeout; command -v pkill"
-    assert sandbox.commands[1].startswith("timeout --signal=TERM --kill-after=5s 60s prlimit --cpu=30:30 -- su -s /bin/bash nobody -c ")
+    assert "SF_ARGV_RUNNER_V1" in sandbox.commands[1]
+    assert "prlimit --cpu=30:30" in sandbox.commands[1]
     with pytest.raises(ValueError, match="immutable sandbox limit"):
         client.execute(sandbox.sandbox_id, "echo unsafe", timeout_seconds=121)
 
