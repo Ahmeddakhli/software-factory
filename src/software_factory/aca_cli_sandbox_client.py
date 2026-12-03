@@ -228,7 +228,11 @@ class AcaCliSandboxClient:
         if not isinstance(returned_id, str) or returned_id.lower() != disk_image_id.lower():
             return False
         status = detail.get("status")
-        if isinstance(status, dict) and status.get("state") not in {"Ready", "ready"}:
+        if isinstance(status, dict):
+            state = status.get("state")
+        else:
+            state = status
+        if not isinstance(state, str) or state.lower() != "ready":
             return False
         image = detail.get("image")
         candidates: list[Any] = []
