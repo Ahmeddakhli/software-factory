@@ -382,7 +382,7 @@ class AcaSandboxSDKClient:
             raise ValueError("sandbox command timeout must be between 1 and 600 seconds")
         wrapped = shlex.join([
             "timeout", "--signal=TERM", "--kill-after=5s",
-            f"{timeout_seconds}s", "sh", "-lc", command,
+            f"{timeout_seconds}s", "sh", "-c", command,
         ])
         try:
             response = sandbox.exec(wrapped)
@@ -427,6 +427,7 @@ class AcaSandboxSDKClient:
         if (
             not isinstance(path, str)
             or not path.startswith(expected_prefix)
+            or len(path) <= len(expected_prefix)
             or "/" in path[len(expected_prefix):]
             or result.get("mode") != 0o700
         ):
