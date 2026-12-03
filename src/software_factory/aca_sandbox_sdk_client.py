@@ -297,7 +297,7 @@ print(json.dumps({
 
 
 def _workspace_file_script() -> str:
-    """Fixed root helper using descriptor-relative no-follow file operations."""
+    """Fixed supervisor helper using descriptor-relative no-follow file operations."""
     return r'''
 import base64, hashlib, json, os, stat, sys
 
@@ -411,6 +411,7 @@ try:
         digest = hashlib.sha256(data).hexdigest()
         if digest != expected_digest:
             raise SystemExit("write payload digest mismatch")
+        created = False
         try:
             target_fd = os.open(name, os.O_WRONLY | getattr(os, "O_NOFOLLOW", 0), dir_fd=parent_fd)
         except FileNotFoundError:
@@ -420,6 +421,7 @@ try:
                 0o660,
                 dir_fd=parent_fd,
             )
+            created = True
         try:
             target_info = os.fstat(target_fd)
             if not stat.S_ISREG(target_info.st_mode) or target_info.st_nlink != 1:
@@ -431,10 +433,11 @@ try:
                 view = view[written:]
             owner_uid = int(args.get("owner_uid", 10001))
             owner_gid = int(args.get("owner_gid", 10002))
-            if target_info.st_uid == owner_uid:
+            if created:
                 os.fchown(target_fd, owner_uid, owner_gid)
                 os.fchmod(target_fd, 0o660)
-            elif target_info.st_gid != owner_gid or not target_info.st_mode & 0o020:
+            elif target_info.st_uid != owner_uid and (
+                    target_info.st_gid != owner_gid or not target_info.st_mode & 0o020):
                 raise SystemExit("existing workspace file is not writable by the trusted shared group")
             os.fsync(target_fd)
         finally:
@@ -618,12 +621,12 @@ class AcaSandboxSdkClient:
             "getcap /opt/software-factory/supervisor/pkill | grep -q cap_kill && "
             "getcap /opt/software-factory/supervisor/chown | grep -q cap_chown && "
             "command -v prlimit >/dev/null && command -v timeout >/dev/null && "
-            "printf 'worker-ready\\n'"
+            "printf worker-ready"
         )
         result = sandbox.exec(command)
         stdout = _get(result, "stdout", default="")
         exit_code = _get(result, "exit_code", default=_get(result, "returncode", default=None))
-        if type(exit_code) is not int or exit_code != 0 or stdout != "worker-ready\\n":
+        if type(exit_code) is not int or exit_code != 0 or stdout != "worker-ready":
             raise AcaSandboxError(
                 "sandbox must provide the non-root supervisor and isolated, capability-scoped helper binaries"
             )
@@ -1092,6 +1095,12 @@ finally:
         if not callable(write_file):
             raise AcaSandboxError("ACA SDK does not expose write_file")
         write_file(temp_path, payload)
+        _run_supervisor_command(
+            sandbox,
+            "/opt/software-factory/supervisor/chown 10001:10001 /run/sf-private/tool-write-payload && "
+            "chmod 0600 -- /run/sf-private/tool-write-payload",
+            purpose="secure the temporary tool-write payload for the supervisor",
+        )
         digest = hashlib.sha256(payload).hexdigest()
         try:
             metadata = self._run_file_helper(sandbox, {
