@@ -76,7 +76,7 @@ RUN python -m pip install --only-binary=:all: --no-cache-dir --no-deps /wheels/s
     && command -v git >/dev/null \
     && ! command -v sudo >/dev/null 2>&1 \
     && python -I -c "import software_factory.workspace_extract, software_factory.workspace, software_factory.artifacts" \
-    && setpriv --reuid=65534 --regid=65534 --clear-groups --no-new-privs -- env -i HOME=/tmp/sf-nobody-home USER=nobody LOGNAME=nobody PATH=/usr/local/bin:/usr/bin:/bin /usr/local/bin/python3 -I -c "import os; s=open('/proc/self/status').read().splitlines(); n=next(x.split()[1] for x in s if x.startswith('NoNewPrivs:')); c={x.split()[0]:int(x.split()[1],16) for x in s if x.startswith(('CapEff:','CapPrm:'))}; assert os.geteuid()==65534 and n=='1' and c.get('CapEff:')==0 and c.get('CapPrm:')==0'"
+    && setpriv --reuid=65534 --regid=65534 --clear-groups --no-new-privs -- env -i HOME=/tmp/sf-nobody-home USER=nobody LOGNAME=nobody PATH=/usr/local/bin:/usr/bin:/bin /usr/local/bin/python3 -I -c "import os; s=open('/proc/self/status').read().splitlines(); n=next(x.split()[1] for x in s if x.startswith('NoNewPrivs:')); c={x.split()[0]:int(x.split()[1],16) for x in s if x.startswith(('CapEff:','CapPrm:'))}; assert os.geteuid()==65534 and n=='1' and c.get('CapEff:')==0 and c.get('CapPrm:')==0"
 
 # The sandbox adapter uses a root-only trusted supervisor for fixed file
 # operations. It drops project commands to nobody and sets no_new_privs.
