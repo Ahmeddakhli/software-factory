@@ -493,6 +493,7 @@ def test_interrupted_migration_rolls_back_ddl_and_schema_version(tmp_path, monke
     database = tmp_path / "factory.sqlite3"
     original_migration = db._MIGRATIONS.pop(17)
     original_migration_18 = db._MIGRATIONS.pop(18)
+    original_migration_19 = db._MIGRATIONS.pop(19)
     original_version = db.SCHEMA_VERSION
     monkeypatch.setattr(db, "SCHEMA_VERSION", 16)
     try:
@@ -501,6 +502,7 @@ def test_interrupted_migration_rolls_back_ddl_and_schema_version(tmp_path, monke
     finally:
         db._MIGRATIONS[17] = original_migration
         db._MIGRATIONS[18] = original_migration_18
+        db._MIGRATIONS[19] = original_migration_19
         monkeypatch.setattr(db, "SCHEMA_VERSION", original_version)
 
     monkeypatch.setitem(
@@ -551,6 +553,7 @@ def test_schema_v12_preserves_existing_operation_approvals(tmp_path, monkeypatch
     original_migration_16 = db._MIGRATIONS.pop(16)
     original_migration_17 = db._MIGRATIONS.pop(17)
     original_migration_18 = db._MIGRATIONS.pop(18)
+    original_migration_19 = db._MIGRATIONS.pop(19)
     original_approval_migration = db._MIGRATIONS[3]
     original_version = db.SCHEMA_VERSION
     monkeypatch.setitem(
@@ -583,6 +586,7 @@ def test_schema_v12_preserves_existing_operation_approvals(tmp_path, monkeypatch
         db._MIGRATIONS[16] = original_migration_16
         db._MIGRATIONS[17] = original_migration_17
         db._MIGRATIONS[18] = original_migration_18
+        db._MIGRATIONS[19] = original_migration_19
         db._MIGRATIONS[3] = original_approval_migration
         monkeypatch.setattr(db, "SCHEMA_VERSION", original_version)
 
