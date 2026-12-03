@@ -27,11 +27,14 @@ def _identity(tmp_path, *, name, subject, role, session_binding=None):
     public = key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
     trust = tmp_path / f"{name}-trust.json"
     trust.write_text(json.dumps({
-        "schema_version": 1,
+        "schema_version": 2,
         "trusted_signers": {
             "idp": {
                 "algorithm": "Ed25519",
                 "public_key": base64.b64encode(public).decode(),
+                "status": "active",
+                "not_before": "2020-01-01T00:00:00Z",
+                "not_after": "2099-01-01T00:00:00Z",
             }
         },
     }))
