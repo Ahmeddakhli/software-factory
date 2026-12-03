@@ -218,7 +218,6 @@ def test_broker_requires_preview_and_rolls_back_unhealthy_staging_release(tmp_pa
     assert first_staging["status"] == "Healthy"
 
     second_staging_transport = FakeTransport([
-        _response({"latest_stage": {"status": "success"}, "url": "https://first.factory-staging.pages.dev"}),
         _response({"jwt": "jwt"}),
         _response([]),
         _response({}),
@@ -433,7 +432,6 @@ def test_broker_marks_recovery_required_when_staging_rollback_fails(tmp_path):
     assert staging["status"] == "Healthy"
 
     failed_transport = FakeTransport([
-        _response({"latest_stage": {"status": "success"}, "url": "https://old.factory-staging.pages.dev"}),
         _response({"jwt": "jwt"}), _response([]), _response({}),
         _response({"id": STAGING_NEXT_ID, "url": "https://next.factory-staging.pages.dev", "latest_stage": {"status": "queued"}}),
         _response({"latest_stage": {"status": "success"}}),
@@ -480,6 +478,38 @@ def test_broker_blocks_without_trusted_owner_identity_before_consuming_approval(
             approval_id=approval_id,
             factory_project_id="deployment-project",
             work_item_id=work_item_id,
+        )
+
+    approval = service.list_approvals(database, work_item_id=work_item_id)[0]
+    assert approval["status"] == "Approved"
+    assert list_deployment_runs(database, project_id="deployment-project") == []
+    assert transport.calls == []
+
+
+def test_broker_rejects_unrecorded_rollback_target_before_provider_requests(tmp_path):
+    database, work_item_id = _fixture(tmp_path)
+    output = _output(tmp_path)
+    transport = FakeTransport([])
+    broker = CloudflarePagesDeploymentBroker(
+        database, CloudflarePagesClient(_config(), transport=transport),
+        qualification_check=lambda: True,
+        approval_identity_check=lambda: True,
+    )
+    approval_id = _approve(
+        database, broker, output, work_item_id, "staging",
+        previous=STAGING_ID,
+    )
+
+    with pytest.raises(CloudflarePagesError, match="Factory-recorded healthy deployment"):
+        broker.deploy_static(
+            output,
+            environment="staging",
+            branch="main",
+            commit_sha="a" * 40,
+            approval_id=approval_id,
+            factory_project_id="deployment-project",
+            work_item_id=work_item_id,
+            previous_deployment_id=STAGING_ID,
         )
 
     approval = service.list_approvals(database, work_item_id=work_item_id)[0]
