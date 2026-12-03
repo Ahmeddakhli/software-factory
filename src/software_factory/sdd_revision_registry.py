@@ -115,6 +115,13 @@ def register_sdd_revision(
     provenance_value = _provenance(provenance)
     if (principal_attestation is None) != (principal_gate is None):
         raise SDDRevisionError('principal_attestation and principal_gate must be supplied together')
+    principal_session_values = (principal_expected_audience, principal_session_binding_digest)
+    if any(value is not None for value in principal_session_values) and (
+        not all(value is not None for value in principal_session_values)
+        or principal_attestation is None
+        or principal_gate is None
+    ):
+        raise SDDRevisionError("principal session binding requires principal attestation verification")
     verified_principal = None
     if principal_attestation is not None:
         try:
