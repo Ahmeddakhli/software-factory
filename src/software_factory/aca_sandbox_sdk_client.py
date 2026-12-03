@@ -923,6 +923,7 @@ finally:
         if not callable(read_file):
             raise AcaSandboxError("ACA SDK must expose read_file for build artifact collection")
         self._assert_unprivileged_execution_available(sandbox)
+        self._ensure_private_runtime_directory(sandbox)
         script = _manifest_script()
         script_encoded = base64.b64encode(script.encode("utf-8")).decode("ascii")
         payload = base64.b64encode(json.dumps({
@@ -932,7 +933,7 @@ finally:
         }, sort_keys=True, separators=(",", ":")).encode("utf-8")).decode("ascii")
         inner_command = (
             "python3 -c "
-            + shlex.quote("import base64,sys;exec(base64.b64decode(sys.argv[1]))")
+            + shlex.quote("import base64,sys; code=base64.b64decode(sys.argv[1]); payload=sys.argv[2]; sys.argv=[sys.argv[0],payload]; exec(code)")
             + " "
             + shlex.quote(script_encoded)
             + " "
@@ -965,7 +966,7 @@ finally:
             or any(char not in "0123456789abcdef" for char in metadata["manifest_digest"])
         ):
             raise AcaSandboxError("sandbox build-output collector metadata is invalid")
-        archive = read_file("/tmp/software-factory-build-output.tar.gz")
+        archive = read_file("/run/sf-private/software-factory-build-output.tar.gz")
         if not isinstance(archive, bytes) or len(archive) != metadata["archive_size_bytes"]:
             raise AcaSandboxError("sandbox build-output archive size does not match its metadata")
         return BuildArtifactTransferResult(
