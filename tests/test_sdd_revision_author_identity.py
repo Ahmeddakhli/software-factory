@@ -95,3 +95,37 @@ def test_legacy_registration_remains_explicitly_caller_asserted(tmp_path):
     stored=get_sdd_revision(db,revision_id=result["revision_id"])
     assert stored["actor_identity_kind"]=="caller_asserted"
     assert stored.get("identity_subject_id") is None
+
+
+
+def test_session_bound_author_assertion_cannot_be_replayed_across_registrations(tmp_path):
+    db, work_item_id = _setup(tmp_path)
+    binding = {
+        "audience": "software-factory",
+        "session_binding_digest": "c" * 64,
+    }
+    gate, manifest = _identity(
+        tmp_path, subject="session-author", role="product_owner",
+        session_binding=binding,
+    )
+    kwargs = {
+        "actor_id": "session-author",
+        "actor_role": "product_owner",
+        "principal_attestation": manifest,
+        "principal_gate": gate,
+        "principal_expected_audience": binding["audience"],
+        "principal_session_binding_digest": binding["session_binding_digest"],
+    }
+    first = register_sdd_revision(db, _artifact(work_item_id), **kwargs)
+    assert first["actor_identity_kind"] == "externally_attested"
+
+    from software_factory.principal_assertion_replay import PrincipalAssertionReplayError
+    with pytest.raises(PrincipalAssertionReplayError, match="already been consumed"):
+        register_sdd_revision(db, _artifact(work_item_id), **kwargs)
+
+    with connect(db) as connection:
+        rows = connection.execute(
+            "SELECT assertion_id, operation_kind FROM principal_assertion_consumptions"
+        ).fetchall()
+    assert len(rows) == 1
+    assert rows[0]["operation_kind"] == "sdd.revision.register"

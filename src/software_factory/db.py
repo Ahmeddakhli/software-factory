@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator
 
-SCHEMA_VERSION = 16
+SCHEMA_VERSION = 17
 
 _MIGRATIONS = {
     1: """
@@ -717,6 +717,35 @@ _MIGRATIONS = {
           )
     )
     BEGIN SELECT RAISE(ABORT, 'reviewer identity must bind the exact SDD revision, evidence link, and an independent author'); END;
+    """,
+
+    17: """
+    CREATE TABLE principal_assertion_consumptions (
+        assertion_id TEXT PRIMARY KEY CHECK (length(assertion_id) BETWEEN 1 AND 256),
+        issuer TEXT NOT NULL CHECK (length(issuer) BETWEEN 1 AND 256),
+        subject_id TEXT NOT NULL CHECK (length(subject_id) BETWEEN 1 AND 256),
+        audience TEXT NOT NULL CHECK (length(audience) BETWEEN 1 AND 256),
+        session_binding_digest TEXT NOT NULL CHECK (
+            length(session_binding_digest) = 64
+            AND session_binding_digest NOT GLOB '*[^0-9a-f]*'
+        ),
+        claims_digest TEXT NOT NULL CHECK (
+            length(claims_digest) = 64 AND claims_digest NOT GLOB '*[^0-9a-f]*'
+        ),
+        operation_kind TEXT NOT NULL CHECK (
+            operation_kind IN ('sdd.revision.register', 'sdd.approval.decide')
+        ),
+        operation_id TEXT NOT NULL CHECK (length(operation_id) BETWEEN 1 AND 256),
+        consumed_at TEXT NOT NULL
+    );
+    CREATE INDEX idx_principal_assertion_consumptions_subject
+        ON principal_assertion_consumptions(subject_id, consumed_at);
+    CREATE TRIGGER principal_assertion_consumptions_no_update
+    BEFORE UPDATE ON principal_assertion_consumptions
+    BEGIN SELECT RAISE(ABORT, 'principal assertion consumption is append-only'); END;
+    CREATE TRIGGER principal_assertion_consumptions_no_delete
+    BEFORE DELETE ON principal_assertion_consumptions
+    BEGIN SELECT RAISE(ABORT, 'principal assertion consumption is append-only'); END;
     """,
 
 }
