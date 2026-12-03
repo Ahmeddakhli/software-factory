@@ -248,7 +248,7 @@ with os.fdopen(archive_fd, "wb") as archive_stream:
             archive.addfile(info, __import__("io").BytesIO(item["data"]))
         info = tarfile.TarInfo("__software_factory__/manifest.json")
         info.size = len(manifest_bytes)
-        info.mode = 0o600
+        info.mode = 0o644
         info.uid = info.gid = 0
         info.uname = info.gname = ""
         info.mtime = 0
