@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import queue
+import shlex
 import threading
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -292,15 +293,16 @@ class AcaSandboxToolRuntime:
                 raise ValueError("process.exec resource is not canonical JSON argv") from error
             if not isinstance(argv, list) or not argv or any(not isinstance(part, str) for part in argv):
                 raise ValueError("process.exec resource must be a non-empty string argv array")
+            command = shlex.join(argv)
             result_queue: queue.Queue[tuple[bool, Any]] = queue.Queue(maxsize=1)
             active_sandbox_id = self.sandbox_id
 
             def run_sandbox_command() -> None:
                 try:
-                    result_queue.put((True, self.client.execute_argv(
+                    result_queue.put((True, self.client.execute(
                         active_sandbox_id,
-                        argv,
-                        timeout_seconds=min(60, max(1, self.spec.max_runtime_seconds - 5)),
+                        command,
+                        timeout_seconds=min(60, self.spec.max_runtime_seconds),
                         cpu_seconds=self.cpu_seconds,
                         max_output_bytes=min(effective_output_limit, 64 * 1024),
                     )))
@@ -320,8 +322,8 @@ class AcaSandboxToolRuntime:
                 except queue.Empty:
                     self._assert_lease_or_close()
             self._assert_lease_or_close()
-            stdout = result.stdout.encode("utf-8", errors="surrogateescape")
-            stderr = result.stderr.encode("utf-8", errors="surrogateescape")
+            stdout = result.stdout.encode("utf-8")
+            stderr = result.stderr.encode("utf-8")
             output_size = len(stdout) + len(stderr)
             if output_size > effective_output_limit:
                 self.close()
