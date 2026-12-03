@@ -6,13 +6,13 @@ implement the client protocol in an isolated, pinned environment.
 
 from __future__ import annotations
 
-import re
 import base64
-import json
-from dataclasses import dataclass
-from typing import Any, Callable, Mapping, Protocol
-from pathlib import Path
 import hashlib
+import json
+import re
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Callable, Mapping, Protocol
 
 from software_factory.artifacts import ArtifactStore
 from software_factory.dispatch import DispatchContractError, validate_dispatch_contract
@@ -134,7 +134,7 @@ class AcaSandboxClient(Protocol):
     """Normalized data-plane contract; no Azure SDK types cross this boundary.
 
     create_sandbox must apply the complete create_request and wait until Running.
-    verify_disk_image checks the resource's actual immutable content digest.
+    verify_disk_image checks the Ready resource's exact pinned OCI base digest.
     get_effective_egress_policy normalizes HTTP, TDS, and transport policy.
     transfer_workspace runs the sandbox-side safe extractor and returns verified
     archive, manifest, file-count, repository, and commit values.
@@ -332,9 +332,10 @@ class AcaSandboxRuntime:
 
         sandbox_id: str | None = None
         try:
-            sandbox_id = self.client.create_sandbox(self.spec.create_request)
-            if not isinstance(sandbox_id, str) or not sandbox_id:
+            created_sandbox_id = self.client.create_sandbox(self.spec.create_request)
+            if not isinstance(created_sandbox_id, str) or not created_sandbox_id:
                 raise AcaSandboxError("ACA Sandbox client returned an invalid sandbox ID")
+            sandbox_id = created_sandbox_id
             if self.client.get_sandbox_state(sandbox_id) != "Running":
                 raise AcaSandboxError("ACA Sandbox did not reach Running state")
 
@@ -392,6 +393,12 @@ class AcaSandboxRuntime:
             output_size = len(execution["stdout"].encode("utf-8")) + len(execution["stderr"].encode("utf-8"))
             if output_size > limits["max_output_bytes"]:
                 raise AcaSandboxError("sandbox command runner exceeded the authorized output limit")
+            if (
+                execution["timed_out"] and execution["output_limited"]
+                or execution["timed_out"] and execution["exit_code"] != 124
+                or execution["output_limited"] and execution["exit_code"] != 125
+            ):
+                raise AcaSandboxError("sandbox command runner termination flags are inconsistent")
             return ExecutionResult(
                 exit_code=execution["exit_code"],
                 stdout=execution["stdout"],
