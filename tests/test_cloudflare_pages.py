@@ -1,0 +1,240 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from software_factory.cloudflare_pages import (
+    CloudflarePagesClient,
+    CloudflarePagesError,
+    HttpResponse,
+    PagesConfig,
+)
+
+
+ACCOUNT = "a" * 32
+DEPLOYMENT = "12345678-1234-4234-8234-123456789abc"
+
+
+class FakeTransport:
+    def __init__(self, responses):
+        self.responses = list(responses)
+        self.calls = []
+
+    def request(self, method, url, *, headers, body, timeout):
+        self.calls.append({
+            "method": method,
+            "url": url,
+            "headers": headers,
+            "body": body,
+            "timeout": timeout,
+        })
+        if not self.responses:
+            raise AssertionError("unexpected HTTP request")
+        return self.responses.pop(0)
+
+
+def _response(result=None, *, status=200):
+    return HttpResponse(
+        status,
+        {"content-type": "application/json"},
+        json.dumps({"success": True, "errors": [], "result": result}).encode(),
+    )
+
+
+def _config():
+    return PagesConfig(
+        account_id=ACCOUNT,
+        project_names={
+            "preview": "factory-preview",
+            "staging": "factory-staging",
+            "production": "factory-production",
+        },
+        api_token="test-token",
+    )
+
+
+def _output(tmp_path):
+    root = tmp_path / "dist"
+    root.mkdir()
+    (root / "index.html").write_text("<html>ok</html>")
+    assets = root / "assets"
+    assets.mkdir()
+    (assets / "app.js").write_text("console.log('ok')")
+    return root
+
+
+def test_pages_direct_upload_uses_short_lived_token_and_prebuilt_manifest(tmp_path):
+    transport = FakeTransport([
+        _response({"jwt": "short-lived-upload-jwt"}),
+        _response(["d41d8cd98f00b204e9800998ecf8427e"]),
+        _response({}),
+        _response({
+            "id": DEPLOYMENT,
+            "url": "https://preview.factory-preview.pages.dev",
+            "latest_stage": {"status": "queued"},
+        }),
+    ])
+    client = CloudflarePagesClient(_config(), transport=transport)
+    result = client.deploy_static(
+        _output(tmp_path),
+        environment="preview",
+        branch="feature/demo",
+        commit_sha="a" * 40,
+    )
+
+    assert result["provider"] == "cloudflare_pages"
+    assert result["environment"] == "preview"
+    assert result["project"] == "factory-preview"
+    assert result["build_executed_by_provider"] is False
+    assert result["asset_count"] == 2
+    assert result["uploaded_asset_count"] == 1
+    assert len(transport.calls) == 4
+    assert transport.calls[0]["headers"]["Authorization"] == "Bearer test-token"
+    assert transport.calls[1]["headers"]["Authorization"] == "Bearer short-lived-upload-jwt"
+    assert transport.calls[2]["url"].endswith("/pages/assets/upload")
+    form = transport.calls[3]["body"].decode()
+    assert 'name="environment"\r\n\r\npreview' in form
+    assert 'name="branch"\r\n\r\nfeature/demo' in form
+    assert "npm" not in form and "build_command" not in form
+
+
+def test_staging_and_production_use_separate_projects_and_production_api_environment(tmp_path):
+    for environment, expected_project in [
+        ("staging", "factory-staging"),
+        ("production", "factory-production"),
+    ]:
+        transport = FakeTransport([
+            _response({"jwt": "jwt"}),
+            _response([]),
+            _response({
+                "id": DEPLOYMENT,
+                "url": f"https://release.{expected_project}.pages.dev",
+                "latest_stage": {"status": "queued"},
+            }),
+        ])
+        result = CloudflarePagesClient(_config(), transport=transport).deploy_static(
+            _output(tmp_path / environment),
+            environment=environment,
+            branch="main",
+            commit_sha="b" * 40,
+        )
+        assert result["project"] == expected_project
+        assert len(transport.calls) == 3
+        form = transport.calls[-1]["body"].decode()
+        assert 'name="environment"\r\n\r\nproduction' in form
+
+
+def test_provider_does_not_upload_assets_already_present(tmp_path):
+    transport = FakeTransport([
+        _response({"jwt": "jwt"}),
+        _response([]),
+        _response({
+            "id": DEPLOYMENT,
+            "url": "https://release.factory-preview.pages.dev",
+            "latest_stage": {"status": "queued"},
+        }),
+    ])
+    result = CloudflarePagesClient(_config(), transport=transport).deploy_static(
+        _output(tmp_path),
+        environment="preview",
+        branch="feature/demo",
+        commit_sha="c" * 40,
+    )
+    assert result["uploaded_asset_count"] == 0
+    assert len(transport.calls) == 3
+
+
+def test_static_output_rejects_missing_index_and_secret_files(tmp_path):
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    client = CloudflarePagesClient(_config(), transport=FakeTransport([]))
+    with pytest.raises(CloudflarePagesError, match="index.html"):
+        client.deploy_static(
+            empty, environment="preview", branch="main", commit_sha="a" * 40
+        )
+
+    root = tmp_path / "secret"
+    root.mkdir()
+    (root / "index.html").write_text("ok")
+    (root / ".env.production").write_text("secret")
+    with pytest.raises(CloudflarePagesError, match="unsafe path"):
+        client.deploy_static(
+            root, environment="preview", branch="main", commit_sha="a" * 40
+        )
+
+
+def test_static_output_rejects_symlinks(tmp_path):
+    root = _output(tmp_path)
+    target = tmp_path / "outside.txt"
+    target.write_text("outside")
+    (root / "leak.txt").symlink_to(target)
+    client = CloudflarePagesClient(_config(), transport=FakeTransport([]))
+    with pytest.raises(CloudflarePagesError, match="symlinks"):
+        client.deploy_static(
+            root, environment="preview", branch="main", commit_sha="a" * 40
+        )
+
+
+def test_pages_config_requires_three_distinct_project_names():
+    with pytest.raises(ValueError, match="three separate"):
+        PagesConfig(
+            account_id=ACCOUNT,
+            project_names={"preview": "same", "staging": "same", "production": "prod"},
+            api_token="test-token",
+        )
+
+
+def test_deployment_status_polling_stops_on_success():
+    transport = FakeTransport([
+        _response({"latest_stage": {"status": "active"}}),
+        _response({"latest_stage": {"status": "success"}}),
+    ])
+    client = CloudflarePagesClient(_config(), transport=transport)
+    result = client.wait_for_deployment(
+        "factory-preview", DEPLOYMENT, timeout_seconds=10, poll_interval_seconds=1
+    )
+    assert result["latest_stage"]["status"] == "success"
+
+
+def test_deployment_status_polling_stops_on_failure():
+    transport = FakeTransport([_response({"latest_stage": {"status": "failure"}})])
+    client = CloudflarePagesClient(_config(), transport=transport)
+    with pytest.raises(CloudflarePagesError, match="failure"):
+        client.wait_for_deployment(
+            "factory-preview", DEPLOYMENT, timeout_seconds=10, poll_interval_seconds=1
+        )
+
+
+def test_rollback_uses_only_fixed_api_origin_and_exact_deployment_id():
+    transport = FakeTransport([_response({"id": DEPLOYMENT})])
+    client = CloudflarePagesClient(_config(), transport=transport)
+    result = client.rollback("factory-production", DEPLOYMENT)
+    assert result["id"] == DEPLOYMENT
+    assert transport.calls[0]["method"] == "POST"
+    assert transport.calls[0]["url"].startswith("https://api.cloudflare.com/client/v4/")
+    with pytest.raises(CloudflarePagesError, match="UUID"):
+        client.rollback("factory-production", "not-a-uuid")
+
+
+def test_health_check_refuses_non_pages_urls_and_does_not_follow_redirects():
+    transport = FakeTransport([HttpResponse(302, {"location": "https://evil.example"}, b"")])
+    client = CloudflarePagesClient(_config(), transport=transport)
+    with pytest.raises(CloudflarePagesError, match="outside the Pages domain"):
+        client.health_check("https://evil.example")
+    result = client.health_check("https://preview.factory-preview.pages.dev")
+    assert result["healthy"] is False
+    assert result["status_code"] == 302
+
+
+def test_deployment_create_refuses_unsafe_branch_and_unknown_environment(tmp_path):
+    client = CloudflarePagesClient(_config(), transport=FakeTransport([]))
+    with pytest.raises(CloudflarePagesError, match="branch is invalid"):
+        client.deploy_static(
+            _output(tmp_path), environment="preview", branch="../main", commit_sha="a" * 40
+        )
+    with pytest.raises(CloudflarePagesError, match="environment"):
+        client.deploy_static(
+            _output(tmp_path), environment="production-like", branch="main", commit_sha="a" * 40
+        )
