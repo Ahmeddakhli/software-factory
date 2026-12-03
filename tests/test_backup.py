@@ -336,7 +336,7 @@ def test_backup_key_loading_rejects_parent_that_becomes_group_or_world_writable(
 
 
 @pytest.mark.skipif(os.name != "posix", reason="POSIX file mode checks")
-def test_backup_key_parent_must_be_owned_by_current_user(tmp_path):
+def test_backup_key_remains_readable_in_current_user_private_directory(tmp_path):
     from software_factory.backup import _load_key
 
     key_parent = tmp_path / "private-owner"
