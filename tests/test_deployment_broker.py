@@ -379,3 +379,71 @@ def test_broker_blocks_unqualified_host_before_consuming_approval(tmp_path):
     assert approval["status"] == "Approved"
     assert list_deployment_runs(database, project_id="deployment-project") == []
     assert transport.calls == []
+
+
+
+def test_broker_marks_recovery_required_when_staging_rollback_fails(tmp_path):
+    database, work_item_id = _fixture(tmp_path)
+    output = _output(tmp_path)
+    commit = "d" * 40
+
+    preview_transport = FakeTransport([
+        _response({"jwt": "jwt"}), _response([]), _response({}),
+        _response({"id": PREVIEW_ID, "url": "https://preview.factory-preview.pages.dev", "latest_stage": {"status": "queued"}}),
+        _response({"latest_stage": {"status": "success"}}),
+        HttpResponse(200, {"content-type": "text/html"}, b"preview"),
+    ])
+    preview_broker = CloudflarePagesDeploymentBroker(
+        database, CloudflarePagesClient(_config(), transport=preview_transport),
+        qualification_check=lambda: True,
+    )
+    preview_approval = _approve(database, preview_broker, output, work_item_id, "preview", commit=commit)
+    preview = preview_broker.deploy_static(
+        output, environment="preview", branch="feature/demo", commit_sha=commit,
+        approval_id=preview_approval, factory_project_id="deployment-project",
+        work_item_id=work_item_id,
+    )
+    assert preview["status"] == "Healthy"
+
+    staging_transport = FakeTransport([
+        _response({"jwt": "jwt"}), _response([]), _response({}),
+        _response({"id": STAGING_ID, "url": "https://old.factory-staging.pages.dev", "latest_stage": {"status": "queued"}}),
+        _response({"latest_stage": {"status": "success"}}),
+        HttpResponse(200, {"content-type": "text/html"}, b"staging"),
+    ])
+    staging_broker = CloudflarePagesDeploymentBroker(
+        database, CloudflarePagesClient(_config(), transport=staging_transport),
+        qualification_check=lambda: True,
+    )
+    staging_approval = _approve(database, staging_broker, output, work_item_id, "staging", commit=commit)
+    staging = staging_broker.deploy_static(
+        output, environment="staging", branch="main", commit_sha=commit,
+        approval_id=staging_approval, factory_project_id="deployment-project",
+        work_item_id=work_item_id,
+    )
+    assert staging["status"] == "Healthy"
+
+    failed_transport = FakeTransport([
+        _response({"latest_stage": {"status": "success"}, "url": "https://old.factory-staging.pages.dev"}),
+        _response({"jwt": "jwt"}), _response([]), _response({}),
+        _response({"id": STAGING_NEXT_ID, "url": "https://next.factory-staging.pages.dev", "latest_stage": {"status": "queued"}}),
+        _response({"latest_stage": {"status": "success"}}),
+        HttpResponse(503, {"content-type": "text/plain"}, b"unhealthy"),
+        HttpResponse(500, {"content-type": "application/json"}, b'{"success":false,"errors":[{"message":"rollback failed"}]}'),
+    ])
+    failed_broker = CloudflarePagesDeploymentBroker(
+        database, CloudflarePagesClient(_config(), transport=failed_transport),
+        qualification_check=lambda: True,
+    )
+    failed_approval = _approve(
+        database, failed_broker, output, work_item_id, "staging",
+        commit=commit, previous=STAGING_ID,
+    )
+    result = failed_broker.deploy_static(
+        output, environment="staging", branch="main", commit_sha=commit,
+        approval_id=failed_approval, factory_project_id="deployment-project",
+        work_item_id=work_item_id, previous_deployment_id=STAGING_ID,
+    )
+    assert result["status"] == "RecoveryRequired"
+    assert result["run"]["rollback_status"] == "failed"
+    assert result["run"]["health_status"] == "unhealthy"
