@@ -263,7 +263,7 @@ class AcaCliSandboxClient:
             raise AcaSandboxError("sandbox create request has an invalid private disk image ID")
         if not isinstance(request.get("region"), str) or request["region"] != request["region"].lower():
             raise AcaSandboxError("sandbox create request has an invalid region")
-        if not isinstance(request.get("image_digest"), str) or not request["image_digest"].startswith("sha256:"):
+        if not isinstance(request.get("image_digest"), str) or not request["image_digest"].startswith("sha256:") or AcaCliSandboxClient._normalize_digest(request["image_digest"]) is None:
             raise AcaSandboxError("sandbox create request has an invalid pinned image digest")
         runtime = request.get("max_runtime_seconds")
         if type(runtime) is not int or not 1 <= runtime <= 600:
