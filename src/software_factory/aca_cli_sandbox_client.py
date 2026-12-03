@@ -303,6 +303,38 @@ class AcaCliSandboxClient:
             raise AcaSandboxError("sandbox create request must use exact deny-by-default egress")
         return disk_id, cpu, memory
 
+    @staticmethod
+    def _manifest_disk_field(schema: Any) -> str:
+        """Select only a schema-declared private disk ID field; never guess."""
+        properties: list[dict[str, Any]] = []
+
+        def visit(value: Any) -> None:
+            if isinstance(value, dict):
+                candidate = value.get("properties")
+                if isinstance(candidate, dict):
+                    properties.append(candidate)
+                for nested in value.values():
+                    visit(nested)
+            elif isinstance(value, list):
+                for nested in value:
+                    visit(nested)
+
+        visit(schema)
+        for props in properties:
+            for key in ("diskId", "disk_id"):
+                definition = props.get(key)
+                if isinstance(definition, dict) and definition.get("type") == "string":
+                    return key
+        for props in properties:
+            definition = props.get("disk")
+            if isinstance(definition, dict):
+                description = str(definition.get("description", "")).lower()
+                if any(term in description for term in ("resource id", "private disk", "disk image id")):
+                    return "disk"
+        raise AcaSandboxError(
+            "pinned ACA CLI manifest schema does not declare a private disk resource ID field"
+        )
+
     def create_sandbox(self, create_request: dict[str, Any]) -> str:
         self._ensure_cli_and_auth()
         disk_id, cpu, memory = self._validate_create_request(create_request)
@@ -310,9 +342,15 @@ class AcaCliSandboxClient:
             raise AcaSandboxError("sandbox create request region does not match the configured provider region")
         if self._verified_images.get(disk_id) != create_request["image_digest"]:
             raise AcaSandboxError("sandbox disk image must be verified against its pinned digest before creation")
+        schema_result = self._run(["sandbox", "schema"], timeout=30)
+        try:
+            schema = json.loads(schema_result.stdout)
+        except json.JSONDecodeError as error:
+            raise AcaSandboxError("ACA CLI sandbox schema is not valid JSON") from error
+        disk_field = self._manifest_disk_field(schema)
         attempt_label = uuid.uuid4().hex
         manifest = {
-            "disk": disk_id,
+            disk_field: disk_id,
             "resources": {"cpu": f"{cpu}m", "memory": f"{memory}Mi"},
             "lifecycle": {"autoSuspendPolicy": {"enabled": False}},
             "egressPolicy": {
