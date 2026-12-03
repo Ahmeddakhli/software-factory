@@ -629,7 +629,8 @@ class AcaCliSandboxClient:
             not isinstance(payload, dict)
             or payload.get("workspace") != "/tmp/sf-workspace"
             or not isinstance(payload.get("argv"), list)
-            or payload.get("argv") not in payload.get("allowed_argv", [])
+            or not isinstance(payload.get("allowed_argv"), list)
+            or payload.get("argv") not in payload.get("allowed_argv")
         ):
             raise AcaSandboxError("sandbox command runner payload does not bind exact authorized argv")
         if type(timeout_seconds) is not int or not 1 <= timeout_seconds <= 600:
