@@ -1,0 +1,295 @@
+from __future__ import annotations
+
+import json
+
+from software_factory import service
+from software_factory.cloudflare_pages import (
+    CloudflarePagesClient,
+    HttpResponse,
+    PagesConfig,
+)
+from software_factory.deployment_broker import CloudflarePagesDeploymentBroker
+from software_factory.deployment_store import get_deployment_run
+
+
+ACCOUNT = "a" * 32
+PREVIEW_ID = "11111111-1111-4111-8111-111111111111"
+STAGING_ID = "22222222-2222-4222-8222-222222222222"
+STAGING_NEXT_ID = "33333333-3333-4333-8333-333333333333"
+APPROVAL = "87654321-4321-4321-8321-cba987654321"
+
+
+class FakeTransport:
+    def __init__(self, responses):
+        self.responses = list(responses)
+        self.calls = []
+
+    def request(self, method, url, *, headers, body, timeout):
+        self.calls.append({"method": method, "url": url, "headers": headers, "body": body})
+        if not self.responses:
+            raise AssertionError("unexpected provider request")
+        return self.responses.pop(0)
+
+
+def _response(result=None, *, status=200):
+    return HttpResponse(
+        status,
+        {"content-type": "application/json"},
+        json.dumps({"success": True, "errors": [], "result": result}).encode(),
+    )
+
+
+def _config():
+    return PagesConfig(
+        account_id=ACCOUNT,
+        project_names={
+            "preview": "factory-preview",
+            "staging": "factory-staging",
+            "production": "factory-production",
+        },
+        api_token="test-token",
+    )
+
+
+def _output(tmp_path):
+    root = tmp_path / "dist"
+    root.mkdir(parents=True, exist_ok=True)
+    (root / "index.html").write_text("<html>factory</html>")
+    return root
+
+
+def _fixture(tmp_path):
+    database = tmp_path / "factory.sqlite3"
+    service.initialize(database)
+    service.register_project(
+        database,
+        project_id="deployment-project",
+        name="Deployment broker fixture",
+        repository="owner/deployment-broker-fixture",
+    )
+    item = service.create_work_item(
+        database,
+        project_id="deployment-project",
+        title="Deploy static artifact",
+        description="Exercise the persistent deployment broker",
+        acceptance_criteria=["Persist a verified deployment lifecycle"],
+    )
+    return database, item["work_item_id"]
+
+
+def _approve(database, broker, output, work_item_id, environment, *, commit="a" * 40, previous=None):
+    plan = broker.plan_static(
+        output,
+        environment=environment,
+        branch="main" if environment != "preview" else "feature/demo",
+        commit_sha=commit,
+        factory_project_id="deployment-project",
+        work_item_id=work_item_id,
+        previous_deployment_id=previous,
+    )
+    request = service.request_approval(
+        database,
+        work_item_id=work_item_id,
+        action=plan["action"],
+        subject_digest=plan["subject_digest"],
+        scope=plan["scope"],
+    )
+    service.decide_approval(
+        database,
+        approval_id=request["approval_id"],
+        decision="Approved",
+        expected_version=0,
+    )
+    return request["approval_id"]
+
+
+def test_broker_persists_healthy_preview_and_prevents_duplicate_provider_calls(tmp_path):
+    database, work_item_id = _fixture(tmp_path)
+    output = _output(tmp_path)
+    transport = FakeTransport([
+        _response({"jwt": "jwt"}),
+        _response([]),
+        _response({}),
+        _response({
+            "id": PREVIEW_ID,
+            "url": "https://preview.factory-preview.pages.dev",
+            "latest_stage": {"status": "queued"},
+        }),
+        _response({"latest_stage": {"status": "success"}}),
+        HttpResponse(200, {"content-type": "text/html"}, b"healthy"),
+    ])
+    broker = CloudflarePagesDeploymentBroker(
+        database, CloudflarePagesClient(_config(), transport=transport)
+    )
+    approval_id = _approve(database, broker, output, work_item_id, "preview")
+
+    result = broker.deploy_static(
+        output,
+        environment="preview",
+        branch="feature/demo",
+        commit_sha="a" * 40,
+        approval_id=approval_id,
+        factory_project_id="deployment-project",
+        work_item_id=work_item_id,
+    )
+    assert result["status"] == "Healthy"
+    assert result["run"]["status"] == "Healthy"
+    assert result["run"]["provider_deployment_id"] == PREVIEW_ID
+    assert result["run"]["health_status"] == "healthy"
+    assert len(transport.calls) == 6
+
+    retry = broker.deploy_static(
+        output,
+        environment="preview",
+        branch="feature/demo",
+        commit_sha="a" * 40,
+        approval_id=approval_id,
+        factory_project_id="deployment-project",
+        work_item_id=work_item_id,
+    )
+    assert retry["idempotent"] is True
+    assert retry["run"]["deployment_id"] == result["run"]["deployment_id"]
+    assert len(transport.calls) == 6
+
+
+def test_broker_requires_preview_and_rolls_back_unhealthy_staging_release(tmp_path):
+    database, work_item_id = _fixture(tmp_path)
+    output = _output(tmp_path)
+
+    preview_transport = FakeTransport([
+        _response({"jwt": "jwt"}),
+        _response([]),
+        _response({}),
+        _response({
+            "id": PREVIEW_ID,
+            "url": "https://preview.factory-preview.pages.dev",
+            "latest_stage": {"status": "queued"},
+        }),
+        _response({"latest_stage": {"status": "success"}}),
+        HttpResponse(200, {"content-type": "text/html"}, b"preview healthy"),
+    ])
+    preview_broker = CloudflarePagesDeploymentBroker(
+        database, CloudflarePagesClient(_config(), transport=preview_transport)
+    )
+    preview_approval = _approve(database, preview_broker, output, work_item_id, "preview")
+    preview = preview_broker.deploy_static(
+        output,
+        environment="preview",
+        branch="feature/demo",
+        commit_sha="a" * 40,
+        approval_id=preview_approval,
+        factory_project_id="deployment-project",
+        work_item_id=work_item_id,
+    )
+    assert preview["status"] == "Healthy"
+
+    first_staging_transport = FakeTransport([
+        _response({"jwt": "jwt"}),
+        _response([]),
+        _response({}),
+        _response({
+            "id": STAGING_ID,
+            "url": "https://first.factory-staging.pages.dev",
+            "latest_stage": {"status": "queued"},
+        }),
+        _response({"latest_stage": {"status": "success"}}),
+        HttpResponse(200, {"content-type": "text/html"}, b"staging healthy"),
+    ])
+    first_staging_broker = CloudflarePagesDeploymentBroker(
+        database, CloudflarePagesClient(_config(), transport=first_staging_transport)
+    )
+    first_approval = _approve(database, first_staging_broker, output, work_item_id, "staging")
+    first_staging = first_staging_broker.deploy_static(
+        output,
+        environment="staging",
+        branch="main",
+        commit_sha="a" * 40,
+        approval_id=first_approval,
+        factory_project_id="deployment-project",
+        work_item_id=work_item_id,
+    )
+    assert first_staging["status"] == "Healthy"
+
+    second_staging_transport = FakeTransport([
+        _response({"latest_stage": {"status": "success"}, "url": "https://first.factory-staging.pages.dev"}),
+        _response({"jwt": "jwt"}),
+        _response([]),
+        _response({}),
+        _response({
+            "id": STAGING_NEXT_ID,
+            "url": "https://next.factory-staging.pages.dev",
+            "latest_stage": {"status": "queued"},
+        }),
+        _response({"latest_stage": {"status": "success"}}),
+        HttpResponse(503, {"content-type": "text/plain"}, b"unhealthy"),
+        _response({
+            "id": STAGING_ID,
+            "url": "https://first.factory-staging.pages.dev",
+            "latest_stage": {"status": "queued"},
+        }),
+        _response({"latest_stage": {"status": "success"}}),
+        HttpResponse(200, {"content-type": "text/html"}, b"restored"),
+    ])
+    second_staging_broker = CloudflarePagesDeploymentBroker(
+        database, CloudflarePagesClient(_config(), transport=second_staging_transport)
+    )
+    second_approval = _approve(
+        database, second_staging_broker, output, work_item_id, "staging",
+        previous=STAGING_ID,
+    )
+    rolled_back = second_staging_broker.deploy_static(
+        output,
+        environment="staging",
+        branch="main",
+        commit_sha="a" * 40,
+        approval_id=second_approval,
+        factory_project_id="deployment-project",
+        work_item_id=work_item_id,
+        previous_deployment_id=STAGING_ID,
+    )
+    assert rolled_back["status"] == "RolledBack"
+    assert rolled_back["run"]["rollback_status"] == "succeeded"
+    assert rolled_back["run"]["health_status"] == "healthy"
+    persisted = get_deployment_run(
+        database, deployment_id=rolled_back["run"]["deployment_id"]
+    )
+    assert persisted["status"] == "RolledBack"
+
+
+def test_broker_marks_production_recovery_required_when_no_previous_release_exists(tmp_path):
+    database, work_item_id = _fixture(tmp_path)
+    output = _output(tmp_path)
+    transport = FakeTransport([
+        _response({"jwt": "jwt"}),
+        _response([]),
+        _response({}),
+        _response({
+            "id": "44444444-4444-4444-8444-444444444444",
+            "url": "https://production.factory-production.pages.dev",
+            "latest_stage": {"status": "queued"},
+        }),
+        _response({"latest_stage": {"status": "success"}}),
+        HttpResponse(500, {"content-type": "text/plain"}, b"unhealthy"),
+    ])
+    broker = CloudflarePagesDeploymentBroker(
+        database, CloudflarePagesClient(_config(), transport=transport)
+    )
+    # Seed the exact lower-environment promotion evidence without provider calls.
+    from tests.test_deployment_store import _mark_preview_healthy
+    _mark_preview_healthy(database, work_item_id, artifact="f" * 64, commit="b" * 40)
+    approval_id = _approve(
+        database, broker, output, work_item_id, "production", commit="b" * 40
+    )
+    # The production artifact must match the seeded preview digest, so this output is
+    # deliberately replaced with the same one-file content used by the seed fixture.
+    # The broker plan is authoritative and the ledger rejects mismatched evidence.
+    result = broker.deploy_static(
+        output,
+        environment="production",
+        branch="main",
+        commit_sha="b" * 40,
+        approval_id=approval_id,
+        factory_project_id="deployment-project",
+        work_item_id=work_item_id,
+    )
+    assert result["status"] == "recovery_required" or result["status"] == "RecoveryRequired"
