@@ -24,7 +24,7 @@ The DatabaseApprovalAuthorizer consumes the approval atomically through Factory'
 
 ## Explicit limitations
 
-- No CLI deployment command or automatic project provisioning is enabled.
+- CLI plan/deploy commands and read-only ledger inspection are available. The deploy command is fail-closed unless the current host has a trusted qualified sandbox report; automatic project provisioning is not enabled.
 - No persistent deployment-run/promotion ledger is implemented yet. The current provider client can validate an exact approval and perform health-check/rollback steps, but it does not yet independently prove that Production uses the exact artifact that passed Staging. Do not enable automatic promotion until the persistent deployment broker is implemented.
 - A successful API upload is not a successful release. Require provider status success and a healthy HTTPS check.
 - If Production health fails and no previous successful deployment ID is supplied, the result is recovery_required; the adapter does not pretend rollback happened.
@@ -39,3 +39,26 @@ The DatabaseApprovalAuthorizer consumes the approval atomically through Factory'
 5. Configure the project names and account ID only after reviewing the target account and confirming the projects are disposable for the first drill.
 
 The adapter intentionally does not create or delete Cloudflare projects and does not provision any cloud resources.
+
+
+## CLI workflow
+
+Configure these environment variables in the trusted operator shell (never in project code or a committed file):
+
+- CLOUDFLARE_ACCOUNT_ID
+- CLOUDFLARE_API_TOKEN (required only for deployment)
+- SF_PAGES_PREVIEW_PROJECT
+- SF_PAGES_STAGING_PROJECT
+- SF_PAGES_PRODUCTION_PROJECT
+
+Generate a deterministic plan without network access:
+
+    sf deployment plan --artifact-dir dist --environment preview --branch feature/demo --commit-sha SOURCE_SHA --project-id FACTORY_PROJECT_ID --work-item-id WORK_ITEM_UUID
+
+Request approval using the exact action, subject digest, and scope returned by the plan. Then deploy:
+
+    sf deployment deploy --artifact-dir dist --environment preview --branch feature/demo --commit-sha SOURCE_SHA --project-id FACTORY_PROJECT_ID --work-item-id WORK_ITEM_UUID --approval-id APPROVAL_UUID
+
+For staging and production, provide the previous successful deployment ID when one exists. Promotion is rejected unless the same artifact digest and commit are Healthy in the lower environment. The deploy command also requires both a qualified sandbox host and a configured trusted owner identity provider; on the current unqualified Codespaces host it must refuse before consuming approval or contacting Cloudflare.
+
+Inspect the persistent run ledger with sf deployment status, sf deployment list, and sf deployment show. These inspection commands are read-only.

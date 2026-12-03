@@ -492,6 +492,7 @@ def test_concurrent_work_item_transitions_allow_only_one_version_winner(tmp_path
 def test_interrupted_migration_rolls_back_ddl_and_schema_version(tmp_path, monkeypatch):
     database = tmp_path / "factory.sqlite3"
     original_migration = db._MIGRATIONS.pop(17)
+    original_migration_18 = db._MIGRATIONS.pop(18)
     original_version = db.SCHEMA_VERSION
     monkeypatch.setattr(db, "SCHEMA_VERSION", 16)
     try:
@@ -499,6 +500,7 @@ def test_interrupted_migration_rolls_back_ddl_and_schema_version(tmp_path, monke
         initialized.close()
     finally:
         db._MIGRATIONS[17] = original_migration
+        db._MIGRATIONS[18] = original_migration_18
         monkeypatch.setattr(db, "SCHEMA_VERSION", original_version)
 
     monkeypatch.setitem(
@@ -548,6 +550,7 @@ def test_schema_v12_preserves_existing_operation_approvals(tmp_path, monkeypatch
     original_migration_15 = db._MIGRATIONS.pop(15)
     original_migration_16 = db._MIGRATIONS.pop(16)
     original_migration_17 = db._MIGRATIONS.pop(17)
+    original_migration_18 = db._MIGRATIONS.pop(18)
     original_approval_migration = db._MIGRATIONS[3]
     original_version = db.SCHEMA_VERSION
     monkeypatch.setitem(
@@ -579,6 +582,7 @@ def test_schema_v12_preserves_existing_operation_approvals(tmp_path, monkeypatch
         db._MIGRATIONS[15] = original_migration_15
         db._MIGRATIONS[16] = original_migration_16
         db._MIGRATIONS[17] = original_migration_17
+        db._MIGRATIONS[18] = original_migration_18
         db._MIGRATIONS[3] = original_approval_migration
         monkeypatch.setattr(db, "SCHEMA_VERSION", original_version)
 
@@ -590,7 +594,7 @@ def test_schema_v12_preserves_existing_operation_approvals(tmp_path, monkeypatch
         assert tuple(row) == ("worker.execute", "a" * 64, "Pending")
         assert migrated.execute(
             "SELECT MAX(version) FROM schema_migrations"
-        ).fetchone()[0] == 17
+        ).fetchone()[0] == SCHEMA_VERSION
         assert migrated.execute(
             "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sdd_revision_evidence_bindings'"
         ).fetchone() is not None

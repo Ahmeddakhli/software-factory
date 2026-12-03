@@ -1,6 +1,6 @@
 # ADR-0010: Cloudflare Pages as the First Static/SPA Deployment Adapter
 
-**Status:** Accepted for the first provider adapter; account provisioning and live deployment remain disabled  
+**Status:** Accepted; provider adapter and persistent approval-gated broker implemented; account provisioning and live deployment remain disabled  
 **Date:** 2026-12-03  
 **Scope:** Static and prebuilt SPA assets only
 
@@ -55,10 +55,10 @@ Negative:
 
 ## Follow-up / enablement gates
 
-- Implement a fake-transport-tested Pages REST client and provider adapter.
-- Add deterministic asset manifest, hash deduplication, upload batching, response validation, and deployment polling.
-- Integrate the adapter with the deployment broker and exact approval consumption.
-- Add independent tests for health-check failure, rollback success/failure, idempotency, and environment promotion.
+- [x] Implement a fake-transport-tested Pages REST client and provider adapter.
+- [x] Add deterministic asset manifest, hash deduplication, upload batching, response validation, and deployment polling.
+- [x] Integrate the adapter with the persistent deployment broker and exact one-time approval consumption.
+- [x] Add tests for health-check failure, rollback success/failure, idempotency, and same-artifact environment promotion.
 - Keep live deployment disabled until the Worker runtime is qualified, the owner configures the three projects and token, and a disposable Preview → Staging → Production drill with rollback passes.
 
 

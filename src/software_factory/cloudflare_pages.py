@@ -17,7 +17,7 @@ import urllib.request
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
-from typing import Any, Protocol
+from typing import Any, Callable, Protocol
 from urllib.parse import urlsplit
 
 _API_BASE = "https://api.cloudflare.com/client/v4"
@@ -34,6 +34,10 @@ _BLOCKED_PARTS = {".git", ".ssh", ".aws", ".azure", "secrets"}
 
 class CloudflarePagesError(RuntimeError):
     """Raised when a Pages API operation or artifact validation fails."""
+
+
+class DuplicateDeploymentRunError(CloudflarePagesError):
+    """Raised when an approval is already bound to an existing deployment run."""
 
 
 @dataclass(frozen=True)
@@ -180,27 +184,6 @@ def _scan_static_output(directory: str | Path) -> list[StaticAsset]:
     return assets
 
 
-class DatabaseApprovalAuthorizer:
-    """Consume an exact Factory approval immediately before provider side effects."""
-
-    def __init__(self, database_path: str | Path):
-        self.database_path = Path(database_path)
-
-    def consume(
-        self, *, approval_id: str, action: str, subject_digest: str,
-        scope: dict[str, str],
-    ) -> dict[str, Any]:
-        from software_factory.service import consume_approval
-
-        return consume_approval(
-            self.database_path,
-            approval_id=approval_id,
-            action=action,
-            subject_digest=subject_digest,
-            scope=scope,
-        )
-
-
 class CloudflarePagesClient:
     def __init__(
         self,
@@ -208,10 +191,19 @@ class CloudflarePagesClient:
         *,
         transport: HttpTransport | None = None,
         authorizer: DeploymentAuthorizer | None = None,
+        qualification_check: Callable[[], bool] | None = None,
     ):
         self.config = config
         self.transport = transport or UrllibTransport()
         self.authorizer = authorizer
+        if qualification_check is None:
+            from software_factory.sandbox import sandbox_status
+
+            self.qualification_check = lambda: (
+                sandbox_status().get("qualification_status") == "qualified"
+            )
+        else:
+            self.qualification_check = qualification_check
 
     def _api(
         self,
@@ -368,6 +360,10 @@ class CloudflarePagesClient:
             work_item_id=work_item_id,
             previous_deployment_id=previous_deployment_id,
         )
+        if not self.qualification_check():
+            raise CloudflarePagesError(
+                "deployment blocked: the current sandbox environment is not qualified"
+            )
         if self.authorizer is None:
             raise CloudflarePagesError("deployment is disabled without an approval authorizer")
         if not isinstance(approval_id, str) or not re.fullmatch(
@@ -385,6 +381,18 @@ class CloudflarePagesClient:
             raise CloudflarePagesError("exact deployment approval could not be consumed") from error
         if not isinstance(authorization, dict) or authorization.get("consumed") is not True:
             raise CloudflarePagesError("deployment approval was not consumed")
+        if authorization.get("idempotent") is True:
+            raise DuplicateDeploymentRunError(
+                "approval already has a deployment run; refusing a duplicate provider deployment"
+            )
+        deployment_run_id = authorization.get("deployment_run_id")
+        if not isinstance(deployment_run_id, str) or not re.fullmatch(
+            r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+            deployment_run_id,
+        ):
+            raise CloudflarePagesError(
+                "a persistent DeploymentRunAuthorizer is required for provider deployment"
+            )
 
         provider_environment = "preview" if environment == "preview" else "production"
         upload_token = self.get_upload_token(project)
@@ -466,121 +474,10 @@ class CloudflarePagesClient:
             ).hexdigest(),
             "content_manifest_sha256": plan["content_manifest_sha256"],
             "plan_digest": plan["plan_digest"],
+            "deployment_run_id": authorization.get("deployment_run_id"),
             "provider_stage": result.get("latest_stage", {}),
             "build_executed_by_provider": False,
         }
-
-    def deploy_and_verify(
-        self,
-        output_directory: str | Path,
-        *,
-        environment: str,
-        branch: str,
-        commit_sha: str,
-        approval_id: str,
-        factory_project_id: str,
-        work_item_id: str,
-        previous_deployment_id: str | None = None,
-        health_path: str = "/",
-        timeout_seconds: int = 600,
-        poll_interval_seconds: int = 5,
-    ) -> dict[str, Any]:
-        """Deploy, wait for provider success, run HTTPS health check, and roll back on failure."""
-        project = self.config.project_names.get(environment)
-        if project is None:
-            raise CloudflarePagesError("environment must be preview, staging, or production")
-        previous = None
-        if previous_deployment_id is not None:
-            if environment == "preview":
-                raise CloudflarePagesError("preview deployments do not support rollback targets")
-            previous = self.get_deployment(project, previous_deployment_id)
-            previous_stage = previous.get("latest_stage")
-            if not isinstance(previous_stage, dict) or previous_stage.get("status") != "success":
-                raise CloudflarePagesError("rollback target must be a previously successful deployment")
-            previous_url = previous.get("url")
-            if not isinstance(previous_url, str):
-                raise CloudflarePagesError("rollback target is missing its deployment URL")
-            self._validate_deployment_url(previous_url)
-
-        created = self.deploy_static(
-            output_directory,
-            environment=environment,
-            branch=branch,
-            commit_sha=commit_sha,
-            approval_id=approval_id,
-            factory_project_id=factory_project_id,
-            work_item_id=work_item_id,
-            previous_deployment_id=previous_deployment_id,
-        )
-        try:
-            self.wait_for_deployment(
-                project, created["deployment_id"],
-                timeout_seconds=timeout_seconds,
-                poll_interval_seconds=poll_interval_seconds,
-            )
-        except CloudflarePagesError as error:
-            return {
-                **created,
-                "status": "failed" if environment == "preview" else "recovery_required",
-                "reason": str(error),
-                "rollback_status": "provider_status_unconfirmed",
-            }
-
-        try:
-            health = self.health_check(created["url"], path=health_path)
-        except Exception as error:
-            health = {
-                "healthy": False,
-                "status_code": None,
-                "error": type(error).__name__,
-            }
-        if health["healthy"]:
-            return {**created, "status": "healthy", "health_check": health, "rollback_status": "not_needed"}
-
-        if environment == "preview" or previous is None:
-            return {
-                **created,
-                "status": "recovery_required" if environment != "preview" else "failed",
-                "health_check": health,
-                "rollback_status": "unavailable_no_previous_release",
-            }
-
-        try:
-            rolled_back = self.rollback(environment, previous_deployment_id)
-            rollback_id = rolled_back.get("id", previous_deployment_id)
-            rollback_url = rolled_back.get("url", previous["url"])
-            self._validate_deployment_url(rollback_url)
-            self.wait_for_deployment(
-                project, rollback_id,
-                timeout_seconds=timeout_seconds,
-                poll_interval_seconds=poll_interval_seconds,
-            )
-            rollback_health = self.health_check(rollback_url, path=health_path)
-            if rollback_health["healthy"]:
-                return {
-                    **created,
-                    "status": "rolled_back",
-                    "health_check": health,
-                    "rollback_status": "success",
-                    "rollback_deployment_id": rollback_id,
-                    "rollback_url": rollback_url,
-                    "rollback_health_check": rollback_health,
-                }
-            return {
-                **created,
-                "status": "recovery_required",
-                "health_check": health,
-                "rollback_status": "rollback_health_check_failed",
-                "rollback_health_check": rollback_health,
-            }
-        except Exception as error:
-            return {
-                **created,
-                "status": "recovery_required",
-                "health_check": health,
-                "rollback_status": "failed",
-                "rollback_error": type(error).__name__,
-            }
 
     def _upload_batch(self, token: str, batch: list[dict[str, Any]]) -> None:
         self._api(

@@ -63,6 +63,7 @@ from software_factory.azure_canary import run_azure_code_interpreter_canary
 from software_factory.azure_arm_pool_policy import AzureArmPoolPolicyVerifier, AzureCliTokenProvider
 from software_factory.artifacts import ArtifactStore
 from software_factory.backup import create_backup, create_backup_key, restore_backup
+from software_factory.cloudflare_pages import CloudflarePagesError
 from software_factory.workspace import WorkspaceSnapshotBuilder
 from software_factory.github_source import GitHubAppInstallationTokenProvider, GitHubRepositorySourceProvider
 from software_factory.project_source import ProjectSourceResolver
@@ -87,6 +88,11 @@ from software_factory.review import (
     reviewer_status,
 )
 from software_factory.readiness import readiness_status
+from software_factory.deployment_store import (
+    deployment_ledger_status,
+    get_deployment_run,
+    list_deployment_runs,
+)
 from software_factory.dispatch_store import (
     cancel_dispatch_attempt,
     create_dispatch_attempt,
@@ -230,6 +236,35 @@ def build_parser() -> argparse.ArgumentParser:
     backup_restore.add_argument("--input", type=Path, required=True)
     backup_restore.add_argument("--key-file", type=Path, required=True)
     backup_restore.add_argument("--destination", type=Path, required=True)
+
+    deployment = commands.add_parser("deployment", help="Inspect persistent deployment runs")
+    deployment_commands = deployment.add_subparsers(dest="deployment_command", required=True)
+    deployment_commands.add_parser("status", help="Show deployment ledger and promotion readiness")
+    deployment_list = deployment_commands.add_parser("list", help="List deployment runs for a project")
+    deployment_list.add_argument("--project-id", required=True)
+    deployment_list.add_argument("--environment", choices=("preview", "staging", "production"))
+    deployment_show = deployment_commands.add_parser("show", help="Show one deployment run")
+    deployment_show.add_argument("--deployment-id", required=True)
+    deployment_plan = deployment_commands.add_parser("plan", help="Create a no-network static deployment approval plan")
+    deployment_plan.add_argument("--artifact-dir", type=Path, required=True)
+    deployment_plan.add_argument("--environment", choices=("preview", "staging", "production"), required=True)
+    deployment_plan.add_argument("--branch", required=True)
+    deployment_plan.add_argument("--commit-sha", required=True)
+    deployment_plan.add_argument("--project-id", required=True)
+    deployment_plan.add_argument("--work-item-id", required=True)
+    deployment_plan.add_argument("--previous-deployment-id")
+    deployment_deploy = deployment_commands.add_parser("deploy", help="Deploy a prebuilt static artifact through the qualified broker")
+    deployment_deploy.add_argument("--artifact-dir", type=Path, required=True)
+    deployment_deploy.add_argument("--environment", choices=("preview", "staging", "production"), required=True)
+    deployment_deploy.add_argument("--branch", required=True)
+    deployment_deploy.add_argument("--commit-sha", required=True)
+    deployment_deploy.add_argument("--project-id", required=True)
+    deployment_deploy.add_argument("--work-item-id", required=True)
+    deployment_deploy.add_argument("--approval-id", required=True)
+    deployment_deploy.add_argument("--previous-deployment-id")
+    deployment_deploy.add_argument("--health-path", default="/")
+    deployment_deploy.add_argument("--timeout-seconds", type=int, default=600)
+    deployment_deploy.add_argument("--poll-interval-seconds", type=int, default=5)
 
     project = commands.add_parser("project", help="Manage registered projects")
     project_commands = project.add_subparsers(dest="project_command", required=True)
@@ -1530,6 +1565,65 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(result, ensure_ascii=False, indent=2))
             return 0 if result["qualified"] else 1
 
+        if args.command == "deployment" and args.deployment_command == "status":
+            print(json.dumps(deployment_ledger_status(), ensure_ascii=False, indent=2))
+            return 0
+
+        if args.command == "deployment" and args.deployment_command == "list":
+            result = list_deployment_runs(
+                args.db, project_id=args.project_id, environment=args.environment
+            )
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+            return 0
+
+        if args.command == "deployment" and args.deployment_command == "show":
+            result = get_deployment_run(args.db, deployment_id=args.deployment_id)
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+            return 0
+
+        if args.command == "deployment" and args.deployment_command in {"plan", "deploy"}:
+            from software_factory.cloudflare_pages import CloudflarePagesClient, PagesConfig
+            from software_factory.deployment_broker import CloudflarePagesDeploymentBroker
+
+            account_id = os.environ.get("CLOUDFLARE_ACCOUNT_ID", "")
+            api_token = os.environ.get("CLOUDFLARE_API_TOKEN", "")
+            project_names = {
+                "preview": os.environ.get("SF_PAGES_PREVIEW_PROJECT", ""),
+                "staging": os.environ.get("SF_PAGES_STAGING_PROJECT", ""),
+                "production": os.environ.get("SF_PAGES_PRODUCTION_PROJECT", ""),
+            }
+            if args.deployment_command == "deploy" and not api_token:
+                raise ValueError("CLOUDFLARE_API_TOKEN is required for deployment")
+            config = PagesConfig(
+                account_id=account_id,
+                project_names=project_names,
+                api_token=api_token or "plan-only",
+            )
+            client = CloudflarePagesClient(config)
+            broker = CloudflarePagesDeploymentBroker(args.db, client)
+            common = {
+                "environment": args.environment,
+                "branch": args.branch,
+                "commit_sha": args.commit_sha,
+                "factory_project_id": args.project_id,
+                "work_item_id": args.work_item_id,
+                "previous_deployment_id": args.previous_deployment_id,
+            }
+            if args.deployment_command == "plan":
+                result = broker.plan_static(args.artifact_dir, **common)
+                print(json.dumps(result, ensure_ascii=False, indent=2))
+                return 0
+            result = broker.deploy_static(
+                args.artifact_dir,
+                approval_id=args.approval_id,
+                health_path=args.health_path,
+                timeout_seconds=args.timeout_seconds,
+                poll_interval_seconds=args.poll_interval_seconds,
+                **common,
+            )
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+            return 0 if result.get("status") == "Healthy" else 1 if result.get("status") in {"Failed", "RolledBack"} else 2
+
         if args.command == "tool" and args.tool_command == "status":
             print(json.dumps(tool_gateway_status(), ensure_ascii=False, indent=2))
             return 0
@@ -1612,7 +1706,7 @@ def main(argv: list[str] | None = None) -> int:
             return 1 if result["status"] == "Failed" else 0
 
         parser.error("Unsupported command")
-    except (ValueError, OSError) as error:
+    except (ValueError, OSError, CloudflarePagesError) as error:
         print(f"Error: {error}", file=sys.stderr)
         return 2
 

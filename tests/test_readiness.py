@@ -9,7 +9,7 @@ from software_factory.readiness import readiness_status
 def test_readiness_report_is_read_only_and_fails_closed():
     report = readiness_status()
 
-    assert report["report_schema_version"] == 4
+    assert report["report_schema_version"] == 5
     assert report["read_only"] is True
     assert report["side_effects_performed"] is False
     assert report["project_code_executed"] is False
@@ -32,9 +32,9 @@ def test_readiness_report_is_read_only_and_fails_closed():
     assert report["gate_assessments"]["worker_execution"]["status"] == "blocked"
     assert report["gate_assessments"]["worker_execution"]["environment_qualification"] == "not_qualified"
     assert report["gate_assessments"]["deployment"]["operational_proof"] == "not_proven"
-    assert report["gate_assessments"]["deployment"]["implementation"] == "not_implemented"
-    assert report["gate_assessments"]["deployment"]["source"] == "delivery.deployment"
-    assert "No deployment broker" in report["gate_assessments"]["deployment"]["reason"]
+    assert report["gate_assessments"]["deployment"]["implementation"] == "persistent_broker_and_provider_adapter_present_fail_closed"
+    assert report["gate_assessments"]["deployment"]["source"] == "deployment_ledger.live_deployment_enabled"
+    assert "qualified isolated build runtime" in report["gate_assessments"]["deployment"]["reason"]
     assert report["gate_assessments"]["worker_execution"]["environment_qualification"] == "not_qualified"
     assert report["gate_assessments"]["worker_execution"]["implementation"] == "present_fail_closed"
     assert report["gate_assessments"]["remote_model_invocation"]["implementation"] == "adapter_contract_present_invocation_disabled"
@@ -58,7 +58,7 @@ def test_readiness_gate_evidence_is_bound_to_live_subsystem_sources():
         "remote_model_invocation": ("model.provider_invocation", subsystems["model"]["provider_invocation"]),
         "github_draft_pr_creation": ("delivery.github_draft_pr_creation", subsystems["delivery"]["github_draft_pr_creation"]),
         "merge": ("delivery.merge", subsystems["delivery"]["merge"]),
-        "deployment": ("delivery.deployment", subsystems["delivery"]["deployment"]),
+        "deployment": ("deployment_ledger.live_deployment_enabled", subsystems["deployment"]["live_deployment_enabled"]),
     }
 
     assert set(report["gate_assessments"]) == set(report["gates"]) == set(expected_sources)
