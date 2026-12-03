@@ -338,10 +338,11 @@ class AcaSandboxSDKClient:
                 sandbox,
                 "python3 -I -c 'import os,pwd,shutil,stat; "
                 "assert os.geteuid() == 0; u=pwd.getpwnam(\"sfproject\"); "
-                "assert u.pw_uid > 0 and u.pw_gid > 0; "
-                "assert shutil.which(\"setpriv\") and shutil.which(\"runuser\") and shutil.which(\"timeout\"); "
+                "assert u.pw_uid == 10001 and u.pw_gid == 10001; "
+                "assert shutil.which(\"setpriv\") and shutil.which(\"timeout\"); "
                 "assert not shutil.which(\"sudo\"); "
-                "assert stat.S_IMODE(os.stat(u.pw_dir).st_mode) == 0o700; "
+                "home_stat=os.stat(u.pw_dir, follow_symlinks=False); "
+                "assert stat.S_IMODE(home_stat.st_mode) == 0o700 and home_stat.st_uid == u.pw_uid and home_stat.st_gid == u.pw_gid; "
                 "import software_factory.workspace_extract, software_factory.workspace, software_factory.artifacts'",
                 timeout_seconds=15,
             )
@@ -390,7 +391,7 @@ class AcaSandboxSDKClient:
             f"{timeout_seconds}s",
             "setpriv", "--no-new-privs", "--bounding-set=-all",
             "--inh-caps=-all", "--ambient-caps=-all",
-            "--reuid=sfproject", "--regid=sfproject", "--clear-groups", "--",
+            "--reuid=10001", "--regid=10001", "--clear-groups", "--",
             "env", "-i", "HOME=/home/sfproject", "USER=sfproject",
             "LOGNAME=sfproject", "PATH=/usr/local/bin:/usr/bin:/bin",
             "TMPDIR=/home/sfproject/.tmp", "sh", "-c", project_command,
