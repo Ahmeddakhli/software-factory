@@ -330,6 +330,11 @@ def build_parser() -> argparse.ArgumentParser:
         decide = approval_commands.add_parser(decision, help=f"{decision.title()} a pending approval")
         decide.add_argument("--id", required=True)
         decide.add_argument("--expected-version", type=int, required=True)
+        decide.add_argument(
+            "--allow-caller-asserted-local",
+            action="store_true",
+            help="explicitly opt into unverified local approval decisions (experimental only)",
+        )
 
     consume = approval_commands.add_parser("consume", help="Consume an approval once for its exact operation")
     consume.add_argument("--id", required=True)
@@ -911,6 +916,12 @@ def main(argv: list[str] | None = None) -> int:
                 "deny": "Denied",
                 "revoke": "Revoked",
             }[args.approval_command]
+            if not args.allow_caller_asserted_local:
+                raise ValueError(
+                    "caller-asserted local approval decisions are disabled by default; "
+                    "configure TrustedHostIdentity for authenticated decisions or use "
+                    "--allow-caller-asserted-local only in isolated local experiments"
+                )
             _confirm_approval_decision(args.id, status)
             result = service.decide_approval(
                 args.db,

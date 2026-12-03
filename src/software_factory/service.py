@@ -584,6 +584,14 @@ def decide_approval(
                         raise ValueError(
                             "trusted review of verification evidence requires an exact specification revision binding"
                         )
+                if reviewer_expected_audience is not None:
+                    expected_reviewer_audience = (
+                        f"software-factory:sdd-approval:{approval_id}:{decision}:{expected_version + 1}"
+                    )
+                    if reviewer_expected_audience != expected_reviewer_audience:
+                        raise ValueError(
+                            "SDD reviewer identity audience must bind the exact approval, decision, and version"
+                        )
                 try:
                     verified_reviewer = reviewer_gate.verify(
                         dict(reviewer_attestation),

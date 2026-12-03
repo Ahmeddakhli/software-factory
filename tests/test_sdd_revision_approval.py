@@ -290,6 +290,7 @@ def test_revision_bound_approval_cli_uses_existing_approval_decision_flow(tmp_pa
     assert main([
         "--db", str(database), "approval", "approve",
         "--id", approval_id, "--expected-version", "0",
+        "--allow-caller-asserted-local",
     ]) == 0
     assert "Approved" in capsys.readouterr().out
     listed = service.list_approvals(database, work_item_id=item["work_item_id"])

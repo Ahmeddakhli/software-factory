@@ -24,8 +24,8 @@ class _RequestPrincipal:
         return self.assertion
 
 
-def _host_identity(tmp_path, subject, role):
-    binding = {"audience": "software-factory", "session_binding_digest": "a" * 64}
+def _host_identity(tmp_path, subject, role, *, audience="software-factory"):
+    binding = {"audience": audience, "session_binding_digest": "a" * 64}
     gate, assertion = _identity(tmp_path, subject=subject, role=role, session_binding=binding)
     return gate, assertion, binding
 
@@ -95,7 +95,10 @@ def test_host_boundary_requires_signed_reviewer_role_and_derives_reviewer(tmp_pa
         sdd_revision_id=revision["revision_id"],
     )
     reviewer_gate, reviewer_assertion, reviewer_binding = _host_identity(
-        tmp_path, subject="host-reviewer", role="reviewer",
+        tmp_path,
+        subject="host-reviewer",
+        role="reviewer",
+        audience=f"software-factory:sdd-approval:{approval['approval_id']}:Approved:1",
     )
     host = TrustedHostIdentity(
         assertion_source=_RequestPrincipal(reviewer_assertion, reviewer_binding),
@@ -490,3 +493,51 @@ def test_operation_approval_identity_history_is_append_only(tmp_path):
                 "DELETE FROM approval_decision_principal_bindings WHERE approval_id = ?",
                 (approval["approval_id"],),
             )
+
+
+def test_host_boundary_rejects_sdd_reviewer_assertion_for_another_approval(tmp_path):
+    database, work_item_id = _setup(tmp_path)
+    author_gate, author_assertion = _identity(
+        tmp_path, subject="host-author-audience", role="product_owner",
+    )
+    revision = register_sdd_revision(
+        database,
+        _artifact(work_item_id),
+        actor_id="host-author-audience",
+        actor_role="product_owner",
+        principal_attestation=author_assertion,
+        principal_gate=author_gate,
+    )
+    approval = service.request_approval(
+        database,
+        work_item_id=work_item_id,
+        action="sdd.artifact.approve",
+        subject_digest=revision["artifact_digest"],
+        scope={
+            "project_id": "p",
+            "work_item_id": work_item_id,
+            "revision_id": revision["revision_id"],
+            "artifact_type": "specification",
+            "artifact_id": "spec",
+            "revision_number": "1",
+        },
+        sdd_revision_id=revision["revision_id"],
+    )
+    gate, assertion, binding = _host_identity(
+        tmp_path,
+        subject="host-reviewer-wrong-audience",
+        role="reviewer",
+        audience="software-factory:sdd-approval:another-approval:Approved:1",
+    )
+    source = _RequestPrincipal(assertion, binding)
+    host = TrustedHostIdentity(assertion_source=source, gate=gate)
+
+    with pytest.raises(ValueError, match="does not bind the exact approval"):
+        host.decide_sdd_approval(
+            database,
+            approval_id=approval["approval_id"],
+            decision="Approved",
+            expected_version=0,
+        )
+    assert service.list_approvals(database, work_item_id=work_item_id)[0]["status"] == "Pending"
+    assert source.calls == 1
