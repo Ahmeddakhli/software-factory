@@ -230,7 +230,6 @@ def test_cli_provider_drives_runtime_lifecycle_without_host_project_execution(tm
     client = _client(runner)
 
     from software_factory.aca_sandbox_runtime import AcaSandboxRuntime, AcaSandboxSpec
-    from software_factory.runtime import RuntimeNotQualified
 
     class QualifiedGate:
         def assert_qualified(self, adapter_id):
