@@ -27,17 +27,17 @@ The runtime computes a session deadline as the earlier of the dispatch contract 
 ## Filesystem operations
 
 - Read/write paths are already checked against the dispatch contract and then independently validated inside the sandbox.
-- The fixed root helper uses descriptor-relative `openat`-style operations with `O_NOFOLLOW`, rejects symlinks, hard links, special files, path traversal, and secret-like paths.
+- The fixed non-root supervisor helper uses descriptor-relative `openat`-style operations with `O_NOFOLLOW`, rejects symlinks, hard links, special files, path traversal, and secret-like paths.
 - Reads are bounded to 512 KiB; writes are bounded to 1 MiB.
 - Writes are staged in a unique temporary file, digest-checked, written through a no-follow directory descriptor, fsynced, and assigned to UID/GID 65534.
-- Project processes run as the unprivileged `nobody` account. Workspace files and directories are transferred to that identity.
+- Project processes run as UID 65534/GID 10002. The supervisor owns workspace paths; setgid directories and the shared project group provide bounded read/write access without running the supervisor as root.
 
 ## Process operations
 
 - `process.exec` requires an exact argv array authorized by the dispatch contract; argv is shell-quoted before execution.
-- The command runs as UID/GID 65534; `setpriv --reuid=65534 --regid=65534 --clear-groups --no-new-privs` drops project code to the unprivileged identity before execution, while an outer wall-clock timeout and `prlimit` enforce execution limits.
-- The adapter requires `setpriv`, `prlimit`, `timeout`, and `pkill` in the pinned worker image.
-- After each command, it terminates any leftover `nobody` processes. If the lease is lost during execution, the whole sandbox is deleted.
+- The command runs as UID 65534/GID 10002; a supervisor-private file-capability `setpriv` helper performs the identity drop, clears supplementary groups, and sets `no_new_privs` before project code starts. An outer wall-clock timeout and `prlimit` enforce execution limits.
+- The adapter requires private `setpriv`, `pkill`, and `chown` helpers plus `prlimit` and `timeout` in the pinned worker image.
+- After each command, the capability-scoped `pkill` helper terminates leftover UID 65534 processes. If the lease is lost during execution, the whole sandbox is deleted.
 - Command output is bounded to 64 KiB total per call and then checked against the remaining cumulative dispatch output budget.
 
 ## Example wiring
