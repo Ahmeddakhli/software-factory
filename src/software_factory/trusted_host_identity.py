@@ -19,6 +19,10 @@ from software_factory.service import decide_approval
 class PrincipalAssertionSource(Protocol):
     """Request-scoped host adapter backed by the host's authenticated session."""
 
+    def current_session_binding(self) -> Mapping[str, Any]:
+        """Return the trusted audience and digest of the current authenticated session."""
+        ...
+
     def current_principal_assertion(self) -> Mapping[str, Any]:
         """Return a signed assertion for the currently authenticated principal."""
         ...
@@ -56,6 +60,15 @@ class TrustedHostIdentity:
             # Consume before reading or verifying so failures cannot be retried
             # with a different payload inside the same request context.
             self._assertion_consumed = True
+        binding = self._source.current_session_binding()
+        if not isinstance(binding, Mapping):
+            raise ValueError("host session binding must be an object")
+        audience = binding.get("audience")
+        session_digest = binding.get("session_binding_digest")
+        if not isinstance(audience, str) or not audience.strip():
+            raise ValueError("host session binding has no audience")
+        if not isinstance(session_digest, str) or len(session_digest) != 64 or any(c not in "0123456789abcdef" for c in session_digest):
+            raise ValueError("host session binding digest is invalid")
         raw = self._source.current_principal_assertion()
         if not isinstance(raw, Mapping):
             raise ValueError("host principal assertion must be an object")
@@ -67,6 +80,8 @@ class TrustedHostIdentity:
             assertion,
             expected_subject_id=subject_id,
             required_role=required_role,
+            expected_audience=audience,
+            expected_session_binding_digest=session_digest,
         )
         return assertion, verified
 
