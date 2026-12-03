@@ -7,6 +7,7 @@ from typing import Any
 from software_factory.cloudflare_pages import (
     CloudflarePagesClient,
     CloudflarePagesError,
+    DuplicateDeploymentRunError,
 )
 from software_factory.deployment_store import (
     DeploymentLedgerError,
@@ -102,6 +103,8 @@ class CloudflarePagesDeploymentBroker:
             )
             if run is None:
                 raise
+            if isinstance(error, DuplicateDeploymentRunError):
+                return {"status": run["status"], "idempotent": True, "run": run}
             if run["status"] == "Prepared":
                 next_status = "Failed" if environment == "preview" else "RecoveryRequired"
                 run = transition_deployment_run(
