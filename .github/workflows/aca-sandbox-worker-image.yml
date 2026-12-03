@@ -39,7 +39,7 @@ jobs:
             test "$(id -u)" = "0"
             test "$(id -u nobody)" = "65534"
             test "$(id -g nobody)" = "65534"
-            for tool in su prlimit timeout pkill setpriv php composer node npm git; do
+            for tool in prlimit timeout pkill setpriv php composer node npm git; do
               command -v "$tool" >/dev/null
             done
             ! command -v sudo >/dev/null 2>&1
