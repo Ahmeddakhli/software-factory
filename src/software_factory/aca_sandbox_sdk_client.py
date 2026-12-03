@@ -298,6 +298,7 @@ class AcaSandboxSDKClient:
             or not isinstance(create_request["image_digest"], str)
             or not create_request["image_digest"].startswith("sha256:")
             or not _SHA256.fullmatch(create_request["image_digest"].removeprefix("sha256:"))
+            or self.verify_disk_image(create_request["disk_image_id"], create_request["image_digest"]) is not True
             or create_request["egress_policy"] != {
                 "http": {"default_action": "Deny", "traffic_inspection": "Full", "rules": []},
                 "tds": {"default_action": "Deny", "rules": []},
@@ -489,8 +490,8 @@ class AcaSandboxSDKClient:
         source_repository: str,
         source_revision: str,
     ) -> BuildArtifactTransferResult:
-        sandbox = self._sandbox(sandbox_id)
         output_directory = _validate_output_directory(output_directory)
+        sandbox = self._sandbox(sandbox_id)
         if not isinstance(source_repository, str) or not re.fullmatch(
             r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", source_repository
         ):
