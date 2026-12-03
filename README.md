@@ -29,6 +29,8 @@ The first executable foundation is available as a Python 3.12+ CLI:
 - Record append-only domain events for project registration, WorkItem creation and status changes, and approval decisions.
 - Run the automated test suite in GitHub Actions.
 
+**Readiness:** this is a substantial tested foundation, not yet a complete autonomous end-to-end factory. See [Factory readiness and end-to-end acceptance](docs/implementation/FACTORY-READINESS-AND-ACCEPTANCE.md) for the evidence-based status, safe acceptance scenario, and remaining gates.
+
 See [Foundation v0.1](docs/implementation/FOUNDATION-v0.1.md) for installation, commands, verification, and current limitations.
 See [Project manifests](docs/implementation/PROJECT-MANIFESTS.md) for the schema and TransitX onboarding snapshot.
 See [Digest-bound approvals](docs/implementation/APPROVALS.md) for the experimental approval ledger and its security boundaries.
@@ -94,6 +96,6 @@ See [ADR-0010](docs/architecture/adr/0010-immutable-workforce-delegations.md) an
 
 See [ADR-0012](docs/architecture/adr/0012-hybrid-executor-adapter-registry.md) for the explicit Agent/Worker/Tool adapter contract and registry boundary.
 
-See [ADR-0013](docs/architecture/adr/0013-workforce-context-role-mapping.md) for Workforce role-to-context mapping and digest binding. See [ADR-0014](docs/architecture/adr/0014-append-only-workforce-delegation-lifecycle.md) for append-only delegation lifecycle and trusted-completion gating. See [ADR-0015](docs/architecture/adr/0015-lease-bound-tool-gateway-execution-handoff.md) for the qualified-runtime Tool Gateway execution boundary. See [ADR-0016](docs/architecture/adr/0016-qualified-model-invocation-gateway.md) for provider invocation behind Resource-Aware Inference and Model Egress Broker. See [ADR-0017](docs/architecture/adr/0017-gemini-text-provider-adapter.md) for the generic Gemini text adapter. See [ADR-0018](docs/architecture/adr/0018-independent-provider-adapter-attestation.md) for independent signed adapter qualification.
+See [ADR-0013](docs/architecture/adr/0013-workforce-context-role-mapping.md) for Workforce role-to-context mapping and digest binding. See [ADR-0014](docs/architecture/adr/0014-append-only-workforce-delegation-lifecycle.md) for append-only delegation lifecycle and trusted-completion gating. See [ADR-0015](docs/architecture/adr/0015-lease-bound-tool-gateway-execution-handoff.md) for the lease-bound Tool Gateway execution boundary. See [ADR-0016](docs/architecture/adr/0016-qualified-model-invocation-gateway.md) for provider invocation behind Resource-Aware Inference and Model Egress Broker. See [ADR-0017](docs/architecture/adr/0017-gemini-text-provider-adapter.md) for the generic Gemini text adapter. See [ADR-0018](docs/architecture/adr/0018-independent-provider-adapter-attestation.md) for independent signed adapter qualification.
 
 See [Spec Kit scaffold inventory](docs/implementation/SPEC-KIT-SCAFFOLD-INVENTORY.md) and [ADR-0019](docs/architecture/adr/0019-read-only-spec-kit-scaffold-inventory.md) for the pinned, read-only SDD scaffold inventory and adoption boundary.
