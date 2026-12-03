@@ -57,7 +57,7 @@ def test_sandbox_inspect_aca_is_read_only_and_reports_verified_image(monkeypatch
     assert report["disk_image_verified"] is True
     assert report["resources_created"] is False
     assert report["project_code_executed"] is False
-    assert report["network_egress_enabled"] is False
+    assert report["sandbox_allocated"] is False
 
 
 def test_sandbox_inspect_aca_returns_nonzero_when_image_is_not_verified(monkeypatch, capsys):
