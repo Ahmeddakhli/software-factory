@@ -411,10 +411,11 @@ class CloudflarePagesClient:
 
     def health_check(self, url: str, *, path: str = "/") -> dict[str, Any]:
         self._validate_deployment_url(url)
+        segments = [] if path == "/" else path[1:].split("/") if isinstance(path, str) else []
         if (
             not isinstance(path, str) or not path.startswith("/") or path.startswith("//")
             or "\\" in path or "?" in path or "#" in path
-            or any(part in {"", ".", ".."} for part in path.split("/")[1:])
+            or any(part in {"", ".", ".."} for part in segments)
             or any(ord(char) < 32 for char in path)
         ):
             raise CloudflarePagesError("health-check path must be a safe absolute path")
