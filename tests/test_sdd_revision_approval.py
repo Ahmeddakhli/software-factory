@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import io
+import sys
 import re
 import sqlite3
 
@@ -10,6 +12,11 @@ from software_factory import service
 from software_factory.db import connect
 from software_factory.cli import main
 from software_factory.sdd_revision_registry import register_sdd_revision
+
+
+class _TTYInput(io.StringIO):
+    def isatty(self):
+        return True
 
 
 def _setup(database):
@@ -279,6 +286,7 @@ def test_revision_bound_approval_cli_uses_existing_approval_decision_flow(tmp_pa
     output = capsys.readouterr().out
     approval_id = re.search(r"Approval requested: ([0-9a-f-]{36})", output).group(1)
 
+    monkeypatch.setattr(sys, "stdin", _TTYInput(f"{approval_id}\\n"))
     assert main([
         "--db", str(database), "approval", "approve",
         "--id", approval_id, "--expected-version", "0",
