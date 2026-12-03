@@ -6,6 +6,8 @@ import json
 import os
 import subprocess
 import sys
+import uuid
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -303,7 +305,7 @@ def test_workspace_file_helper_uses_no_follow_and_descriptor_relative_paths(tmp_
     assert base64.b64decode(read_metadata["content_base64"]) == b"read-safe"
 
     payload = b"write-safe"
-    temp_file = tmp_path / ".sf-tool-write-test"
+    temp_file = Path("/tmp") / f".sf-tool-write-{uuid.uuid4().hex}"
     temp_file.write_bytes(payload)
     write_result = invoke({
         "operation": "write",
@@ -332,7 +334,7 @@ def test_workspace_file_helper_uses_no_follow_and_descriptor_relative_paths(tmp_
     assert rejected_read.returncode != 0
 
     replacement = b"must-not-write"
-    replacement_file = tmp_path / ".sf-tool-write-link"
+    replacement_file = Path("/tmp") / f".sf-tool-write-{uuid.uuid4().hex}"
     replacement_file.write_bytes(replacement)
     rejected_write = invoke({
         "operation": "write",
@@ -347,3 +349,4 @@ def test_workspace_file_helper_uses_no_follow_and_descriptor_relative_paths(tmp_
     })
     assert rejected_write.returncode != 0
     assert outside.read_text(encoding="utf-8") == "must-not-change"
+    replacement_file.unlink(missing_ok=True)
