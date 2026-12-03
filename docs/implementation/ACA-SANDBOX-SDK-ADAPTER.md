@@ -72,3 +72,18 @@ The adapter checks that it is running as root, verifies the dedicated project ac
 Build and push the image only to an already-existing registry that you control. This repository does not create an ACR, registry credentials, or Azure resources. The image digest must be immutable and attested before it can be referenced by an \`AcaSandboxSpec\`.
 
 **Network limitation:** the sandbox remains deny-all egress. Composer/npm/pip can use preinstalled tools and local caches, but they cannot fetch missing dependencies until a separate allowlisted network broker is designed, deployed, and qualified. The Dockerfile does not embed registry credentials or secrets.
+
+
+## Read-only provider inspection
+
+After the worker image has been pushed to an existing registry and its ACA disk image has been created, verify the existing group and exact image digest without allocating a sandbox:
+
+    sf sandbox inspect-aca \
+      --region uaenorth \
+      --subscription-id YOUR_SUBSCRIPTION_ID \
+      --resource-group YOUR_RESOURCE_GROUP \
+      --sandbox-group YOUR_SANDBOX_GROUP \
+      --disk-image-id YOUR_DISK_IMAGE_RESOURCE_ID \
+      --image-digest sha256:YOUR_64_HEX_DIGEST
+
+This command uses `DefaultAzureCredential` and performs a read-only disk-image lookup. It creates no Azure resources, does not start a sandbox, and does not execute project code. A nonzero exit means the group/image could not be verified; it does not imply the environment is qualified for untrusted execution.
