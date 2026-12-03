@@ -30,6 +30,10 @@ class DeploymentLedgerError(ValueError):
     """Raised when a deployment run or promotion violates its contract."""
 
 
+class DeploymentIdentityNotConfigured(DeploymentLedgerError):
+    """Raised when a deployment lacks a trusted, request-scoped owner identity."""
+
+
 def _required(value: Any, field: str) -> str:
     if not isinstance(value, str) or not value.strip():
         raise DeploymentLedgerError(f"{field} must be a non-empty string")
@@ -440,7 +444,7 @@ class DeploymentRunAuthorizer:
         scope: dict[str, str],
     ) -> dict[str, Any]:
         if not self.identity_check():
-            raise DeploymentLedgerError(
+            raise DeploymentIdentityNotConfigured(
                 "deployment blocked: trusted owner approval identity provider is not configured"
             )
         run = prepare_deployment_run(
