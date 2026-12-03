@@ -76,8 +76,8 @@ class FakeToolClient:
             source_revision=descriptor["source_revision"],
         )
 
-    def execute_argv(self, sandbox_id, argv, *, timeout_seconds, cpu_seconds, max_output_bytes):
-        self.calls.append(("execute_argv", sandbox_id, argv, timeout_seconds, cpu_seconds, max_output_bytes))
+    def execute(self, sandbox_id, command, *, timeout_seconds, cpu_seconds=None, max_output_bytes=65536):
+        self.calls.append(("execute", sandbox_id, command, timeout_seconds))
         if self.block_process:
             self.release_command.wait(timeout=5)
         return ExecutionResult(0, "tool-output", "")
@@ -253,7 +253,7 @@ def test_tool_runtime_executes_only_exact_capability_inside_sandbox(tmp_path):
         assert result["authorized"] is True
         assert result["executed"] is True
         assert result["stdout"] == b"tool-output"
-        assert any(call[0] == "execute_argv" and call[2] == ["python", "-m", "pytest"] for call in client.calls)
+        assert any(call[0] == "execute" and call[2] == "python -m pytest" for call in client.calls)
     assert client.deleted is True
 
 
