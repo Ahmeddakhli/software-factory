@@ -204,12 +204,14 @@ class AcaSandboxClient(Protocol):
         descriptor: dict[str, Any],
     ) -> WorkspaceTransferResult: ...
 
-    def execute(
+    def execute_argv(
         self,
         sandbox_id: str,
-        command: str,
+        argv: list[str],
         *,
         timeout_seconds: int,
+        cpu_seconds: int,
+        max_output_bytes: int,
     ) -> ExecutionResult: ...
 
     def collect_build_output(
@@ -373,10 +375,12 @@ class AcaSandboxRuntime:
             if actual != expected:
                 raise AcaSandboxError("sandbox workspace transfer evidence does not match the approved dispatch")
 
-            result = self.client.execute(
+            result = self.client.execute_argv(
                 sandbox_id,
-                command,
+                ["/bin/bash", "-lc", command],
                 timeout_seconds=self.spec.max_runtime_seconds,
+                cpu_seconds=self.spec.max_runtime_seconds,
+                max_output_bytes=64 * 1024,
             )
             if not isinstance(result, ExecutionResult):
                 raise TypeError("ACA Sandbox client must return ExecutionResult")
