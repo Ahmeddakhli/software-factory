@@ -157,6 +157,10 @@ def prepare_deployment_run(
             verified_owner["claims_digest"] != binding["claims_digest"]
             or verified_owner["signer_id"] != binding["signer_id"]
             or verified_owner["subject_id"] != binding["subject_id"]
+            or verified_owner["assertion_id"] != binding["assertion_id"]
+            or verified_owner["audience"] != binding["audience"]
+            or verified_owner["session_binding_digest"] != binding["session_binding_digest"]
+            or verified_owner["assurance_level"] != binding["assurance_level"]
         ):
             raise DeploymentLedgerError("deployment owner attestation claims do not match the stored binding")
 
