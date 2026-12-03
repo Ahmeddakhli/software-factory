@@ -308,7 +308,9 @@ def test_session_bound_reviewer_assertion_cannot_approve_two_revisions(tmp_path)
     first_approval = _request(database, item, first_revision)
     second_approval = _request(database, item, second_revision)
     binding = {
-        "audience": "software-factory",
+        "audience": (
+            f"software-factory:sdd-approval:{first_approval['approval_id']}:Approved:1"
+        ),
         "session_binding_digest": "d" * 64,
     }
     reviewer_gate, reviewer_assertion = _identity(
@@ -328,8 +330,7 @@ def test_session_bound_reviewer_assertion_cannot_approve_two_revisions(tmp_path)
         expected_version=0, **decision,
     )
 
-    from software_factory.principal_assertion_replay import PrincipalAssertionReplayError
-    with pytest.raises(PrincipalAssertionReplayError, match="already been consumed"):
+    with pytest.raises(ValueError, match="audience must bind the exact approval"):
         service.decide_approval(
             database, approval_id=second_approval["approval_id"],
             expected_version=0, **decision,
@@ -349,3 +350,35 @@ def test_session_bound_reviewer_assertion_cannot_approve_two_revisions(tmp_path)
             (second_approval["approval_id"],),
         ).fetchone()
     assert pending["status"] == "Pending"
+
+
+def test_session_bound_sdd_reviewer_requires_exact_decision_audience(tmp_path):
+    database = tmp_path / "factory.sqlite3"
+    item = _setup(database)
+    revision = _attested_revision(database, item, tmp_path)
+    approval = _request(database, item, revision)
+    binding = {
+        "audience": "software-factory",
+        "session_binding_digest": "f" * 64,
+    }
+    gate, assertion = _identity(
+        tmp_path,
+        name="wrong-sdd-review-audience",
+        subject="reviewer-wrong-audience",
+        role="reviewer",
+        session_binding=binding,
+    )
+
+    with pytest.raises(ValueError, match="audience must bind the exact approval"):
+        service.decide_approval(
+            database,
+            approval_id=approval["approval_id"],
+            decision="Approved",
+            expected_version=0,
+            reviewer_id="reviewer-wrong-audience",
+            reviewer_attestation=assertion,
+            reviewer_gate=gate,
+            reviewer_expected_audience=binding["audience"],
+            reviewer_session_binding_digest=binding["session_binding_digest"],
+        )
+    assert service.list_approvals(database, work_item_id=item["work_item_id"])[0]["status"] == "Pending"
