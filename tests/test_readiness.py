@@ -9,12 +9,17 @@ from software_factory.readiness import readiness_status
 def test_readiness_report_is_read_only_and_fails_closed():
     report = readiness_status()
 
-    assert report["report_schema_version"] == 3
+    assert report["report_schema_version"] == 4
     assert report["read_only"] is True
     assert report["side_effects_performed"] is False
     assert report["project_code_executed"] is False
     assert report["network_requests_performed"] is False
     assert report["assessment"] == "foundation_available_execution_blocked"
+    assert report["subsystems"]["backup"]["encrypted_backup"] == "available"
+    assert report["subsystems"]["backup"]["operational_proof"] == "not_proven"
+    assert report["gates"]["backup_restore"] is False
+    assert report["gate_assessments"]["backup_restore"]["implementation"] == "present_operational_drill_required"
+    assert report["gate_assessments"]["backup_restore"]["status"] == "blocked"
     assert report["subsystems"]["sandbox"]["qualification_status"] == "not_qualified"
     assert report["subsystems"]["sandbox"]["worker_execution_enabled"] is False
     assert report["subsystems"]["verification"]["trusted_verifier"] == "disabled"
@@ -44,6 +49,7 @@ def test_readiness_gate_evidence_is_bound_to_live_subsystem_sources():
     report = readiness_status()
     subsystems = report["subsystems"]
     expected_sources = {
+        "backup_restore": ("backup.operational_proof", subsystems["backup"]["operational_proof"]),
         "worker_execution": ("sandbox.worker_execution_enabled", subsystems["sandbox"]["worker_execution_enabled"]),
         "agent_invocation": ("workforce.readiness.agent_invocation.status", subsystems["workforce"]["readiness"]["agent_invocation"]["status"]),
         "tool_execution": ("tool_gateway.worker_execution_enabled", subsystems["tool_gateway"]["worker_execution_enabled"]),

@@ -34,7 +34,7 @@ No readiness percentage is published: counting modules or passing unit tests wou
 | Sandbox / Worker execution (G-A) | **Not qualified; disabled** | Codespaces user/mount, network and PID namespace probes fail; no effective isolation proof | Pass filesystem, process, CPU/memory/time, network egress, secret, policy/verifier integrity and cleanup proofs on the actual target host |
 | Tool/runtime integration (G-B) | **Not qualified / not activated** | Tool Gateway contracts exist, but end-to-end runtime integration is not proven | Demonstrate that every tool call is lease-bound, policy-authorized, scoped, replay-resistant and impossible outside the qualified runtime |
 | Staging / production deployment | Architecture only / not operationally proven | Progressive deployment and rollback are design goals; no production deploy is authorized or evidenced | Health checks, stop-on-failure, rollback, secrets, observability, backup/restore and spend controls proven in a separately approved environment |
-| Backup, restore and operations | Open | Architecture decision O-007 remains open; no restore drill is evidenced | Encrypted backup, key-loss procedure, restore drill, retention and access-control review |
+| Backup, restore and operations | Encrypted full-instance backup/restore implemented; operational proof pending | AES-256-GCM, owner-managed external key, SQLite online snapshot, content-addressed artifact verification, fresh-directory restore; no host recovery drill yet | Verify offline recovery-key copy, run a disposable host-specific restore drill, measure RPO/RTO, and approve retention/access-control policy |
 
 ## What the current CI proves
 
@@ -118,7 +118,7 @@ sf readiness
 The command emits a JSON snapshot of the control-plane foundations and the runtime, sandbox, Workforce, Coordinator, model, Tool Gateway, verification, review, and delivery gates. It does not initialize or open the Factory database, probe the host, make network requests, start processes, or execute project code. It is a configuration/status summary, not a substitute for the host-specific `sf sandbox inspect` proof suite or exact-commit CI checks. A disabled gate is reported as blocked; the command never enables it.
 
 
-## Readiness report evidence semantics (schema v3)
+## Readiness report evidence semantics (schema v4)
 
 The JSON report includes source-specific `gate_assessments` and `evidence_boundaries`. Each gate reports:
 
@@ -142,3 +142,8 @@ The schema deliberately distinguishes these implementation states:
 `automated_tests` remains `not_inspected_by_this_read_only_command`; CI must be checked separately against the exact commit SHA. `live_operational_proof` remains `not_proven` and `production_readiness` remains `not_established`. The report does not promote implementation or passing unit tests into operational claims.
 
 This is intentionally a conservative evidence vocabulary, not a readiness percentage or a mechanism for enabling gates.
+
+
+### Backup/restore gate added in schema v4
+
+The read-only report now includes a `backup` subsystem and a `backup_restore` gate. The code path is implemented, but the gate remains blocked until the operator records a disposable restore drill, verifies an offline recovery-key copy, and measures RPO/RTO on the intended host. The readiness command never reads the key or performs backup/restore I/O.

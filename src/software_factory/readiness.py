@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from software_factory.backup import backup_status
 from software_factory.coordinator import coordinator_status
 from software_factory.delivery import handoff_status
 from software_factory.inference import resource_aware_status
@@ -20,6 +21,7 @@ from software_factory.workforce_status import workforce_status
 
 def readiness_status() -> dict[str, Any]:
     """Return subsystem states without opening the database or performing I/O."""
+    backup = backup_status()
     runtime = runtime_status()
     sandbox = sandbox_status()
     workforce = workforce_status()
@@ -32,6 +34,7 @@ def readiness_status() -> dict[str, Any]:
     delivery = handoff_status()
 
     gates = {
+        "backup_restore": backup["operational_proof"] == "proven",
         "worker_execution": sandbox["worker_execution_enabled"],
         "agent_invocation": workforce["readiness"]["agent_invocation"]["status"] == "available",
         "tool_execution": tools["worker_execution_enabled"],
@@ -45,6 +48,13 @@ def readiness_status() -> dict[str, Any]:
     blockers = [name for name, enabled in gates.items() if not enabled]
 
     gate_evidence = {
+        "backup_restore": {
+            "source": "backup.operational_proof",
+            "source_status": backup["operational_proof"],
+            "implementation": "present_operational_drill_required",
+            "environment_qualification": "not_established",
+            "reason": backup["reason"],
+        },
         "worker_execution": {
             "source": "sandbox.worker_execution_enabled",
             "source_status": sandbox["worker_execution_enabled"],
@@ -119,7 +129,7 @@ def readiness_status() -> dict[str, Any]:
     }
 
     return {
-        "report_schema_version": 3,
+        "report_schema_version": 4,
         "assessment": "foundation_available_execution_blocked" if blockers else "operational_gates_available",
         "read_only": True,
         "side_effects_performed": False,
@@ -132,10 +142,12 @@ def readiness_status() -> dict[str, Any]:
             "coordinator_queue": coordinator["coordinator"],
             "tool_capability_contracts": tools["capability_tokens"],
             "local_first_model_selection": inference["selection"],
+            "encrypted_local_backup_and_restore": backup["encrypted_backup"],
             "source_and_workspace_contracts": "available",
             "immutable_delivery_handoff_package": "available",
         },
         "subsystems": {
+            "backup": backup,
             "runtime": runtime,
             "sandbox": sandbox,
             "workforce": workforce,
@@ -154,6 +166,7 @@ def readiness_status() -> dict[str, Any]:
             "automated_tests": "not_inspected_by_this_read_only_command",
             "environment_qualification": sandbox["qualification_status"],
             "live_operational_proof": "not_proven",
+            "backup_restore_operational_proof": backup["operational_proof"],
             "production_readiness": "not_established",
             "note": (
                 "This report does not query CI, inspect external attestations, "
