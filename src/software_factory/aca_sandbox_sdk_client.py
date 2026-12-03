@@ -113,7 +113,7 @@ def _sandbox_identifier(sandbox: Any) -> str | None:
     return value if isinstance(value, str) and value else None
 
 
-def _run_root_command(sandbox: Any, command: str, *, purpose: str) -> None:
+def _run_supervisor_command(sandbox: Any, command: str, *, purpose: str) -> None:
     result = sandbox.exec(command)
     exit_code = _get(result, "exit_code", default=_get(result, "returncode", default=None))
     if type(exit_code) is not int or exit_code != 0:
@@ -599,20 +599,28 @@ class AcaSandboxSdkClient:
 
     @staticmethod
     def _assert_unprivileged_execution_available(sandbox: Any) -> None:
-        result = sandbox.exec(
-            "id -u; id -u nobody; id -g nobody; command -v prlimit; command -v timeout; command -v pkill; command -v setpriv"
+        command = (
+            'test "$(id -u)" = "10001" && test "$(id -g)" = "10001" && '
+            'id -G | tr " " "\\n" | grep -qx "10002" && '
+            'test "$(id -u nobody)" = "65534" && '
+            'test "$(getent group sfproject | cut -d: -f3)" = "10002" && '
+            "test -x /opt/software-factory/supervisor/setpriv && "
+            "test -x /opt/software-factory/supervisor/pkill && "
+            "test -x /opt/software-factory/supervisor/chown && "
+            "getcap /opt/software-factory/supervisor/setpriv | grep -q cap_setuid && "
+            "getcap /opt/software-factory/supervisor/setpriv | grep -q cap_setgid && "
+            "getcap /opt/software-factory/supervisor/pkill | grep -q cap_kill && "
+            "getcap /opt/software-factory/supervisor/chown | grep -q cap_chown && "
+            "command -v prlimit >/dev/null && command -v timeout >/dev/null && "
+            "printf 'worker-ready\\n'"
         )
+        result = sandbox.exec(command)
         stdout = _get(result, "stdout", default="")
         exit_code = _get(result, "exit_code", default=_get(result, "returncode", default=None))
-        lines = stdout.splitlines() if isinstance(stdout, str) else []
-        if (
-            type(exit_code) is not int or exit_code != 0 or len(lines) < 7
-            or lines[0].strip() != "0"
-            or lines[1].strip() != "65534"
-            or lines[2].strip() != "65534"
-            or any(not lines[index].strip().startswith("/") for index in (3, 4, 5, 6))
-        ):
-            raise AcaSandboxError("sandbox must provide a root supervisor and a verified unprivileged nobody account")
+        if type(exit_code) is not int or exit_code != 0 or stdout != "worker-ready\\n":
+            raise AcaSandboxError(
+                "sandbox must provide the non-root supervisor and isolated, capability-scoped helper binaries"
+            )
 
     @staticmethod
     def _ensure_private_runtime_directory(sandbox: Any) -> None:
@@ -635,7 +643,7 @@ try:
 finally:
     os.close(descriptor)
 """
-        _run_root_command(
+        _run_supervisor_command(
             sandbox,
             "python3 -c " + shlex.quote(script),
             purpose="create or verify root-only private runtime directory",
@@ -762,27 +770,40 @@ finally:
             ordered_directories = sorted(directories, key=lambda value: (value.count("/"), value))
             for offset in range(0, len(ordered_directories), 100):
                 batch = ordered_directories[offset:offset + 100]
-                _run_root_command(
+                _run_supervisor_command(
                     sandbox,
                     "mkdir -p -- " + " ".join(shlex.quote(value) for value in batch),
                     purpose="create workspace directories",
                 )
             for remote_path, local_path, _executable in files:
                 write_file(remote_path, local_path.read_bytes())
-            _run_root_command(
+            _run_supervisor_command(
                 sandbox,
-                "mkdir -p -- /tmp/sf-nobody-home && "
-                "chown 65534:65534 /tmp/sf-nobody-home && "
-                "chown -R 65534:65534 /workspace",
-                purpose="assign workspace to the unprivileged worker",
+                "/opt/software-factory/supervisor/chown -R 10001:10002 /workspace",
+                purpose="assign workspace to the non-root supervisor and shared project group",
             )
+            for offset in range(0, len(ordered_directories), 100):
+                batch = ordered_directories[offset:offset + 100]
+                _run_supervisor_command(
+                    sandbox,
+                    "chmod 2770 -- " + " ".join(shlex.quote(value) for value in batch),
+                    purpose="set supervisor/project shared workspace directory permissions",
+                )
+            regular_paths = [path for path, _local, mode in files if not mode]
+            for offset in range(0, len(regular_paths), 100):
+                batch = regular_paths[offset:offset + 100]
+                _run_supervisor_command(
+                    sandbox,
+                    "chmod 0660 -- " + " ".join(shlex.quote(value) for value in batch),
+                    purpose="set supervisor/project shared workspace file permissions",
+                )
             executable_paths = [path for path, _local, mode in files if mode]
             for offset in range(0, len(executable_paths), 100):
                 batch = executable_paths[offset:offset + 100]
-                _run_root_command(
+                _run_supervisor_command(
                     sandbox,
-                    "chmod 0755 -- " + " ".join(shlex.quote(value) for value in batch),
-                    purpose="preserve executable workspace file modes",
+                    "chmod 0770 -- " + " ".join(shlex.quote(value) for value in batch),
+                    purpose="preserve executable workspace file modes with shared write access",
                 )
         return WorkspaceTransferResult(
             archive_digest=digest,
@@ -863,7 +884,7 @@ finally:
             + " SF_ARGV_RUNNER_V1"
         )
         worker_command = (
-            "setpriv --reuid=65534 --regid=65534 --clear-groups --no-new-privs -- "
+            "/opt/software-factory/supervisor/setpriv --reuid=65534 --regid=10002 --clear-groups --no-new-privs -- "
             "env -i HOME=/tmp/sf-nobody-home USER=nobody LOGNAME=nobody "
             "PATH=/usr/local/bin:/usr/bin:/bin "
             + launcher
@@ -871,7 +892,7 @@ finally:
         worker_command = f"prlimit --cpu={cpu_seconds}:{cpu_seconds} -- {worker_command}"
         wrapped = f"timeout --signal=TERM --kill-after=5s {timeout_seconds + 5}s {worker_command}"
         result = sandbox.exec(wrapped)
-        _run_root_command(
+        _run_supervisor_command(
             sandbox,
             "pkill -TERM -u nobody || true; sleep 0.2; pkill -KILL -u nobody || true",
             purpose="terminate any leftover unprivileged project processes",
@@ -1056,7 +1077,7 @@ finally:
         self._assert_unprivileged_execution_available(sandbox)
         self._ensure_private_runtime_directory(sandbox)
         temp_path = "/run/sf-private/tool-write-payload"
-        _run_root_command(
+        _run_supervisor_command(
             sandbox,
             "rm -f -- /run/sf-private/tool-write-payload",
             purpose="remove stale private tool-write payload",
@@ -1078,7 +1099,7 @@ finally:
             })
         except Exception:
             try:
-                _run_root_command(sandbox, "rm -f -- " + shlex.quote(temp_path), purpose="remove temporary tool write")
+                _run_supervisor_command(sandbox, "rm -f -- " + shlex.quote(temp_path), purpose="remove temporary tool write")
             except Exception:
                 pass
             raise
