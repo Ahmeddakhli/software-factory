@@ -423,6 +423,10 @@ class CloudflarePagesClient:
         if batch:
             self._upload_batch(upload_token, batch)
 
+        self._api(
+            "POST", "/pages/assets/upsert-hashes", token=upload_token,
+            body=json.dumps({"hashes": hashes}, separators=(",", ":")).encode(),
+        )
         manifest = {asset.path: asset.provider_hash for asset in assets}
         boundary = "sf-" + uuid.uuid4().hex
         fields = {
