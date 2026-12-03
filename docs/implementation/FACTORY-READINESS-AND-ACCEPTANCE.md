@@ -128,3 +128,16 @@ The JSON report now includes `gate_assessments` and `evidence_boundaries`:
 - `live_operational_proof` remains `not_proven` and `production_readiness` remains `not_established`. The report does not promote implementation or passing unit tests into operational claims.
 
 This is intentionally a conservative evidence vocabulary, not a readiness percentage or a mechanism for enabling gates.
+
+
+## Denial-matrix regression evidence
+
+The disposable regression suite now includes a combined fail-closed matrix for the remaining pre-qualification boundaries:
+
+- An unqualified `LocalSandboxRuntime` is rejected by `RuntimeSupervisor` before the Factory database is created or a dispatch attempt is claimed.
+- The trusted verification adapter refuses verification until an isolated verifier and protected evidence channel are qualified.
+- A missing request-scoped authenticated host identity adapter cannot construct a trusted identity boundary.
+- A validly shaped remote model request with an eligible remote provider is denied when the exact per-attempt approval is absent; no model invocation or network request occurs.
+- The unified readiness report continues to show Worker execution, trusted verification, trusted review, remote model invocation, and deployment as blocked.
+
+These are deterministic software regression tests, not host qualification, independent attestation, real provider invocation, or live operational proof. G-A and G-B remain deferred and disabled.
