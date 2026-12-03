@@ -7,11 +7,11 @@ SUPERVISOR_CHOWN=/opt/software-factory/supervisor/chown
 
 # Container starts as a dedicated non-root supervisor with only the shared
 # project group as supplementary membership.
-test "$(id -u)" = "10001"
-test "$(id -g)" = "10001"
+[[ "$(id -u)" == "10001" ]]
+[[ "$(id -g)" == "10001" ]]
 id -G | tr ' ' '\n' | grep -qx '10002'
-test "$(id -u nobody)" = "65534"
-test "$(getent group sfproject | cut -d: -f3)" = "10002"
+[[ "$(id -u nobody)" == "65534" ]]
+[[ "$(getent group sfproject | cut -d: -f3)" == "10002" ]]
 
 for tool in prlimit timeout php composer node npm git; do
   command -v "$tool" >/dev/null
@@ -28,14 +28,14 @@ grep -q '^CapEff:[[:space:]]*0\+$' /proc/self/status
 
 # Project identity must not traverse the helper directory or supervisor-only
 # runtime directory. The helper performs its own privilege drop.
-! "$SUPERVISOR_SETPRIV" --reuid=65534 --regid=10002 --clear-groups --no-new-privs -- test -x "$SUPERVISOR_SETPRIV"
-! "$SUPERVISOR_SETPRIV" --reuid=65534 --regid=10002 --clear-groups --no-new-privs -- test -r /run/sf-private
+! "$SUPERVISOR_SETPRIV" --reuid=65534 --regid=10002 --clear-groups --no-new-privs -- /bin/bash -c '[[ ! -x /opt/software-factory/supervisor/setpriv ]]'
+! "$SUPERVISOR_SETPRIV" --reuid=65534 --regid=10002 --clear-groups --no-new-privs -- /bin/bash -c '[[ ! -r /run/sf-private ]]'
 
 # Verify the project process sees the expected identity, no-new-privileges,
 # and zero effective/permitted capabilities.
 "$SUPERVISOR_SETPRIV" --reuid=65534 --regid=10002 --clear-groups --no-new-privs -- /bin/bash -euo pipefail -c '
-  test "$(id -u)" = "65534"
-  test "$(id -g)" = "10002"
+  [[ "$(id -u)" == "65534" ]]
+  [[ "$(id -g)" == "10002" ]]
   grep -q "^NoNewPrivs:[[:space:]]*1$" /proc/self/status
   grep -q "^CapEff:[[:space:]]*0\+$" /proc/self/status
   grep -q "^CapPrm:[[:space:]]*0\+$" /proc/self/status
@@ -43,18 +43,19 @@ grep -q '^CapEff:[[:space:]]*0\+$' /proc/self/status
 
 # Project writes must remain group-writable so the trusted supervisor can
 # inspect and collect files without running as root or taking ownership.
-mkdir -p /workspace/.sf-permission-check
-chmod 2770 /workspace/.sf-permission-check
 "$SUPERVISOR_SETPRIV" --reuid=65534 --regid=10002 --clear-groups --no-new-privs -- /bin/bash -euo pipefail -c '
   umask 0007
+  mkdir /workspace/.sf-permission-check
+  [[ -r /workspace/.sf-permission-check ]]
+  [[ -w /workspace/.sf-permission-check ]]
   printf project > /workspace/.sf-permission-check/result.txt
-  test -r /workspace/.sf-permission-check/result.txt
-  test -w /workspace/.sf-permission-check/result.txt
+  [[ -r /workspace/.sf-permission-check/result.txt ]]
+  [[ -w /workspace/.sf-permission-check/result.txt ]]
 '
-test "$(cat /workspace/.sf-permission-check/result.txt)" = "project"
+[[ "$(cat /workspace/.sf-permission-check/result.txt)" == "project" ]]
 printf -- "-supervisor" >> /workspace/.sf-permission-check/result.txt
 "$SUPERVISOR_SETPRIV" --reuid=65534 --regid=10002 --clear-groups --no-new-privs -- /bin/bash -euo pipefail -c '
-  test "$(cat /workspace/.sf-permission-check/result.txt)" = "project-supervisor"
+  [[ "$(cat /workspace/.sf-permission-check/result.txt)" == "project-supervisor" ]]
 '
 rm -rf /workspace/.sf-permission-check
 
