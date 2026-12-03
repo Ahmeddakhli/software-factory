@@ -45,7 +45,7 @@ def readiness_status() -> dict[str, Any]:
     blockers = [name for name, enabled in gates.items() if not enabled]
 
     return {
-        "report_schema_version": 1,
+        "report_schema_version": 2,
         "assessment": "foundation_available_execution_blocked" if blockers else "operational_gates_available",
         "read_only": True,
         "side_effects_performed": False,
@@ -75,6 +75,35 @@ def readiness_status() -> dict[str, Any]:
         },
         "gates": gates,
         "blocking_gates": blockers,
+        "gate_assessments": {
+            name: {
+                "status": "available" if enabled else "blocked",
+                "implementation": "present",
+                "environment_qualification": (
+                    "not_qualified"
+                    if name in {"worker_execution", "tool_execution"}
+                    else "not_established"
+                ),
+                "operational_proof": "not_proven",
+                "reason": (
+                    "Required subsystem reports this gate as available."
+                    if enabled
+                    else "Required subsystem is disabled, unavailable, or not qualified."
+                ),
+            }
+            for name, enabled in gates.items()
+        },
+        "evidence_boundaries": {
+            "automated_tests": "not_inspected_by_this_read_only_command",
+            "environment_qualification": sandbox["qualification_status"],
+            "live_operational_proof": "not_proven",
+            "production_readiness": "not_established",
+            "note": (
+                "This report does not query CI, inspect external attestations, "
+                "probe the host, or perform live operations. Consult exact-commit "
+                "CI results and host-specific qualification evidence separately."
+            ),
+        },
         "interpretation": (
             "A green unit-test suite does not qualify the current host or enable project-code execution. "
             "Every gate must be independently configured and evidenced before the related operation is enabled."
