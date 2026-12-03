@@ -75,13 +75,13 @@ class FakeToolClient:
             source_revision=descriptor["source_revision"],
         )
 
-    def execute(self, sandbox_id, command, *, timeout_seconds, cpu_seconds=None):
+    def execute(self, sandbox_id, command, *, timeout_seconds, cpu_seconds=None, max_output_bytes=65536):
         self.calls.append(("execute", sandbox_id, command, timeout_seconds))
         if self.block_process:
             self.release_command.wait(timeout=5)
         return ExecutionResult(0, "tool-output", "")
 
-    def read_workspace_file(self, sandbox_id, resource):
+    def read_workspace_file(self, sandbox_id, resource, *, max_bytes=512 * 1024):
         self.calls.append(("read", sandbox_id, resource))
         return b"file-content"
 
