@@ -130,7 +130,7 @@ def test_deployment_run_consumes_exact_approval_atomically_and_is_idempotent(tmp
     assert approval["approval_id"] == approval_id
     assert approval["status"] == "Consumed"
 
-    authorizer = DeploymentRunAuthorizer(database)
+    authorizer = DeploymentRunAuthorizer(database, identity_check=lambda: True)
     retry = authorizer.consume(
         approval_id=approval_id,
         action="deploy.preview",
