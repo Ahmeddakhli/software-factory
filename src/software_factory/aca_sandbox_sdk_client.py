@@ -293,6 +293,11 @@ class AcaSandboxSDKClient:
             or type(create_request["cpu_millicores"]) is not int
             or type(create_request["memory_mib"]) is not int
             or (create_request["cpu_millicores"], create_request["memory_mib"]) not in _APPROVED_TIERS
+            or type(create_request["max_runtime_seconds"]) is not int
+            or not 1 <= create_request["max_runtime_seconds"] <= 600
+            or not isinstance(create_request["image_digest"], str)
+            or not create_request["image_digest"].startswith("sha256:")
+            or not _SHA256.fullmatch(create_request["image_digest"].removeprefix("sha256:"))
             or create_request["egress_policy"] != {
                 "http": {"default_action": "Deny", "traffic_inspection": "Full", "rules": []},
                 "tds": {"default_action": "Deny", "rules": []},
