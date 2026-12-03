@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from pathlib import Path
+from threading import Lock
 from typing import Any, Protocol
 
 from software_factory.principal_attestation import TrustedPrincipalAttestationGate
@@ -45,13 +46,16 @@ class TrustedHostIdentity:
         self._source = assertion_source
         self._gate = gate
         self._assertion_consumed = False
+        self._assertion_lock = Lock()
 
     def _verified_assertion(self, *, required_role: str) -> tuple[dict[str, Any], dict[str, Any]]:
-        if self._assertion_consumed:
-            raise ValueError("request-scoped identity context has already been consumed")
-        # Consume before reading or verifying so failures cannot be retried with
-        # a different payload inside the same request context.
-        self._assertion_consumed = True
+        # Make the one-attempt transition atomic for concurrent callers.
+        with self._assertion_lock:
+            if self._assertion_consumed:
+                raise ValueError("request-scoped identity context has already been consumed")
+            # Consume before reading or verifying so failures cannot be retried
+            # with a different payload inside the same request context.
+            self._assertion_consumed = True
         raw = self._source.current_principal_assertion()
         if not isinstance(raw, Mapping):
             raise ValueError("host principal assertion must be an object")
