@@ -171,6 +171,10 @@ def test_sdk_adapter_verifies_image_creates_deny_all_sandbox_and_transfers_works
     assert group.create_kwargs["cpu"] == "250m"
     assert group.create_kwargs["memory"] == "512Mi"
     assert group.create_kwargs["ports"] == []
+    assert "pwd.getpwnam" in sandbox.commands[0]
+    assert "sfproject" in sandbox.commands[0]
+    assert "setpriv" in sandbox.commands[0]
+    assert "os.chown" in sandbox.commands[2]
     assert client.get_sandbox_state(sandbox_id) == "Running"
     assert client.get_effective_egress_policy(sandbox_id) == spec.expected_egress_policy
 
@@ -302,4 +306,48 @@ def test_sdk_adapter_rejects_unsafe_build_output_directory(directory):
             directory,
             source_repository=SOURCE_REPOSITORY,
             source_revision=SOURCE_REVISION,
+        )
+
+
+def test_sdk_adapter_deletes_sandbox_when_worker_image_preflight_fails():
+    sandbox = FakeSandbox(exec_responses=[
+        SimpleNamespace(exit_code=1, stdout="", stderr="missing sfproject user"),
+    ])
+    client, group = _client(sandbox)
+
+    with pytest.raises(AcaSandboxError, match="runtime dependencies"):
+        client.create_sandbox(_spec().create_request)
+
+    assert group.deleted is True
+    assert group.sandbox is None
+
+
+def test_sdk_adapter_rejects_public_or_non_private_temp_directory():
+    sandbox = FakeSandbox(exec_responses=[
+        SimpleNamespace(exit_code=0, stdout="", stderr=""),
+        SimpleNamespace(
+            exit_code=0,
+            stdout=json.dumps({
+                "path": "/home/sandbox/sf-workspace-test",
+                "home": "/home/sandbox",
+                "mode": 0o755,
+                "home_mode": 0o700,
+            }),
+            stderr="",
+        ),
+    ])
+    client, _ = _client(sandbox)
+    sandbox_id = client.create_sandbox(_spec().create_request)
+
+    with pytest.raises(AcaSandboxError, match="private temporary directory"):
+        client.transfer_workspace(
+            sandbox_id,
+            b"workspace",
+            {
+                "artifact_digest": hashlib.sha256(b"workspace").hexdigest(),
+                "manifest_digest": "c" * 64,
+                "file_count": 1,
+                "source_repository": SOURCE_REPOSITORY,
+                "source_revision": SOURCE_REVISION,
+            },
         )
