@@ -15,6 +15,16 @@ from software_factory.workspace_extract import safe_extract_workspace_archive
 _DIGEST = re.compile(r"^[0-9a-f]{64}$")
 _REPOSITORY = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 _REVISION = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
+_BLOCKED_PARTS = {".git", ".ssh", ".aws", ".azure", "secrets"}
+_BLOCKED_NAMES = {
+    ".ds_store", "id_rsa", "id_ed25519", "credentials", "credentials.json",
+    "secrets.json", "service-account.json", ".npmrc", ".pypirc", ".netrc",
+    ".git-credentials", ".envrc", "auth.json", "local.settings.json",
+}
+_BLOCKED_SUFFIXES = {
+    ".pem", ".key", ".p12", ".pfx", ".keystore", ".jks", ".tfstate",
+    ".secret", ".env", ".sqlite", ".sqlite3", ".db",
+}
 _REQUIRED_KEYS = {
     "schema_version",
     "format",
@@ -40,6 +50,41 @@ def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
             raise BuildArtifactError("build artifact descriptor contains duplicate JSON keys")
         result[key] = value
     return result
+
+
+def validate_static_build_tree(root: str | Path) -> dict[str, Any]:
+    """Reject secret-bearing or non-regular content before a static artifact is stored or deployed."""
+    directory = Path(root)
+    if directory.is_symlink() or not directory.is_dir():
+        raise BuildArtifactError("static build root must be a regular directory")
+    file_count = 0
+    total_bytes = 0
+    for item in directory.rglob("*"):
+        if item.is_symlink():
+            raise BuildArtifactError("static build output must not contain symbolic links")
+        relative = item.relative_to(directory)
+        parts = tuple(part.lower() for part in relative.parts)
+        if any(part in _BLOCKED_PARTS for part in parts):
+            raise BuildArtifactError("static build output contains a protected directory")
+        if item.is_dir():
+            continue
+        if not item.is_file():
+            raise BuildArtifactError("static build output contains a special file")
+        name = item.name.lower()
+        if (
+            name in _BLOCKED_NAMES
+            or any(part.startswith(".env") for part in parts)
+            or item.suffix.lower() in _BLOCKED_SUFFIXES
+        ):
+            raise BuildArtifactError("static build output contains a protected file")
+        file_count += 1
+        total_bytes += item.stat().st_size
+        if file_count > 20_000 or total_bytes > 100 * 1024 * 1024:
+            raise BuildArtifactError("static build output exceeds the configured file or size limit")
+    entrypoint = directory / "index.html"
+    if entrypoint.is_symlink() or not entrypoint.is_file():
+        raise BuildArtifactError("static build output does not contain a regular root index.html")
+    return {"file_count": file_count, "total_bytes": total_bytes}
 
 
 def _load_descriptor(artifact_store: ArtifactStore, descriptor_digest: str) -> dict[str, Any]:
@@ -111,8 +156,9 @@ def materialize_static_build_artifact(
         if validation.file_count != descriptor["file_count"]:
             raise BuildArtifactError("build artifact file count does not match its descriptor")
         entrypoint = validation_target / descriptor["entrypoint"]
-        if entrypoint.is_symlink() or not entrypoint.is_file():
-            raise BuildArtifactError("static build artifact does not contain a regular root index.html")
+        tree = validate_static_build_tree(validation_target)
+        if tree["file_count"] != descriptor["file_count"]:
+            raise BuildArtifactError("static build output file count does not match its descriptor")
 
     extraction = safe_extract_workspace_archive(
         archive,
