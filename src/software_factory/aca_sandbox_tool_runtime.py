@@ -154,7 +154,10 @@ class AcaSandboxToolRuntime:
         created_at = datetime.fromisoformat(contract["created_at"])
         contract_expires_at = datetime.fromisoformat(contract["expires_at"])
         wall_deadline = created_at + timedelta(seconds=limits["wall_seconds"])
-        self._deadline = min(contract_expires_at, wall_deadline)
+        cpu_budget_wall_bound = created_at + timedelta(
+            seconds=limits["cpu_seconds"] * 1000 / self.spec.cpu_millicores
+        )
+        self._deadline = min(contract_expires_at, wall_deadline, cpu_budget_wall_bound)
         self.cpu_seconds = limits["cpu_seconds"]
         workspace = contract.get("workspace")
         if not isinstance(workspace, dict):
@@ -183,6 +186,7 @@ class AcaSandboxToolRuntime:
             effective_policy = self.client.get_effective_egress_policy(self.sandbox_id)
             if dict(effective_policy) != self.spec.expected_egress_policy:
                 raise AcaSandboxError("effective HTTP/TDS/transport egress policy is not exact deny-by-default")
+            self._assert_lease_or_close()
             transfer = self.client.transfer_workspace(self.sandbox_id, archive, self.workspace)
             if not isinstance(transfer, WorkspaceTransferResult):
                 raise AcaSandboxError("workspace transfer did not return verified transfer evidence")
