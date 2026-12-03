@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import json
 import queue
-import shlex
 import threading
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -310,16 +309,16 @@ class AcaSandboxToolRuntime:
                 or self.allowed_argv is None or argv not in self.allowed_argv
             ):
                 raise ToolGatewayError("process.exec argv is not in the exact dispatch allowlist")
-            command = shlex.join(argv)
             result_queue: queue.Queue[tuple[bool, Any]] = queue.Queue(maxsize=1)
             active_sandbox_id = self.sandbox_id
 
             def run_sandbox_command() -> None:
                 try:
-                    result_queue.put((True, self.client.execute(
+                    result_queue.put((True, self.client.execute_argv(
                         active_sandbox_id,
-                        command,
-                        timeout_seconds=min(60, self.spec.max_runtime_seconds),
+                        argv,
+                        allowed_argv=self.allowed_argv,
+                        timeout_seconds=min(60, max(1, self.spec.max_runtime_seconds - 5)),
                         cpu_seconds=self.cpu_seconds,
                         max_output_bytes=min(effective_output_limit, 64 * 1024),
                     )))
