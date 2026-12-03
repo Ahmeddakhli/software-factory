@@ -210,14 +210,24 @@ def _load_owner_private_key(
     private_path = Path(private_key_path).expanduser()
     if private_path.is_symlink() or not private_path.is_file():
         raise OwnerApprovalIdentityError("owner private key must be a regular non-symlink file")
-    metadata = private_path.stat()
-    if hasattr(os, "geteuid") and metadata.st_uid != os.geteuid():
-        raise OwnerApprovalIdentityError("owner private key must be owned by the current user")
-    if stat.S_IMODE(metadata.st_mode) & 0o077:
-        raise OwnerApprovalIdentityError("owner private key must be mode 0600")
-    if metadata.st_size != len(_MAGIC) + _SALT_BYTES + _NONCE_BYTES + _PRIVATE_BYTES + 16:
-        raise OwnerApprovalIdentityError("owner private key has an invalid size")
-    content = private_path.read_bytes()
+    flags = os.O_RDONLY
+    if hasattr(os, "O_NOFOLLOW"):
+        flags |= os.O_NOFOLLOW
+    try:
+        fd = os.open(private_path, flags)
+    except OSError as error:
+        raise OwnerApprovalIdentityError("owner private key cannot be opened safely") from error
+    with os.fdopen(fd, "rb") as handle:
+        metadata = os.fstat(handle.fileno())
+        if not stat.S_ISREG(metadata.st_mode):
+            raise OwnerApprovalIdentityError("owner private key must be a regular file")
+        if hasattr(os, "geteuid") and metadata.st_uid != os.geteuid():
+            raise OwnerApprovalIdentityError("owner private key must be owned by the current user")
+        if stat.S_IMODE(metadata.st_mode) & 0o077:
+            raise OwnerApprovalIdentityError("owner private key must be mode 0600")
+        if metadata.st_size != len(_MAGIC) + _SALT_BYTES + _NONCE_BYTES + _PRIVATE_BYTES + 16:
+            raise OwnerApprovalIdentityError("owner private key has an invalid size")
+        content = handle.read()
     if not content.startswith(_MAGIC):
         raise OwnerApprovalIdentityError("owner private key format is invalid")
     offset = len(_MAGIC)
@@ -307,6 +317,11 @@ def verify_owner_approval_assertion(
     signer_id = _signer_id(owner_id)
     if not isinstance(manifest, dict):
         raise OwnerApprovalIdentityError("owner assertion must be an object")
+    attestation = manifest.get("attestation")
+    if not isinstance(attestation, dict):
+        raise OwnerApprovalIdentityError("owner assertion signature metadata is missing")
+    if not isinstance(expected_binding_digest, str) or not _HEX.fullmatch(expected_binding_digest):
+        raise OwnerApprovalIdentityError("expected approval binding digest is invalid")
     if (
         manifest.get("issuer") != _ISSUER
         or manifest.get("subject_id") != owner_id
@@ -315,7 +330,7 @@ def verify_owner_approval_assertion(
         or manifest.get("assurance_level") != _ASSURANCE
         or manifest.get("audience") != _AUDIENCE
         or manifest.get("session_binding_digest") != expected_binding_digest
-        or manifest.get("attestation", {}).get("signer_id") != signer_id
+        or attestation.get("signer_id") != signer_id
     ):
         raise OwnerApprovalIdentityError("owner assertion claims do not match the approval decision")
     current = (now or _now()).astimezone(timezone.utc)
@@ -328,7 +343,15 @@ def verify_owner_approval_assertion(
     if not isinstance(manifest.get("assertion_id"), str) or not _OWNER_ID.fullmatch(manifest["assertion_id"]):
         raise OwnerApprovalIdentityError("owner assertion ID is invalid")
     try:
-        payload = principal_attestation_signing_payload(manifest)
+        principal_attestation_signing_payload(manifest)
+        signature = base64.b64decode(attestation.get("signature", ""), validate=True)
+        if len(signature) != 64 or hashlib.sha256(signature).hexdigest() != attestation.get("signature_digest"):
+            raise OwnerApprovalIdentityError("owner assertion signature digest is invalid")
+        unsigned_manifest = dict(manifest)
+        report_digest = unsigned_manifest.pop("report_digest", None)
+        expected_report_digest = hashlib.sha256(_canonical(unsigned_manifest)).hexdigest()
+        if report_digest != expected_report_digest:
+            raise OwnerApprovalIdentityError("owner assertion report digest is invalid")
         trust = load_principal_trust_store(trust_store_path, now=current)
         if trust.public_key_for(signer_id) is None or trust(manifest) is not True:
             raise OwnerApprovalIdentityError("owner assertion signature is not trusted")
