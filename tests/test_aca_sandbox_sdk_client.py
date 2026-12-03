@@ -78,6 +78,14 @@ class FakeSandbox:
         return self.build_archive
 
 
+def _tempdir_response(prefix):
+    return SimpleNamespace(
+        exit_code=0,
+        stdout=json.dumps({"path": f"/tmp/{prefix}test", "mode": 0o700}),
+        stderr="",
+    )
+
+
 class FakeGroupClient:
     def __init__(self, sandbox=None, *, remove_on_delete=True):
         self.sandbox = sandbox
@@ -149,6 +157,7 @@ def test_sdk_adapter_verifies_image_creates_deny_all_sandbox_and_transfers_works
     }
     sandbox = FakeSandbox(exec_responses=[
         SimpleNamespace(exit_code=0, stdout="", stderr=""),
+        _tempdir_response("sf-workspace-"),
         SimpleNamespace(exit_code=0, stdout=json.dumps(transfer), stderr=""),
     ])
     client, group = _client(sandbox)
@@ -206,6 +215,7 @@ def test_sdk_adapter_collects_bounded_build_archive_and_checks_digest():
     }
     sandbox = FakeSandbox(exec_responses=[
         SimpleNamespace(exit_code=0, stdout="", stderr=""),
+        _tempdir_response("sf-build-"),
         SimpleNamespace(exit_code=0, stdout=json.dumps(metadata), stderr=""),
     ], build_archive=archive)
     client, _ = _client(sandbox)
