@@ -22,7 +22,7 @@ from software_factory.sdd_revision_registry import register_sdd_revision
 from test_sdd_revision_approval import _setup, _spec, _request
 
 
-def _identity(tmp_path, *, name, subject, role):
+def _identity(tmp_path, *, name, subject, role, session_binding=None):
     key = Ed25519PrivateKey.generate()
     public = key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
     trust = tmp_path / f"{name}-trust.json"
@@ -53,6 +53,11 @@ def _identity(tmp_path, *, name, subject, role):
         signer_id="idp",
         issued_at=now.isoformat(),
         expires_at=(now + timedelta(minutes=5)).isoformat(),
+        **({
+            "audience": session_binding["audience"],
+            "session_binding_digest": session_binding["session_binding_digest"],
+            "assertion_id": f"{name}-assertion",
+        } if session_binding is not None else {}),
     )
     manifest = finalize_principal_attestation(
         manifest,
@@ -289,3 +294,50 @@ def test_reviewer_binding_is_append_only_and_decision_event_is_atomic(tmp_path, 
                 "DELETE FROM sdd_revision_approval_reviewer_bindings WHERE approval_id = ?",
                 (approval["approval_id"],),
             )
+
+
+
+def test_session_bound_reviewer_assertion_cannot_approve_two_revisions(tmp_path):
+    database = tmp_path / "factory.sqlite3"
+    item = _setup(database)
+    first_revision = _attested_revision(database, item, tmp_path, title="First revision")
+    second_revision = _attested_revision(database, item, tmp_path, author_id="author-2", title="Second revision")
+    first_approval = _request(database, item, first_revision)
+    second_approval = _request(database, item, second_revision)
+    binding = {
+        "audience": "software-factory",
+        "session_binding_digest": "d" * 64,
+    }
+    reviewer_gate, reviewer_assertion = _identity(
+        tmp_path, name="one-shot-reviewer", subject="reviewer-one-shot",
+        role="reviewer", session_binding=binding,
+    )
+    decision = {
+        "decision": "Approved",
+        "reviewer_id": "reviewer-one-shot",
+        "reviewer_attestation": reviewer_assertion,
+        "reviewer_gate": reviewer_gate,
+        "reviewer_expected_audience": binding["audience"],
+        "reviewer_session_binding_digest": binding["session_binding_digest"],
+    }
+    service.decide_approval(
+        database, approval_id=first_approval["approval_id"],
+        expected_version=0, **decision,
+    )
+
+    from software_factory.principal_assertion_replay import PrincipalAssertionReplayError
+    with pytest.raises(PrincipalAssertionReplayError, match="already been consumed"):
+        service.decide_approval(
+            database, approval_id=second_approval["approval_id"],
+            expected_version=0, **decision,
+        )
+
+    with connect(database) as connection:
+        rows = connection.execute(
+            """SELECT assertion_id, operation_kind, operation_id
+               FROM principal_assertion_consumptions"""
+        ).fetchall()
+    assert len(rows) == 1
+    assert rows[0]["operation_kind"] == "sdd.approval.decide"
+    assert rows[0]["operation_id"] == f"{first_approval['approval_id']}:1"
+    assert service.list_approvals(database, work_item_id=item["work_item_id"])[1]["status"] == "Pending"
