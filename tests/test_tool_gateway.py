@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta, timezone
+import time
 import sqlite3
 import json
 import uuid
@@ -464,7 +465,7 @@ class FakeQualifiedToolRuntime:
         return self.result
 
 
-def _issue_for_execution(database, attempt, lease, operation, resource):
+def _issue_for_execution(database, attempt, lease, operation, resource, *, ttl_seconds=60):
     return issue_capability(
         database,
         attempt_id=attempt["attempt_id"],
@@ -473,6 +474,7 @@ def _issue_for_execution(database, attempt, lease, operation, resource):
         fencing_token=lease["fencing_token"],
         operation=operation,
         resource=resource,
+        ttl_seconds=ttl_seconds,
     )
 
 
@@ -745,3 +747,39 @@ def test_runtime_exception_message_is_not_persisted_in_tool_audit(tmp_path):
     assert "RuntimeError" in event["payload_json"]
     assert "secret workspace path" not in event["payload_json"]
     assert "bearer-token-value" not in event["payload_json"]
+
+
+
+def test_expired_capability_never_reaches_qualified_runtime(tmp_path):
+    database = tmp_path / "factory.sqlite3"
+    _item, attempt, lease = make_running_attempt(database, lease_seconds=60)
+    issued = _issue_for_execution(
+        database, attempt, lease, "filesystem.read", "src/routes.py", ttl_seconds=1
+    )
+    time.sleep(1.1)
+    runtime = FakeQualifiedToolRuntime(
+        result=ToolExecutionResult(
+            operation="filesystem.read",
+            resource="src/routes.py",
+            exit_code=0,
+            read_bytes=b"must not be exposed",
+        )
+    )
+
+    result = execute_tool_call(
+        database,
+        runtime=runtime,
+        capability_token=issued["capability_token"],
+        attempt_id=attempt["attempt_id"],
+        worker_id="implementer-01",
+        lease_token=lease["lease_token"],
+        fencing_token=lease["fencing_token"],
+        operation="filesystem.read",
+        resource="src/routes.py",
+    )
+
+    assert result["authorized"] is False
+    assert result["executed"] is False
+    assert result["reason"] == "capability_expired"
+    assert runtime.calls == []
+    assert list_capabilities(database, attempt_id=attempt["attempt_id"])[0]["status"] == "Expired"
