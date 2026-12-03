@@ -466,13 +466,13 @@ def deployment_ledger_status() -> dict[str, Any]:
         "deployment_broker": "available",
         "cloudflare_pages_adapter": "available",
         "approval_bound": True,
-        "trusted_owner_identity": "local_owner_attestation_required",
+        "trusted_owner_identity": "local_owner_attestation_and_active_trust_store_required",
         "promotion_order": "preview_to_staging_to_production",
         "same_artifact_and_commit_required": True,
         "live_deployment_enabled": False,
         "reason": (
             "The broker and provider adapter are implemented, but live enablement still requires "
-            "a qualified isolated build runtime, a passphrase-protected owner identity and signed decision binding, "
+            "a qualified isolated build runtime, a passphrase-protected owner identity, signed decision binding, and active owner trust store, "
             "owner-configured Pages projects and credentials, and a disposable promotion/rollback drill."
         ),
     }
