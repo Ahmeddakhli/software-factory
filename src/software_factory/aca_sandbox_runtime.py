@@ -378,7 +378,7 @@ class AcaSandboxRuntime:
             result = self.client.execute_argv(
                 sandbox_id,
                 ["/bin/bash", "-lc", command],
-                timeout_seconds=self.spec.max_runtime_seconds,
+                timeout_seconds=max(1, self.spec.max_runtime_seconds - 5),
                 cpu_seconds=self.spec.max_runtime_seconds,
                 max_output_bytes=64 * 1024,
             )
