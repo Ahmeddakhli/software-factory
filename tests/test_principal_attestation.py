@@ -10,7 +10,7 @@ from software_factory.principal_attestation import *
 def setup_gate(tmp_path, signer="identity-authority"):
     key=Ed25519PrivateKey.generate(); public=key.public_key().public_bytes(Encoding.Raw,PublicFormat.Raw)
     path=tmp_path/"trust.json"
-    path.write_text(json.dumps({"schema_version":1,"trusted_signers":{signer:{"algorithm":"Ed25519","public_key":base64.b64encode(public).decode()}}}))
+    path.write_text(json.dumps({"schema_version":2,"trusted_signers":{signer:{"algorithm":"Ed25519","public_key":base64.b64encode(public).decode(),"status":"active","not_before":"2020-01-01T00:00:00Z","not_after":"2099-01-01T00:00:00Z"}}}))
     path.chmod(0o600)
     gate=TrustedPrincipalAttestationGate(trust_store_path=path,independent_signers={signer:hashlib.sha256(public).hexdigest()},owner_signer_ids={"factory-owner"},allowed_issuers={"https://identity.example"},allowed_authn_contexts={"mfa"})
     return key,gate,public
@@ -51,7 +51,7 @@ def test_owner_signer_is_not_independent_even_when_trusted(tmp_path):
     key=Ed25519PrivateKey.generate()
     public=key.public_key().public_bytes(Encoding.Raw,PublicFormat.Raw)
     path=tmp_path/"owner.json"
-    path.write_text(json.dumps({"schema_version":1,"trusted_signers":{"factory-owner":{"algorithm":"Ed25519","public_key":base64.b64encode(public).decode()}}}))
+    path.write_text(json.dumps({"schema_version":2,"trusted_signers":{"factory-owner":{"algorithm":"Ed25519","public_key":base64.b64encode(public).decode(),"status":"active","not_before":"2020-01-01T00:00:00Z","not_after":"2099-01-01T00:00:00Z"}}}))
     path.chmod(0o600)
     gate=TrustedPrincipalAttestationGate(
         trust_store_path=path,
@@ -68,3 +68,91 @@ def test_builder_rejects_duplicate_roles_and_long_validity():
     args=dict(issuer="https://identity.example",subject_id="reviewer-42",authn_context="mfa",assurance_level="high",signer_id="authority",issued_at=now.isoformat())
     with pytest.raises(PrincipalAttestationError,match="unique"): build_principal_attestation(roles=["reviewer","reviewer"],expires_at=(now+timedelta(minutes=5)).isoformat(),**args)
     with pytest.raises(PrincipalAttestationError,match="1 hour"): build_principal_attestation(roles=["reviewer"],expires_at=(now+timedelta(hours=2)).isoformat(),**args)
+
+
+def test_revoked_signing_key_is_rejected_even_with_valid_signature(tmp_path):
+    key, gate, public = setup_gate(tmp_path)
+    doc = signed(key)
+    store = {
+        "schema_version": 2,
+        "trusted_signers": {
+            "identity-authority": {
+                "algorithm": "Ed25519",
+                "public_key": base64.b64encode(public).decode(),
+                "status": "revoked",
+                "not_before": "2020-01-01T00:00:00Z",
+                "not_after": "2099-01-01T00:00:00Z",
+            }
+        },
+    }
+    gate.path.write_text(json.dumps(store))
+    with pytest.raises(PrincipalAttestationError, match="trust verification"):
+        gate.verify(doc, expected_subject_id="reviewer-42", required_role="reviewer")
+
+
+def test_signing_key_outside_validity_window_is_not_accepted(tmp_path):
+    key, gate, public = setup_gate(tmp_path)
+    doc = signed(key)
+    store = {
+        "schema_version": 2,
+        "trusted_signers": {
+            "identity-authority": {
+                "algorithm": "Ed25519",
+                "public_key": base64.b64encode(public).decode(),
+                "status": "active",
+                "not_before": "2090-01-01T00:00:00Z",
+                "not_after": "2091-01-01T00:00:00Z",
+            }
+        },
+    }
+    gate.path.write_text(json.dumps(store))
+    with pytest.raises(PrincipalAttestationError, match="trust verification"):
+        gate.verify(doc, expected_subject_id="reviewer-42", required_role="reviewer")
+
+
+def test_legacy_principal_trust_store_schema_is_rejected(tmp_path):
+    key, gate, public = setup_gate(tmp_path)
+    doc = signed(key)
+    gate.path.write_text(json.dumps({
+        "schema_version": 1,
+        "trusted_signers": {
+            "identity-authority": {
+                "algorithm": "Ed25519",
+                "public_key": base64.b64encode(public).decode(),
+            }
+        },
+    }))
+    with pytest.raises(PrincipalAttestationError, match="trust verification"):
+        gate.verify(doc, expected_subject_id="reviewer-42", required_role="reviewer")
+
+
+def test_key_rotation_accepts_new_key_and_rejects_revoked_old_key(tmp_path):
+    old_key, gate, old_public = setup_gate(tmp_path)
+    new_key = Ed25519PrivateKey.generate()
+    new_public = new_key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
+    gate.signers["identity-authority-v2"] = hashlib.sha256(new_public).hexdigest()
+    store = {
+        "schema_version": 2,
+        "trusted_signers": {
+            "identity-authority": {
+                "algorithm": "Ed25519",
+                "public_key": base64.b64encode(old_public).decode(),
+                "status": "revoked",
+                "not_before": "2020-01-01T00:00:00Z",
+                "not_after": "2099-01-01T00:00:00Z",
+            },
+            "identity-authority-v2": {
+                "algorithm": "Ed25519",
+                "public_key": base64.b64encode(new_public).decode(),
+                "status": "active",
+                "not_before": "2020-01-01T00:00:00Z",
+                "not_after": "2099-01-01T00:00:00Z",
+            },
+        },
+    }
+    gate.path.write_text(json.dumps(store))
+    new_doc = signed(new_key, signer="identity-authority-v2")
+    result = gate.verify(new_doc, expected_subject_id="reviewer-42", required_role="reviewer")
+    assert result["signer_id"] == "identity-authority-v2"
+    with pytest.raises(PrincipalAttestationError, match="trust verification"):
+        gate.verify(signed(old_key), expected_subject_id="reviewer-42", required_role="reviewer")
