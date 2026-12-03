@@ -6,10 +6,12 @@ import pytest
 
 from software_factory.cloudflare_pages import (
     CloudflarePagesClient,
+    DatabaseApprovalAuthorizer,
     CloudflarePagesError,
     HttpResponse,
     PagesConfig,
 )
+from software_factory import service
 
 
 ACCOUNT = "a" * 32
@@ -271,3 +273,85 @@ def test_deployment_create_refuses_unsafe_branch_and_unknown_environment(tmp_pat
             commit_sha="a" * 40, approval_id=APPROVAL,
             factory_project_id="factory-project", work_item_id="work-item-1",
         )
+
+
+def test_deployment_plan_is_bound_to_and_consumes_exact_factory_approval(tmp_path):
+    database = tmp_path / "factory.sqlite3"
+    service.initialize(database)
+    service.register_project(
+        database, project_id="factory-project", name="Factory project",
+        repository="owner/factory-project",
+    )
+    item = service.create_work_item(
+        database,
+        project_id="factory-project",
+        title="Deploy static release",
+        description="Approve a prebuilt static release",
+        acceptance_criteria=["Deployment uses exact artifact digest"],
+    )
+    output = _output(tmp_path)
+    transport = FakeTransport([
+        _response({"jwt": "jwt"}),
+        _response([]),
+        _response({
+            "id": DEPLOYMENT,
+            "url": "https://release.factory-preview.pages.dev",
+            "latest_stage": {"status": "queued"},
+        }),
+    ])
+    planner = _client(FakeTransport([]))
+    plan = planner.plan_static(
+        output,
+        environment="preview",
+        branch="feature/demo",
+        commit_sha="d" * 40,
+        factory_project_id="factory-project",
+        work_item_id=item["work_item_id"],
+    )
+    approval = service.request_approval(
+        database,
+        work_item_id=item["work_item_id"],
+        action=plan["action"],
+        subject_digest=plan["subject_digest"],
+        scope=plan["scope"],
+    )
+
+    client = CloudflarePagesClient(
+        _config(), transport=transport,
+        authorizer=DatabaseApprovalAuthorizer(database),
+    )
+    result = client.deploy_static(
+        output,
+        environment="preview",
+        branch="feature/demo",
+        commit_sha="d" * 40,
+        approval_id=approval["approval_id"],
+        factory_project_id="factory-project",
+        work_item_id=item["work_item_id"],
+    )
+
+    assert result["plan_digest"] == plan["plan_digest"]
+    approvals = service.list_approvals(database, work_item_id=item["work_item_id"])
+    assert approvals[0]["status"] == "Consumed"
+
+
+def test_failed_approval_stops_before_any_provider_request(tmp_path):
+    class RejectingAuthorizer:
+        def consume(self, **kwargs):
+            raise ValueError("approval expired")
+
+    transport = FakeTransport([])
+    client = CloudflarePagesClient(
+        _config(), transport=transport, authorizer=RejectingAuthorizer()
+    )
+    with pytest.raises(CloudflarePagesError, match="approval could not be consumed"):
+        client.deploy_static(
+            _output(tmp_path),
+            environment="preview",
+            branch="feature/demo",
+            commit_sha="e" * 40,
+            approval_id=APPROVAL,
+            factory_project_id="factory-project",
+            work_item_id="work-item-1",
+        )
+    assert transport.calls == []
