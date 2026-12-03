@@ -45,7 +45,7 @@ def test_encrypted_backup_restores_database_and_artifacts_to_fresh_directory(tmp
 
     assert result["encrypted"] is True
     assert result["cipher"] == "AES-256-GCM"
-    assert backup.read_bytes().startswith(b"SFBK\x01")
+    assert backup.read_bytes().startswith(b"SFBK\x02")
 
     restored = restore_backup(backup, key, tmp_path / "restored")
     restored_db = sqlite3.connect(restored["database_path"])
