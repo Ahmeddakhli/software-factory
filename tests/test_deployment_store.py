@@ -294,3 +294,38 @@ def test_schema_version_18_contains_persistent_deployment_runs(tmp_path):
         }.issubset(columns)
     finally:
         connection.close()
+
+
+
+def test_database_trigger_rejects_direct_staging_insert_without_healthy_preview(tmp_path):
+    database, work_item_id = _fixture(tmp_path)
+    approval_id, digest, scope = _approval(database, work_item_id, "staging")
+    service.consume_approval(
+        database,
+        approval_id=approval_id,
+        action="deploy.staging",
+        subject_digest=digest,
+        scope=scope,
+    )
+    connection = connect(database)
+    try:
+        with pytest.raises(sqlite3.IntegrityError, match="promotion requires"):
+            connection.execute(
+                """
+                INSERT INTO deployment_runs(
+                    deployment_id, project_id, work_item_id, approval_id,
+                    provider_id, target_id, environment, profile, branch,
+                    commit_sha, artifact_digest, plan_digest, previous_deployment_id,
+                    status, health_status, rollback_status, created_at, updated_at, version
+                ) VALUES (
+                    '44444444-4444-4444-8444-444444444444',
+                    'deployment-project', ?, ?, 'cloudflare_pages', 'factory-staging',
+                    'staging', 'static_spa', 'main', ?, ?, ?, NULL,
+                    'Prepared', 'pending', 'not_attempted', '2026-12-03T00:00:00Z',
+                    '2026-12-03T00:00:00Z', 0
+                )
+                """,
+                (work_item_id, approval_id, "b" * 40, "a" * 64, digest),
+            )
+    finally:
+        connection.close()
