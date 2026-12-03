@@ -360,3 +360,39 @@ def test_approval_rejects_invalid_ttl_and_terminal_work_items(tmp_path):
     )
     with pytest.raises(ValueError, match="terminal WorkItem"):
         _request(database, item)
+
+
+def test_expired_approval_cannot_be_revived_by_later_decision(tmp_path, monkeypatch):
+    database = tmp_path / "factory.sqlite3"
+    item = _setup(database)
+    monkeypatch.setattr(service, "_now", lambda: "2026-01-01T00:00:00+00:00")
+    approval = service.request_approval(
+        database,
+        work_item_id=item["work_item_id"],
+        action="worker.execute",
+        subject_digest="a" * 64,
+        scope=_scope(item),
+        ttl_seconds=60,
+    )
+
+    monkeypatch.setattr(service, "_now", lambda: "2026-01-01T00:02:00+00:00")
+    expired = service.decide_approval(
+        database,
+        approval_id=approval["approval_id"],
+        decision="Approved",
+        expected_version=0,
+    )
+    assert expired["status"] == "Expired"
+    assert expired["version"] == 1
+
+    with pytest.raises(ValueError, match="Approval cannot be changed from: Expired"):
+        service.decide_approval(
+            database,
+            approval_id=approval["approval_id"],
+            decision="Approved",
+            expected_version=1,
+        )
+
+    record = service.list_approvals(database, work_item_id=item["work_item_id"])[0]
+    assert record["status"] == "Expired"
+    assert record["version"] == 1
