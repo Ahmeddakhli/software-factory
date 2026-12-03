@@ -59,6 +59,6 @@ Request approval using the exact action, subject digest, and scope returned by t
 
     sf deployment deploy --artifact-dir dist --environment preview --branch feature/demo --commit-sha SOURCE_SHA --project-id FACTORY_PROJECT_ID --work-item-id WORK_ITEM_UUID --approval-id APPROVAL_UUID
 
-For staging and production, provide the previous successful deployment ID when one exists. Promotion is rejected unless the same artifact digest and commit are Healthy in the lower environment. The deploy command also requires a qualified sandbox host; on the current unqualified Codespaces host it must refuse before consuming approval or contacting Cloudflare.
+For staging and production, provide the previous successful deployment ID when one exists. Promotion is rejected unless the same artifact digest and commit are Healthy in the lower environment. The deploy command also requires both a qualified sandbox host and a configured trusted owner identity provider; on the current unqualified Codespaces host it must refuse before consuming approval or contacting Cloudflare.
 
 Inspect the persistent run ledger with sf deployment status, sf deployment list, and sf deployment show. These inspection commands are read-only.
