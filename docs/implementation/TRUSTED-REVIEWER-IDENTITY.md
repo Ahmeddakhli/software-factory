@@ -39,3 +39,22 @@ claims plus the claims digest, and require an independent reviewer role.
 No schema migration, approval status change, CLI identity claim, execution,
 dispatch, model egress, Git operation, deployment, or WorkItem transition is
 introduced by this foundation.
+
+
+## Signing-key lifecycle (trust store schema v2)
+
+Principal identity verification requires trust-store schema v2. Each signer entry
+contains an Ed25519 public key, an explicit `active` or `revoked` status, and
+timezone-aware `not_before` / `not_after` timestamps. Revoked keys are rejected
+immediately; active keys outside their validity window are not eligible. If no
+currently active key remains, verification fails closed.
+
+Rotation is an operator-controlled trust update: add the replacement signer ID
+and public key plus its independent SHA-256 pin to the verifier configuration,
+then mark the old signer revoked in the same reviewed trust-store update. Keep
+the old private key out of the Factory repository and never automate private-key
+generation or distribution in the application. The trust store is local,
+operator-managed configuration; this change does not provide remote revocation
+distribution, quorum approval, or cross-host consistency. Existing schema-v1
+principal trust stores must be explicitly migrated to v2 before trusted principal
+operations can succeed.
