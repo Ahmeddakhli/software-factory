@@ -595,6 +595,8 @@ def run_backup_restore_drill(
             "restore_verified": True,
             "active_factory_overwritten": False,
             "backup_encrypted": backup["encrypted"],
+            "format_version": backup["format_version"],
+            "key_id": backup["key_id"],
             "cipher": backup["cipher"],
             "database_schema_version": backup["database_schema_version"],
             "database_digest_match": True,
