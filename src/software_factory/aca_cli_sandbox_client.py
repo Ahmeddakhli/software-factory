@@ -627,12 +627,27 @@ class AcaCliSandboxClient:
             raise AcaSandboxError("sandbox command runner payload is invalid") from error
         if (
             not isinstance(payload, dict)
+            or set(payload) != {"argv", "allowed_argv", "limits", "max_processes", "workspace"}
             or payload.get("workspace") != "/tmp/sf-workspace"
             or not isinstance(payload.get("argv"), list)
             or not isinstance(payload.get("allowed_argv"), list)
             or payload.get("argv") not in payload.get("allowed_argv")
+            or not isinstance(payload.get("limits"), dict)
+            or set(payload["limits"]) != {"wall_seconds", "cpu_seconds", "memory_mb", "max_output_bytes"}
+            or type(payload.get("max_processes")) is not int
+            or not 1 <= payload["max_processes"] <= 128
+            or any(
+                type(payload["limits"].get(key)) is not int
+                or not minimum <= payload["limits"][key] <= maximum
+                for key, minimum, maximum in (
+                    ("wall_seconds", 1, 600),
+                    ("cpu_seconds", 1, 600),
+                    ("memory_mb", 128, 8192),
+                    ("max_output_bytes", 256, 1024 * 1024),
+                )
+            )
         ):
-            raise AcaSandboxError("sandbox command runner payload does not bind exact authorized argv")
+            raise AcaSandboxError("sandbox command runner payload does not bind exact authorized argv and limits")
         if type(timeout_seconds) is not int or not 1 <= timeout_seconds <= 600:
             raise AcaSandboxError("sandbox execution timeout is outside the allowed range")
         value = self._run_json(
