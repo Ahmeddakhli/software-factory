@@ -36,6 +36,10 @@ class CloudflarePagesError(RuntimeError):
     """Raised when a Pages API operation or artifact validation fails."""
 
 
+class DuplicateDeploymentRunError(CloudflarePagesError):
+    """Raised when an approval is already bound to an existing deployment run."""
+
+
 @dataclass(frozen=True)
 class HttpResponse:
     status: int
@@ -386,7 +390,7 @@ class CloudflarePagesClient:
         if not isinstance(authorization, dict) or authorization.get("consumed") is not True:
             raise CloudflarePagesError("deployment approval was not consumed")
         if authorization.get("idempotent") is True:
-            raise CloudflarePagesError(
+            raise DuplicateDeploymentRunError(
                 "approval already has a deployment run; refusing a duplicate provider deployment"
             )
 
