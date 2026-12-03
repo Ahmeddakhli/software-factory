@@ -1,6 +1,6 @@
 # Software Factory — Readiness and End-to-End Acceptance Plan
 
-**Snapshot:** schema v5 readiness model on the deployment-ledger branch (2026-12-03)  
+**Snapshot:** schema v5 readiness model on `main` (2026-12-03)  
 **Product status:** substantial local-first foundation; not yet an end-to-end autonomous software factory  
 **Execution policy:** no untrusted project code, paid cloud provisioning, production data, or deployment during this acceptance phase.
 
@@ -58,7 +58,7 @@ Use a disposable, non-sensitive sample project. Do not use TransitX production a
 7. **Execution gate:** verify that the current Codespaces environment remains `not_qualified` and Worker execution remains false. The test must prove denial, not try to bypass it.
 8. **Verification:** run fixture-only verification and confirm it cannot mark evidence trusted or release downstream work. A trusted-completion test is blocked until an independently qualified verifier exists.
 9. **Delivery:** prepare and inspect an immutable handoff package; verify that no repository push, merge, or deployment occurs without the exact approval and enabled delivery adapter.
-10. **Recovery:** test database backup/restore, interrupted migration rollback, expired leases, stale fencing tokens, and cleanup. Backup/restore is currently an open acceptance gate.
+10. **Recovery:** test encrypted database/artifact backup and fresh-directory restore, interrupted migration rollback, expired leases, stale fencing tokens, and cleanup. Automated backup/restore implementation and round-trip/negative tests exist; the host-specific restore drill, offline recovery-key verification, and RPO/RTO measurements remain open.
 
 ### Required result record
 
@@ -75,23 +75,24 @@ Never upgrade fixture evidence to trusted evidence. Never infer production readi
 
 ## Remaining work, in priority order
 
-### P0 — prove the safe product loop without enabling unsafe execution
-1. Build a deterministic, disposable end-to-end acceptance fixture for intake → SDD → approvals → Workforce plan → read-only delivery handoff.
-2. Add a single read-only readiness command/report that separates implemented, configured, tested, environment-qualified, and operationally proven states.
-3. Add an explicit end-to-end denial test proving unqualified runtime, missing trusted verifier, missing identity host, and unapproved model egress all fail closed.
-4. Reconcile documentation drift and publish the exact command sequence for a first-time local install and safe sample-project run.
+### P0 — complete the safe integration loop without weakening execution gates
+1. Extend the existing deterministic intake → SDD → approval → Workforce acceptance fixture to cover model-selection decisions, backup/restore round-trip, deployment planning, and denied external side effects using fakes only.
+2. Add a unified negative acceptance scenario proving that unqualified runtime, missing trusted identity, fixture-only verification, and unapproved remote-model egress each block the dependent operation.
+3. Implement the missing build-output handoff: collect a bounded, manifest-verified output artifact from the isolated Worker, store it immutably, and bind the exact artifact digest into the deployment plan. The current ACA runtime contract executes a command but does not yet export build outputs into the Factory ArtifactStore/Pages broker.
+4. Reconcile the remaining operator documentation and publish a tested first-time local install and safe sample-project command sequence.
 
-### P1 — qualify integrations
-1. G-A isolation proof on a suitable host; do not use the current Codespaces namespace result as a pass.
-2. G-B integration after G-A; preserve Coordinator as the only dispatch authority.
-3. Independently qualified verifier and authenticated host identity provider.
-4. Disposable-repository delivery integration with exact approval, audit, rollback and no implicit merge.
+### P1 — qualify integrations (G-A/G-B remain deferred)
+1. Keep G-A and G-B deferred as previously agreed. Do not execute untrusted project code on the current Codespaces host or CI runners.
+2. Implement and source-review a concrete ACA Sandbox client adapter against a pinned provider SDK/CLI. The current runtime accepts an injected client only; no provider client or sandbox group is configured.
+3. Integrate a real authenticated owner identity provider with the deployment approval authorizer. The broker deliberately defaults to no trusted owner identity and the CLI currently has no production host identity source.
+4. Independently qualify trusted verification/review and the host identity integration; fixture evidence must remain untrusted.
+5. Only after the above: run a disposable-repository delivery and deployment integration with exact approval, audit, health checks and rollback.
 
 ### P2 — operational readiness
-1. Encrypted backup and successful restore drill.
-2. Resource profiles and stress/recovery tests on target hardware.
-3. Observability, structured operational status, retention, key-loss/revocation runbook.
-4. Preview → Staging → Production release controls, health checks, stop-on-failure and rollback.
+1. Run a host-specific encrypted backup/restore drill, verify an offline recovery-key copy, and record RPO/RTO. Automated round-trip tests are not a substitute for this drill.
+2. Configure owner-controlled Cloudflare Pages Preview, Staging and Production projects plus a least-privilege token; do not upgrade a plan or provision resources automatically.
+3. Run a disposable Preview → Staging → Production promotion and forced rollback drill after the build runtime and artifact handoff are qualified.
+4. Complete resource profiles, safe stress/recovery tests, retention, key rotation/loss/revocation procedures, and operational observability.
 5. Only after these gates: consider the AI Office monitoring UI and broader autonomy.
 
 ## Explicitly out of scope for this acceptance run
@@ -118,7 +119,7 @@ sf readiness
 The command emits a JSON snapshot of the control-plane foundations and the runtime, sandbox, Workforce, Coordinator, model, Tool Gateway, verification, review, and delivery gates. It does not initialize or open the Factory database, probe the host, make network requests, start processes, or execute project code. It is a configuration/status summary, not a substitute for the host-specific `sf sandbox inspect` proof suite or exact-commit CI checks. A disabled gate is reported as blocked; the command never enables it.
 
 
-## Readiness report evidence semantics (schema v4)
+## Readiness report evidence semantics (schema v5)
 
 The JSON report (schema v5) includes source-specific `gate_assessments`, the persistent deployment ledger/broker subsystem, and `evidence_boundaries`. Each gate reports:
 
@@ -137,7 +138,7 @@ The schema deliberately distinguishes these implementation states:
 - Remote model invocation has adapter contracts, but provider invocation remains disabled pending qualification and policy approval.
 - GitHub Draft PR creation currently has a payload contract only; the credential broker and protected push boundary are not integrated.
 - Merge remains disabled by MVP policy.
-- Static/SPA deployment has a Cloudflare Pages provider adapter, persistent approval-bound broker, append-only run lifecycle, exact Preview → Staging → Production promotion guard, health-check and rollback handling. The deployment gate remains blocked because no isolated build runtime is qualified, no owner provider credentials/projects are configured, and no live operational drill has passed.
+- Static/SPA deployment has a Cloudflare Pages provider adapter, persistent approval-bound broker, append-only run lifecycle, exact Preview → Staging → Production promotion guard, health checks, and ledger-validated rollback targets. The deployment gate remains blocked because no isolated build runtime or build-output handoff is qualified, no trusted owner identity provider or owner-configured Pages credentials/projects are available, and no live operational drill has passed.
 
 `automated_tests` remains `not_inspected_by_this_read_only_command`; CI must be checked separately against the exact commit SHA. `live_operational_proof` remains `not_proven` and `production_readiness` remains `not_established`. The report does not promote implementation or passing unit tests into operational claims.
 
@@ -146,7 +147,7 @@ This is intentionally a conservative evidence vocabulary, not a readiness percen
 
 ### Backup/restore and deployment gates in schema v5
 
-The read-only report includes `backup_restore` and `deployment` gates. Backup remains blocked until the operator records a disposable restore drill, verifies an offline recovery-key copy, and measures RPO/RTO on the intended host. Deployment remains blocked until the isolated build runtime is qualified, the owner configures Cloudflare Pages projects and a least-privilege token, and a disposable promotion/rollback drill passes. The readiness command never reads backup keys, provider credentials, or performs live operations.
+The read-only report includes `backup_restore` and `deployment` gates. Backup implementation is available, but the gate remains blocked until the operator records a disposable restore drill, verifies an offline recovery-key copy, and measures RPO/RTO on the intended host. Deployment infrastructure code is available, but the gate remains blocked until the isolated build runtime and build-output handoff are qualified, a trusted owner identity provider and Cloudflare Pages projects/least-privilege token are configured, and a disposable promotion/rollback drill passes. The readiness command never reads backup keys, provider credentials, or performs live operations.
 
 
 ## Deployment ledger inspection

@@ -20,15 +20,16 @@ The approval request uses:
 - digest: the plan SHA-256
 - scope: every exact field returned by plan_static(...), including project_id and work_item_id
 
-The DatabaseApprovalAuthorizer consumes the approval atomically through Factory's exact action/digest/scope checks. An expired, denied, revoked, mismatched, or already-consumed approval stops before the first provider API request.
+The `DeploymentRunAuthorizer` consumes the approval atomically and creates the persistent deployment run through Factory's exact action/digest/scope checks. The broker requires a trusted owner identity callback before this consumption. An expired, denied, revoked, mismatched, or already-consumed approval stops before the first provider API request.
 
 ## Explicit limitations
 
-- CLI plan/deploy commands and read-only ledger inspection are available. The deploy command is fail-closed unless the current host has a trusted qualified sandbox report; automatic project provisioning is not enabled.
-- No persistent deployment-run/promotion ledger is implemented yet. The current provider client can validate an exact approval and perform health-check/rollback steps, but it does not yet independently prove that Production uses the exact artifact that passed Staging. Do not enable automatic promotion until the persistent deployment broker is implemented.
+- CLI plan/deploy commands and read-only ledger inspection are available. The deploy command is fail-closed unless the current host has a trusted qualified sandbox report and a trusted owner identity provider; automatic project provisioning is not enabled.
+- The persistent deployment-run/promotion ledger and broker are implemented. They bind one consumed approval to an immutable run, enforce Preview → Staging → Production promotion of the same artifact digest and commit, record health-check outcomes, and permit rollback only to a Factory-recorded Healthy release for the same project/environment.
+- The remaining integration gap is the build-output handoff: the ACA runtime contract can execute a command but does not yet export a bounded, manifest-verified build artifact into the Factory ArtifactStore and Pages deployment input. No concrete ACA SDK/CLI client is wired, and no sandbox group is configured.
 - A successful API upload is not a successful release. Require provider status success and a healthy HTTPS check.
 - If Production health fails and no previous successful deployment ID is supplied, the result is recovery_required; the adapter does not pretend rollback happened.
-- Live deployment remains disabled until the isolated build runtime, persistent deployment broker, promotion ledger, operator-configured projects, and a disposable end-to-end rollback drill are qualified.
+- Live deployment remains disabled until a concrete ACA Sandbox client and isolated build runtime are qualified, build outputs are exported and verified into immutable Factory artifacts, a trusted owner identity provider is integrated, operator-configured Pages projects/credentials are supplied, and a disposable end-to-end promotion/rollback drill passes.
 
 ## Owner setup requirements
 
