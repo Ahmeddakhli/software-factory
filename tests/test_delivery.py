@@ -514,11 +514,11 @@ def test_rejected_delivery_approval_never_authorizes_handoff(tmp_path):
     service.decide_approval(
         database,
         approval_id=package["approval_id"],
-        decision="Rejected",
+        decision="Denied",
         expected_version=0,
     )
 
-    with pytest.raises(ValueError, match="delivery approval is not Approved: Rejected"):
+    with pytest.raises(ValueError, match="delivery approval is not Approved: Denied"):
         authorize_delivery(
             database,
             delivery_id=package["delivery_id"],
@@ -528,4 +528,4 @@ def test_rejected_delivery_approval_never_authorizes_handoff(tmp_path):
 
     stored = get_delivery_package(database, delivery_id=package["delivery_id"])
     assert stored["status"] == "Prepared"
-    assert stored["approval"]["status"] == "Rejected"
+    assert stored["approval"]["status"] == "Denied"
