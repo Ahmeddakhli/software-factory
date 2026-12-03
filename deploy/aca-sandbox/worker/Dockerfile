@@ -3,21 +3,9 @@
 # microVM. Only the fixed Factory supervisor runs as root. Project commands are
 # launched as UID/GID 65534 (nobody) with no-new-privileges by the SDK adapter.
 
-FROM python:3.12-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64 AS build
-
-ENV PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONUNBUFFERED=1 \
-    PIP_DISABLE_PIP_VERSION_CHECK=1
-
-WORKDIR /build
-COPY pyproject.toml README.md ./
-COPY src ./src
-COPY requirements/worker-build.lock ./requirements/worker-build.lock
-
-RUN python -m pip install --only-binary=:all: --no-cache-dir -r requirements/worker-build.lock \
-    && python -m build --wheel --no-isolation --outdir /wheels .
-
 FROM python:3.12-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64
+
+COPY src/software_factory /usr/local/lib/python3.12/site-packages/software_factory
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -53,10 +41,7 @@ RUN apt-get update \
        util-linux \
     && rm -rf /var/lib/apt/lists/*
 
-COPY --from=build /wheels /wheels
-
-RUN python -m pip install --only-binary=:all: --no-cache-dir --no-deps /wheels/software_factory-0.1.0-py3-none-any.whl \
-    && install -d -o root -g root -m 0700 /run/sf-private \
+RUN install -d -o root -g root -m 0700 /run/sf-private \
     && install -d -o nobody -g nogroup -m 0700 /tmp/sf-nobody-home \
     && install -d -o root -g root -m 0755 /workspace \
     && chmod 0700 /root \
