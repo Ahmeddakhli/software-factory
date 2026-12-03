@@ -348,3 +348,16 @@ def test_backup_key_remains_readable_in_current_user_private_directory(tmp_path)
     # Keep this test deterministic without changing ownership: it proves the
     # key remains readable in an owner-only directory after creation.
     assert len(_load_key(key_path)) == 32
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX hard-link ownership checks")
+def test_backup_rejects_hardlinked_recovery_key(tmp_path):
+    from software_factory.backup import _load_key
+
+    key = tmp_path / "backup-key.bin"
+    create_backup_key(key)
+    second_link = tmp_path / "linked-key.bin"
+    os.link(key, second_link)
+
+    with pytest.raises(BackupError, match="additional hard links"):
+        _load_key(key)
