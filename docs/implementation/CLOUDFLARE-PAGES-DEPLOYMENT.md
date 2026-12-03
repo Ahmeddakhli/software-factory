@@ -6,7 +6,7 @@ The first provider adapter accepts **prebuilt static/SPA output only**. It does 
 
 - Scans the output directory and rejects symlinks, special files, unsafe paths, .env* files, private-key files, missing root index.html, files above 25 MiB, more than 20,000 files, or more than 100 MiB total.
 - Builds a deterministic SHA-256 content manifest. Cloudflare's Direct Upload API uses its provider content hash as the asset key; SHA-256 remains the Factory-side integrity digest.
-- Requests a short-lived project upload JWT, checks which assets are missing, uploads only missing assets in bounded batches, and creates a deployment from the prebuilt manifest.
+- Requests a short-lived project upload JWT, checks which assets are missing, uploads only missing assets in bounded batches, registers the complete hash set for future deduplication, and creates a deployment from the prebuilt manifest.
 - Requires an exact one-time Factory approval before any provider request. The approval binds project, WorkItem, environment, provider project, branch, commit SHA, artifact digest, plan digest, and previous deployment ID.
 - Polls deployment status, performs HTTPS health checks only on the returned pages.dev URL, and can roll back staging/production when a previously successful deployment ID is supplied and the new health check fails.
 - Preview, staging, and production are mapped to three distinct, pre-created Pages projects. Staging uses that project's production deployment environment; Preview uses preview; Production uses production.
