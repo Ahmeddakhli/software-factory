@@ -1,6 +1,6 @@
 # Software Factory — Readiness and End-to-End Acceptance Plan
 
-**Snapshot:** schema v5 readiness model on the deployment-ledger branch (2026-12-03)  
+**Snapshot:** schema v6 readiness model on the deployment-ledger branch (2026-12-03)  
 **Product status:** substantial local-first foundation; not yet an end-to-end autonomous software factory  
 **Execution policy:** no untrusted project code, paid cloud provisioning, production data, or deployment during this acceptance phase.
 
@@ -120,7 +120,7 @@ The command emits a JSON snapshot of the control-plane foundations and the runti
 
 ## Readiness report evidence semantics (schema v4)
 
-The JSON report (schema v5) includes source-specific `gate_assessments`, the persistent deployment ledger/broker subsystem, and `evidence_boundaries`. Each gate reports:
+The JSON report (schema v6) includes source-specific `gate_assessments`, the persistent deployment ledger/broker subsystem, and `evidence_boundaries`. Each gate reports:
 
 - `source`: the exact subsystem field used to derive the gate.
 - `source_status`: the observed value from that subsystem, kept distinct from the derived gate `status`.
@@ -137,7 +137,7 @@ The schema deliberately distinguishes these implementation states:
 - Remote model invocation has adapter contracts, but provider invocation remains disabled pending qualification and policy approval.
 - GitHub Draft PR creation currently has a payload contract only; the credential broker and protected push boundary are not integrated.
 - Merge remains disabled by MVP policy.
-- Static/SPA deployment has a Cloudflare Pages provider adapter, persistent approval-bound broker, append-only run lifecycle, exact Preview → Staging → Production promotion guard, health-check and rollback handling. The deployment gate remains blocked because no isolated build runtime is qualified, no owner provider credentials/projects are configured, and no live operational drill has passed.
+- Static/SPA deployment has a Cloudflare Pages provider adapter, persistent approval-bound broker, append-only run lifecycle, exact Preview → Staging → Production promotion guard, health-check and rollback handling. The deployment gate remains blocked because no isolated build runtime is qualified, no owner-controlled Pages projects/token are configured, and no live operational drill has passed. Deployment approvals now require the passphrase-protected local owner identity and immutable signed decision binding.
 
 `automated_tests` remains `not_inspected_by_this_read_only_command`; CI must be checked separately against the exact commit SHA. `live_operational_proof` remains `not_proven` and `production_readiness` remains `not_established`. The report does not promote implementation or passing unit tests into operational claims.
 
@@ -146,7 +146,7 @@ This is intentionally a conservative evidence vocabulary, not a readiness percen
 
 ### Backup/restore and deployment gates in schema v5
 
-The read-only report includes `backup_restore` and `deployment` gates. Backup remains blocked until the operator records a disposable restore drill, verifies an offline recovery-key copy, and measures RPO/RTO on the intended host. Deployment remains blocked until the isolated build runtime is qualified, the owner configures Cloudflare Pages projects and a least-privilege token, and a disposable promotion/rollback drill passes. The readiness command never reads backup keys, provider credentials, or performs live operations.
+The read-only report includes `backup_restore` and `deployment` gates. Backup remains blocked until the operator records a disposable restore drill, verifies an offline recovery-key copy, and measures RPO/RTO on the intended host. Deployment remains blocked until the isolated build runtime is qualified, the owner configures Cloudflare Pages projects and a least-privilege token, and a disposable promotion/rollback drill passes. The readiness command never reads backup keys, owner private keys, provider credentials, or performs live operations.
 
 
 ## Deployment ledger inspection
