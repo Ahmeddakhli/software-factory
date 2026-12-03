@@ -291,7 +291,7 @@ path = args.get("path")
 workspace = args.get("workspace_root", "/workspace")
 if not isinstance(workspace, str) or not os.path.isabs(workspace) or os.path.islink(workspace):
     raise SystemExit("unsafe workspace root")
-if not isinstance(path, str) or not path or path.startswith("/") or "\\\\" in path or len(path) > 2048:
+if not isinstance(path, str) or not path or path.startswith("/") or "\\" in path or len(path) > 2048:
     raise SystemExit("unsafe workspace path")
 parts = path.split("/")
 if any(part in ("", ".", "..") for part in parts):
