@@ -32,7 +32,7 @@ def test_aca_worker_image_has_nonroot_supervisor_and_capability_scoped_project_d
     assert "util-linux" in dockerfile
     assert "sudo" not in dockerfile.split("apt-get install -y --no-install-recommends", 1)[1].split("&& rm -rf", 1)[0]
     assert "EXPOSE " not in dockerfile
-    assert "test \"$(id -u)\" = \"10001\"" in smoke_test
+    assert '[[ "$(id -u)" == "10001" ]]' in smoke_test
     assert "getcap \"$SUPERVISOR_SETPRIV\" | grep -q 'cap_setuid'" in smoke_test
     assert "getcap \"$SUPERVISOR_SETPRIV\" | grep -q 'cap_setgid'" in smoke_test
     assert "NoNewPrivs:" in smoke_test
