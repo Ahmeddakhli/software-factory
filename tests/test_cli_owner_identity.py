@@ -113,7 +113,7 @@ def test_deployment_approval_cli_refuses_without_owner_identity(tmp_path, monkey
     monkeypatch.delenv("SF_OWNER_ID", raising=False)
     monkeypatch.delenv("SF_OWNER_KEY_FILE", raising=False)
     monkeypatch.delenv("SF_OWNER_TRUST_STORE", raising=False)
-    monkeypatch.setattr(cli.sys, "stdin", TTYInput(approval_id + "\\n"))
+    monkeypatch.setattr(cli.sys, "stdin", TTYInput(approval_id + "\n"))
 
     assert cli.main([
         "--db", str(database),
