@@ -594,7 +594,7 @@ def test_schema_v12_preserves_existing_operation_approvals(tmp_path, monkeypatch
         assert tuple(row) == ("worker.execute", "a" * 64, "Pending")
         assert migrated.execute(
             "SELECT MAX(version) FROM schema_migrations"
-        ).fetchone()[0] == 17
+        ).fetchone()[0] == SCHEMA_VERSION
         assert migrated.execute(
             "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sdd_revision_evidence_bindings'"
         ).fetchone() is not None
