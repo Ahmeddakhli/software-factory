@@ -57,8 +57,8 @@ class FakeSandbox:
 
     def exec(self, command):
         self.commands.append(command)
-        if command == "id -u; id -u nobody; id -g nobody; command -v su; command -v prlimit; command -v timeout; command -v pkill; command -v setpriv":
-            return SimpleNamespace(exit_code=0, stdout="0\n65534\n65534\n/usr/bin/su\n/usr/bin/prlimit\n/usr/bin/timeout\n/usr/bin/pkill\n/usr/bin/setpriv\n", stderr="")
+        if command == "id -u; id -u nobody; id -g nobody; command -v prlimit; command -v timeout; command -v pkill; command -v setpriv":
+            return SimpleNamespace(exit_code=0, stdout="0\n65534\n65534\n/usr/bin/prlimit\n/usr/bin/timeout\n/usr/bin/pkill\n/usr/bin/setpriv\n", stderr="")
         if "SF_ARGV_RUNNER_V1" in command:
             return SimpleNamespace(
                 exit_code=0,
@@ -204,7 +204,9 @@ def test_sdk_client_executes_only_inside_sandbox_with_bounded_timeout():
     assert sandbox.commands[0] == "id -u; id -u nobody; id -g nobody; command -v su; command -v prlimit; command -v timeout; command -v pkill; command -v setpriv"
     assert "SF_ARGV_RUNNER_V1" in sandbox.commands[1]
     assert "prlimit --cpu=30:30" in sandbox.commands[1]
-    assert "setpriv --no-new-privs --inh-caps=-all --ambient-caps=-all --" in sandbox.commands[1]
+    assert "setpriv --reuid=65534 --regid=65534 --clear-groups --no-new-privs --" in sandbox.commands[1]
+    assert "env -i HOME=/tmp/sf-nobody-home USER=nobody LOGNAME=nobody" in sandbox.commands[1]
+    assert "su -s /bin/bash nobody" not in sandbox.commands[1]
     with pytest.raises(ValueError, match="immutable sandbox limit"):
         client.execute(sandbox.sandbox_id, "echo unsafe", timeout_seconds=121)
 
