@@ -16,6 +16,7 @@ def create_approved_dispatch_attempt(
     artifact_store: Any | None = None,
     lease_seconds: int | None = None,
     output_limit: int = 1048576,
+    work_item_version: int = 4,
     worker_id: str = "implementer-01",
     allowed_argv: list[list[str]] | None = None,
 ) -> dict[str, Any]:
@@ -59,7 +60,7 @@ def create_approved_dispatch_attempt(
         "attempt_id": attempt_id,
         "project_id": project_id,
         "work_item_id": item["work_item_id"],
-        "work_item_version": item.get("version", 4),
+        "work_item_version": work_item_version,
         "worker_id": worker_id,
         "role": "implementer",
         "task_digest": task_digest,
