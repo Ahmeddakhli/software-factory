@@ -65,7 +65,7 @@ Build from the repository root so the Dockerfile can install the exact Factory s
 
     docker build -f deploy/aca-sandbox/worker/Dockerfile -t YOUR_ACR.azurecr.io/software-factory-worker:VERSION .
 
-The image includes Python 3.12, PHP CLI/extensions, Composer, Node.js/npm, Git, and the Factory runtime package. It creates a dedicated \`sfproject\` user (UID/GID 10001), keeps the SDK/control helpers under root, removes all setuid/setgid bits, installs no sudo, and verifies \`setpriv\` can launch the project user without capabilities or privilege escalation.
+The image starts from the official Docker Hub Python 3.12 Bookworm slim multi-platform index pinned to `sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64` ([official image metadata](https://hub.docker.com/layers/library/python/3.12-slim-bookworm/)). It includes Python 3.12, PHP CLI/extensions, Composer, Node.js/npm, Git, and the Factory runtime package. It creates a dedicated \`sfproject\` user (UID/GID 10001), keeps the SDK/control helpers under root, removes all setuid/setgid bits, installs no sudo, and verifies \`setpriv\` can launch the project user without capabilities or privilege escalation.
 
 The adapter checks that it is running as root, verifies the dedicated project account and its private home, and launches every project command as UID/GID 10001 with \`no_new_privs\`, empty capability sets, a clean environment, and a bounded timeout. Workspace ownership is transferred to that account after safe extraction. Trusted helper artifacts are created under the root user's private home, not in a shared world-writable temporary directory.
 
