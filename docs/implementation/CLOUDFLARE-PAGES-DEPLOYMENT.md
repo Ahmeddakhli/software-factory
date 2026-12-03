@@ -51,11 +51,18 @@ Configure these environment variables in the trusted operator shell (never in pr
 - SF_PAGES_STAGING_PROJECT
 - SF_PAGES_PRODUCTION_PROJECT
 
+Initialize the local owner identity once. Keep the passphrase private and store an offline recovery copy of the encrypted key file:
+
+    sf owner-identity init --owner-id YOUR_OWNER_ID
+    export SF_OWNER_ID=YOUR_OWNER_ID
+    export SF_OWNER_KEY_FILE="$HOME/.config/software-factory/owner-key.enc"
+    export SF_OWNER_TRUST_STORE="$HOME/.config/software-factory/owner-trust.json"
+
 Generate a deterministic plan without network access:
 
     sf deployment plan --artifact-dir dist --environment preview --branch feature/demo --commit-sha SOURCE_SHA --project-id FACTORY_PROJECT_ID --work-item-id WORK_ITEM_UUID
 
-Request approval using the exact action, subject digest, and scope returned by the plan. Then deploy:
+Request approval using the exact action, subject digest, and scope returned by the plan. Approving a deployment requires `sf approval approve` in an interactive terminal, plus the owner-key passphrase; the CLI signs the exact decision, digest, scope, and approval version and persists an immutable binding. Then deploy:
 
     sf deployment deploy --artifact-dir dist --environment preview --branch feature/demo --commit-sha SOURCE_SHA --project-id FACTORY_PROJECT_ID --work-item-id WORK_ITEM_UUID --approval-id APPROVAL_UUID
 
