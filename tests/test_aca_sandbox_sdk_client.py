@@ -185,12 +185,12 @@ def test_sdk_client_transfers_only_verified_workspace_files_without_execution(tm
     assert result.file_count == descriptor["file_count"]
     assert sandbox.files["/workspace/app.php"] == b"<?php echo 'not executed';"
     assert sandbox.files["/workspace/build.sh"] == b"#!/bin/sh\necho build\n"
-    assert sandbox.commands == [
-        "id -u; id -u nobody; id -g nobody; command -v su; command -v prlimit; command -v timeout; command -v pkill",
-        "mkdir -p -- /workspace",
-        "mkdir -p -- /tmp/sf-nobody-home && chown 65534:65534 /tmp/sf-nobody-home && chown -R 65534:65534 /workspace",
-        "chmod 0755 -- /workspace/build.sh",
-    ]
+    assert sandbox.commands[0] == "id -u; id -u nobody; id -g nobody; command -v su; command -v prlimit; command -v timeout; command -v pkill"
+    assert "/run/sf-private" in sandbox.commands[1]
+    assert sandbox.commands[2] == "mkdir -p -- /workspace"
+    assert sandbox.commands[3] == "mkdir -p -- / /workspace /workspace/__software_factory__"
+    assert sandbox.commands[4] == "mkdir -p -- /tmp/sf-nobody-home && chown 65534:65534 /tmp/sf-nobody-home && chown -R 65534:65534 /workspace"
+    assert sandbox.commands[5] == "chmod 0755 -- /workspace/build.sh"
 
 
 def test_sdk_client_executes_only_inside_sandbox_with_bounded_timeout():
