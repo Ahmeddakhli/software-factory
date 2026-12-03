@@ -55,12 +55,18 @@ again by the revision/approval persistence services using the same expected
 audience and session digest.
 
 This prevents a valid assertion bound to one session or audience from being
-accepted through this boundary in a different session or application. It is
-not yet a distributed one-time assertion registry: `assertion_id` is signed
-and validated, but replay of the same assertion within the same bound session
-is not globally consumed across processes. The host identity authority remains
-responsible for short lifetimes and issuance discipline until a persistent
-replay-consumption mechanism is implemented.
+accepted through this boundary in a different session or application. The
+Factory also persists every consumed schema-v2 `assertion_id` in the
+append-only `principal_assertion_consumptions` ledger. The unique primary key
+rejects reuse across processes sharing the same Factory SQLite database. The
+consumption row is committed in the same SQLite transaction as the protected
+revision registration or approval decision, so a failed operation rolls the
+consumption back and a successful operation cannot be replayed.
+
+This is a database-scoped replay guarantee, not a cross-replica distributed
+consensus service. Deployments using independent database copies must not treat
+those copies as one global replay domain; their identity authority must still
+prevent assertion reuse across those domains and issue short-lived assertions.
 
 ## Trust requirements
 
