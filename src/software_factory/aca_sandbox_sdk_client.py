@@ -105,6 +105,18 @@ def _state(sandbox: Any) -> str:
     return _enum_text(raw)
 
 
+def _sandbox_identifier(sandbox: Any) -> str | None:
+    value = _get(sandbox, "sandbox_id", default=_get(sandbox, "id"))
+    return value if isinstance(value, str) and value else None
+
+
+def _run_root_command(sandbox: Any, command: str, *, purpose: str) -> None:
+    result = sandbox.exec(command)
+    exit_code = _get(result, "exit_code", default=_get(result, "returncode", default=None))
+    if type(exit_code) is not int or exit_code != 0:
+        raise AcaSandboxError(f"trusted sandbox setup command failed: {purpose}")
+
+
 def _manifest_script() -> str:
     """Return a fixed sandbox-side collector; it never executes project files."""
     return r'''
@@ -336,7 +348,7 @@ class AcaSandboxSdkClient:
             ports=[],
             auto_suspend_seconds=None,
         ).result(timeout=300)
-        sandbox_id = _get(sandbox, "id")
+        sandbox_id = _sandbox_identifier(sandbox)
         if not isinstance(sandbox_id, str) or not sandbox_id:
             try:
                 sandbox.delete()
@@ -350,7 +362,7 @@ class AcaSandboxSdkClient:
             try:
                 sandbox.delete()
                 remaining = list(self.group_client.list_sandboxes())
-                if any(_get(item, "id") == sandbox_id for item in remaining):
+                if any(_sandbox_identifier(item) == sandbox_id for item in remaining):
                     raise AcaSandboxCleanupError("sandbox remains after egress setup failure")
                 self._sandboxes.pop(sandbox_id, None)
             except AcaSandboxCleanupError:
@@ -365,7 +377,7 @@ class AcaSandboxSdkClient:
         state = _state(sandbox)
         if not state:
             for candidate in self.group_client.list_sandboxes():
-                if _get(candidate, "id") == sandbox_id:
+                if _sandbox_identifier(candidate) == sandbox_id:
                     state = _state(candidate)
                     break
         return state
@@ -394,14 +406,12 @@ class AcaSandboxSdkClient:
             )
             if result.file_count != descriptor["file_count"]:
                 raise AcaSandboxError("workspace extraction file count differs from the dispatch descriptor")
-            mkdir = getattr(sandbox, "mkdir", None)
             write_file = getattr(sandbox, "write_file", None)
-            if not callable(mkdir) or not callable(write_file):
-                raise AcaSandboxError("ACA SDK must expose mkdir and write_file for workspace transfer")
+            if not callable(write_file):
+                raise AcaSandboxError("ACA SDK must expose write_file for workspace transfer")
             self._assert_unprivileged_execution_available(sandbox)
-            mkdir("/workspace")
-            directories: set[str] = set()
-            files: list[tuple[str, Path]] = []
+            directories: set[str] = {"/workspace"}
+            files: list[tuple[str, Path, int]] = []
             for item in sorted(extracted.rglob("*")):
                 if item.is_symlink():
                     raise AcaSandboxError("verified workspace unexpectedly contains a symlink")
@@ -415,19 +425,32 @@ class AcaSandboxSdkClient:
                 for parent in remote.parents:
                     if parent.as_posix() != "/workspace":
                         directories.add(parent.as_posix())
-                files.append((remote.as_posix(), item))
-            for directory in sorted(directories, key=lambda value: (value.count("/"), value)):
-                mkdir(directory)
-            for remote_path, local_path in files:
+                files.append((remote.as_posix(), item, item.stat().st_mode & 0o111))
+            ordered_directories = sorted(directories, key=lambda value: (value.count("/"), value))
+            for offset in range(0, len(ordered_directories), 100):
+                batch = ordered_directories[offset:offset + 100]
+                _run_root_command(
+                    sandbox,
+                    "mkdir -p -- " + " ".join(shlex.quote(value) for value in batch),
+                    purpose="create workspace directories",
+                )
+            for remote_path, local_path, _executable in files:
                 write_file(remote_path, local_path.read_bytes())
-            ownership = sandbox.exec(
+            _run_root_command(
+                sandbox,
                 "mkdir -p -- /tmp/sf-nobody-home && "
                 "chown 65534:65534 /tmp/sf-nobody-home && "
-                "chown -R 65534:65534 /workspace"
+                "chown -R 65534:65534 /workspace",
+                purpose="assign workspace to the unprivileged worker",
             )
-            ownership_code = _get(ownership, "exit_code", default=_get(ownership, "returncode", default=None))
-            if type(ownership_code) is not int or ownership_code != 0:
-                raise AcaSandboxError("could not transfer workspace ownership to the unprivileged worker identity")
+            executable_paths = [path for path, _local, mode in files if mode]
+            for offset in range(0, len(executable_paths), 100):
+                batch = executable_paths[offset:offset + 100]
+                _run_root_command(
+                    sandbox,
+                    "chmod 0755 -- " + " ".join(shlex.quote(value) for value in batch),
+                    purpose="preserve executable workspace file modes",
+                )
         return WorkspaceTransferResult(
             archive_digest=digest,
             manifest_digest=result.manifest_digest,
@@ -539,7 +562,7 @@ class AcaSandboxSdkClient:
         sandbox = self._sandbox(sandbox_id)
         sandbox.delete()
         remaining = list(self.group_client.list_sandboxes())
-        absent = not any(_get(item, "id") == sandbox_id for item in remaining)
+        absent = not any(_sandbox_identifier(item) == sandbox_id for item in remaining)
         if absent:
             self._sandboxes.pop(sandbox_id, None)
         return absent
