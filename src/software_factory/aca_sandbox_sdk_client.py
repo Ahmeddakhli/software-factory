@@ -453,17 +453,17 @@ class AcaSandboxSdkClient:
     @staticmethod
     def _assert_unprivileged_execution_available(sandbox: Any) -> None:
         result = sandbox.exec(
-            "id -u; id -u nobody; id -g nobody; command -v su; command -v prlimit; command -v timeout"
+            "id -u; id -u nobody; id -g nobody; command -v su; command -v prlimit; command -v timeout; command -v pkill"
         )
         stdout = _get(result, "stdout", default="")
         exit_code = _get(result, "exit_code", default=_get(result, "returncode", default=None))
         lines = stdout.splitlines() if isinstance(stdout, str) else []
         if (
-            type(exit_code) is not int or exit_code != 0 or len(lines) < 6
+            type(exit_code) is not int or exit_code != 0 or len(lines) < 7
             or lines[0].strip() != "0"
             or lines[1].strip() != "65534"
             or lines[2].strip() != "65534"
-            or any(not lines[index].strip().startswith("/") for index in (3, 4, 5))
+            or any(not lines[index].strip().startswith("/") for index in (3, 4, 5, 6))
         ):
             raise AcaSandboxError("sandbox must provide a root supervisor and a verified unprivileged nobody account")
 
@@ -645,6 +645,11 @@ class AcaSandboxSdkClient:
             f"{worker_command}"
         )
         result = sandbox.exec(wrapped)
+        _run_root_command(
+            sandbox,
+            "pkill -TERM -u nobody || true; sleep 0.2; pkill -KILL -u nobody || true",
+            purpose="terminate any leftover unprivileged project processes",
+        )
         stdout = _get(result, "stdout", default="")
         stderr = _get(result, "stderr", default="")
         exit_code = _get(result, "exit_code", default=_get(result, "returncode", default=None))
