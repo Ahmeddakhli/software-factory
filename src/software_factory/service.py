@@ -858,7 +858,13 @@ def list_approvals(
                    CASE WHEN rb.identity_kind = 'externally_attested'
                                   AND author.subject_id IS NOT NULL
                                   AND rb.subject_id != author.subject_id
-                        THEN 1 ELSE 0 END AS trusted_review
+                        THEN 1 ELSE 0 END AS trusted_review,
+                   CASE WHEN ap.assertion_id IS NOT NULL
+                        THEN 'local_owner_attested' ELSE NULL END AS approver_identity_kind,
+                   ap.subject_id AS approver_subject_id,
+                   ap.signer_id AS approver_signer_id,
+                   ap.assertion_id AS approver_assertion_id,
+                   ap.decision_status AS approver_decision_status
             FROM approvals a
             LEFT JOIN sdd_revision_approval_bindings b ON b.approval_id = a.approval_id
             LEFT JOIN sdd_revision_approval_reviewer_bindings rb
@@ -869,6 +875,13 @@ def list_approvals(
                  WHERE history.approval_id = a.approval_id
              )
             LEFT JOIN sdd_revision_principal_bindings author ON author.revision_id = b.revision_id
+            LEFT JOIN approval_principal_bindings ap
+              ON ap.approval_id = a.approval_id
+             AND ap.decision_version = (
+                 SELECT MAX(history.decision_version)
+                 FROM approval_principal_bindings history
+                 WHERE history.approval_id = a.approval_id
+             )
             WHERE a.work_item_id = ?
             ORDER BY a.created_at, a.approval_id
             """,
