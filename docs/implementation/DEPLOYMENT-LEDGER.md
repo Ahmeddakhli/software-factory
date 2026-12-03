@@ -43,7 +43,7 @@ Every transition updates the run with an optimistic version check and appends a 
 The schema, atomic approval consumption, state transitions, audit events, promotion-order checks, and Cloudflare Pages deployment broker are implemented. The broker consumes exact approvals through DeploymentRunAuthorizer, persists the run before provider calls, verifies provider status and HTTPS health, and records rollback/recovery outcomes. The ledger and broker still do not qualify the build runtime or prove a live provider rollback drill.
 
 Live deployment remains disabled until:
-1. the provider adapter is merged and connected through DeploymentRunAuthorizer;
+1. a trusted owner identity provider is configured and its signed, session-bound assertion is required for deployment approval consumption;
 2. the isolated build runtime is qualified;
 3. owner-configured Preview, Staging, and Production Pages projects and a least-privilege token are available;
 4. a disposable Preview → Staging → Production run with a forced health-check failure and verified rollback passes;
