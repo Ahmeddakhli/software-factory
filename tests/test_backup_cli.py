@@ -178,9 +178,13 @@ def test_backup_cli_verify_uses_recovery_key_and_removes_temporary_restore(tmp_p
     assert result["offline_media_attested"] is False
     assert result["offline_recovery_key_verified"] is False
     assert ArtifactStore(artifact_root).get_bytes(artifact["digest"]) == payload
-    assert sqlite3.connect(database).execute(
-        "SELECT name FROM projects WHERE project_id = 'backup-verify-project'"
-    ).fetchone() == ("Backup verification fixture",)
+    connection = sqlite3.connect(database)
+    try:
+        assert connection.execute(
+            "SELECT name FROM projects WHERE project_id = 'backup-verify-project'"
+        ).fetchone() == ("Backup verification fixture",)
+    finally:
+        connection.close()
 
 
 def test_backup_cli_verify_rejects_wrong_recovery_key(tmp_path, capsys):
