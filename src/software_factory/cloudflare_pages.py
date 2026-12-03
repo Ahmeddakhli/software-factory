@@ -184,27 +184,6 @@ def _scan_static_output(directory: str | Path) -> list[StaticAsset]:
     return assets
 
 
-class DatabaseApprovalAuthorizer:
-    """Consume an exact Factory approval immediately before provider side effects."""
-
-    def __init__(self, database_path: str | Path):
-        self.database_path = Path(database_path)
-
-    def consume(
-        self, *, approval_id: str, action: str, subject_digest: str,
-        scope: dict[str, str],
-    ) -> dict[str, Any]:
-        from software_factory.service import consume_approval
-
-        return consume_approval(
-            self.database_path,
-            approval_id=approval_id,
-            action=action,
-            subject_digest=subject_digest,
-            scope=scope,
-        )
-
-
 class CloudflarePagesClient:
     def __init__(
         self,
