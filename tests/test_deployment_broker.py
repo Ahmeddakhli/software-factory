@@ -13,7 +13,7 @@ from software_factory.cloudflare_pages import (
     CloudflarePagesError,
 )
 from software_factory.deployment_broker import CloudflarePagesDeploymentBroker
-from software_factory.deployment_store import get_deployment_run, list_deployment_runs
+from software_factory.deployment_store import DeploymentLedgerError, get_deployment_run, list_deployment_runs
 from software_factory.owner_approval_identity import create_owner_identity, sign_approval_decision
 
 
@@ -523,7 +523,7 @@ def test_broker_blocks_when_deployment_approval_has_no_owner_attestation(tmp_pat
             expected_version=0,
         )
 
-    with pytest.raises(Exception, match="local owner attestation"):
+    with pytest.raises(DeploymentLedgerError, match="local owner attestation"):
         broker.deploy_static(
             output,
             environment="preview",
