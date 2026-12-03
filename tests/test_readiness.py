@@ -9,7 +9,7 @@ from software_factory.readiness import readiness_status
 def test_readiness_report_is_read_only_and_fails_closed():
     report = readiness_status()
 
-    assert report["report_schema_version"] == 5
+    assert report["report_schema_version"] == 6
     assert report["read_only"] is True
     assert report["side_effects_performed"] is False
     assert report["project_code_executed"] is False
