@@ -774,7 +774,7 @@ finally:
                 if not item.is_file():
                     raise AcaSandboxError("verified workspace contains a non-regular entry")
                 for parent in remote.parents:
-                    if parent.as_posix() != "/workspace":
+                    if parent.as_posix() not in ("/", "/workspace"):
                         directories.add(parent.as_posix())
                 files.append((remote.as_posix(), item, item.stat().st_mode & 0o111))
             ordered_directories = sorted(directories, key=lambda value: (value.count("/"), value))
