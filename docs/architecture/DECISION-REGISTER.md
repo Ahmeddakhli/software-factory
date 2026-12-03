@@ -90,26 +90,26 @@ This register consolidates decisions accepted by the Factory owner during archit
 | O-005 | UUIDv7 implementation vs UUIDv4 | Supported Python compatibility and library maintenance |
 | O-006 | Exact WorkItem/Attempt/Approval transition guards | State transition table and tests |
 | O-007 | Backup encryption and key management | Restore drill and threat analysis |
-| O-008 | Hosting provider | Current price/limits/fit review per application profile |
+| O-008 | Hosting provider | Cloudflare Pages selected for prebuilt Static/SPA Direct Upload; other profiles still require provider and price/limits review |
 | O-009 | GitHub App permissions and webhook allowlist | Least-privilege manifest and integration tests |
 | O-010 | Default resource limits | Measurement on target host and safe stress tests |
 
 ## O-007 evidence checklist — backup, restore, and rollback
 
-This checklist clarifies the evidence required to close O-007. It does **not** select a key-management provider, encryption algorithm, storage backend, or retention policy. Backup/restore implementation remains blocked until those choices are explicitly approved and tested.
+ADR-0009 selects AES-256-GCM for authenticated local full-instance backups, a separate owner-managed 256-bit random key file, SQLite online snapshots, and fresh-directory-only restore. The implementation and automated negative/round-trip tests are present. O-007 remains open until the host-specific recovery drill, offline key-copy verification, RPO/RTO measurement, and retention/deletion policy are evidenced.
 
-Before implementation, the design and threat analysis must answer:
+The following operational and lifecycle questions remain:
 
 1. **Confidentiality and integrity:** authenticated encryption for backup payloads; unique nonce requirements; authenticated metadata; tamper detection; manifest and per-artifact hashes; safe handling of partial or corrupted archives.
-2. **Key hierarchy and custody:** separation of data-encryption keys from key-encryption keys; where root keys live; who/what can unwrap them; least-privilege access; no keys in SQLite, backup archives, logs, source control, or worker environments.
+2. **Key custody:** owner-only key-file permissions, a separately stored offline recovery copy, rotation/replacement procedure, break-glass ownership, and audit. The current local MVP does not use a KMS/HSM or a separate KEK hierarchy; do not imply one exists.
 3. **Rotation and recovery:** key version identifiers in manifests; rewrapping strategy; rotation without rewriting every archive where supported; recovery procedure if a key is unavailable or revoked; tested break-glass ownership and audit.
-4. **Tenant and project isolation:** project-scoped backup selection, authorization before restore, no cross-project artifact substitution, and explicit handling of shared Factory metadata.
+4. **Scope and isolation:** the current format is full-instance only, not project-scoped. The authenticated manifest binds all included database/artifact paths and digests; project-scoped backup selection and restore remain out of scope.
 5. **Restore safety:** restore into a fresh isolated destination first; verify authenticity, schema compatibility, hashes, and required dependencies before activation; never overwrite the active database or workspace as the first restore step.
 6. **Rollback boundaries:** application/workspace rollback and database recovery are separate operations. Define consistency points and compatibility checks; do not imply that reverting code automatically reverses external side effects or database migrations.
 7. **Retention and deletion:** approved retention classes, expiration, secure deletion expectations, and audit records that do not expose secrets or sensitive payloads.
 8. **Operational proof:** disposable-data backup/restore drill, corrupted-ciphertext rejection, wrong-key rejection, missing-key recovery behavior, interrupted-restore behavior, cross-project isolation tests, and documented recovery-time/recovery-point measurements.
 
-Required acceptance evidence: reviewed threat model, approved key-custody decision, deterministic backup manifest contract, negative integrity/authentication tests, and a successful restore drill into a fresh destination. Until all evidence exists, readiness must continue to report backup/restore and production recovery as unproven.
+Required remaining acceptance evidence: successful host-specific restore drill into a fresh destination, offline recovery-key verification, measured RPO/RTO, and approved retention/deletion policy. Automated tests do not substitute for the operator drill. Until all evidence exists, readiness must continue to report backup/restore and production recovery as unproven.
 
 ## Change control
 
