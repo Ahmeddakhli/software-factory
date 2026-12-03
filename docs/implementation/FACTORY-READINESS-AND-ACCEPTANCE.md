@@ -144,9 +144,9 @@ The schema deliberately distinguishes these implementation states:
 This is intentionally a conservative evidence vocabulary, not a readiness percentage or a mechanism for enabling gates.
 
 
-### Backup/restore and deployment gates in schema v5
+### Backup/restore and deployment gates in schema v6
 
-The read-only report includes `backup_restore` and `deployment` gates. Backup remains blocked until the operator records a disposable restore drill, verifies an offline recovery-key copy, and measures RPO/RTO on the intended host. Deployment remains blocked until the isolated build runtime is qualified, the owner configures Cloudflare Pages projects and a least-privilege token, and a disposable promotion/rollback drill passes. The readiness command never reads backup keys, owner private keys, provider credentials, or performs live operations.
+The read-only report includes `backup_restore` and `deployment` gates. Backup remains blocked until the operator records a disposable restore drill, verifies an offline recovery-key copy, and measures RPO/RTO on the intended host. Deployment remains blocked until the isolated build runtime is qualified, the owner initializes the passphrase-protected local approval identity, configures Cloudflare Pages projects and a least-privilege token, and a disposable promotion/rollback drill passes. The readiness command never reads backup keys, owner private keys, provider credentials, or performs live operations.
 
 
 ## Deployment ledger inspection
