@@ -600,17 +600,17 @@ class AcaSandboxSdkClient:
     @staticmethod
     def _assert_unprivileged_execution_available(sandbox: Any) -> None:
         result = sandbox.exec(
-            "id -u; id -u nobody; id -g nobody; command -v su; command -v prlimit; command -v timeout; command -v pkill; command -v setpriv"
+            "id -u; id -u nobody; id -g nobody; command -v prlimit; command -v timeout; command -v pkill; command -v setpriv"
         )
         stdout = _get(result, "stdout", default="")
         exit_code = _get(result, "exit_code", default=_get(result, "returncode", default=None))
         lines = stdout.splitlines() if isinstance(stdout, str) else []
         if (
-            type(exit_code) is not int or exit_code != 0 or len(lines) < 8
+            type(exit_code) is not int or exit_code != 0 or len(lines) < 7
             or lines[0].strip() != "0"
             or lines[1].strip() != "65534"
             or lines[2].strip() != "65534"
-            or any(not lines[index].strip().startswith("/") for index in (3, 4, 5, 6, 7))
+            or any(not lines[index].strip().startswith("/") for index in (3, 4, 5, 6))
         ):
             raise AcaSandboxError("sandbox must provide a root supervisor and a verified unprivileged nobody account")
 
@@ -862,11 +862,12 @@ finally:
             + shlex.quote(payload)
             + " SF_ARGV_RUNNER_V1"
         )
-        unprivileged_launcher = (
-            "setpriv --no-new-privs --inh-caps=-all --ambient-caps=-all -- "
+        worker_command = (
+            "setpriv --reuid=65534 --regid=65534 --clear-groups --no-new-privs -- "
+            "env -i HOME=/tmp/sf-nobody-home USER=nobody LOGNAME=nobody "
+            "PATH=/usr/local/bin:/usr/bin:/bin "
             + launcher
         )
-        worker_command = f"su -s /bin/bash nobody -c {shlex.quote(unprivileged_launcher)}"
         worker_command = f"prlimit --cpu={cpu_seconds}:{cpu_seconds} -- {worker_command}"
         wrapped = f"timeout --signal=TERM --kill-after=5s {timeout_seconds + 5}s {worker_command}"
         result = sandbox.exec(wrapped)
