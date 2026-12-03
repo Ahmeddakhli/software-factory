@@ -43,6 +43,13 @@ class HttpResponse:
     body: bytes
 
 
+class DeploymentAuthorizer(Protocol):
+    def consume(
+        self, *, approval_id: str, action: str, subject_digest: str,
+        scope: dict[str, str],
+    ) -> dict[str, Any]: ...
+
+
 class HttpTransport(Protocol):
     def request(
         self,
@@ -174,9 +181,16 @@ def _scan_static_output(directory: str | Path) -> list[StaticAsset]:
 
 
 class CloudflarePagesClient:
-    def __init__(self, config: PagesConfig, *, transport: HttpTransport | None = None):
+    def __init__(
+        self,
+        config: PagesConfig,
+        *,
+        transport: HttpTransport | None = None,
+        authorizer: DeploymentAuthorizer | None = None,
+    ):
         self.config = config
         self.transport = transport or UrllibTransport()
+        self.authorizer = authorizer
 
     def _api(
         self,
@@ -227,8 +241,11 @@ class CloudflarePagesClient:
         environment: str,
         branch: str,
         commit_sha: str,
+        approval_id: str,
+        factory_project_id: str,
+        work_item_id: str,
     ) -> dict[str, Any]:
-        """Upload prebuilt assets and create a Pages deployment; never run a build."""
+        """Upload prebuilt assets after consuming exact-scope approval; never run a build."""
         if environment not in {"preview", "staging", "production"}:
             raise CloudflarePagesError("environment must be preview, staging, or production")
         if not isinstance(branch, str) or not _BRANCH.fullmatch(branch) or ".." in branch.split("/"):
@@ -238,6 +255,54 @@ class CloudflarePagesClient:
         project = self.config.project_names[environment]
         provider_environment = "preview" if environment == "preview" else "production"
         assets = _scan_static_output(output_directory)
+        content_manifest = {asset.path: asset.sha256 for asset in assets}
+        content_manifest_digest = hashlib.sha256(
+            json.dumps(content_manifest, sort_keys=True, separators=(",", ":")).encode()
+        ).hexdigest()
+        plan = {
+            "provider_id": "cloudflare_pages",
+            "environment": environment,
+            "target_id": project,
+            "branch": branch,
+            "commit_sha": commit_sha,
+            "artifact_digest": content_manifest_digest,
+            "profile": "static_spa",
+        }
+        plan_digest = hashlib.sha256(
+            json.dumps(plan, sort_keys=True, separators=(",", ":")).encode()
+        ).hexdigest()
+        if self.authorizer is None:
+            raise CloudflarePagesError("deployment is disabled without an approval authorizer")
+        if not isinstance(approval_id, str) or not re.fullmatch(
+            r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", approval_id
+        ):
+            raise CloudflarePagesError("approval_id must be a UUID")
+        if not isinstance(factory_project_id, str) or not factory_project_id.strip():
+            raise CloudflarePagesError("Factory project_id is required for deployment approval")
+        if not isinstance(work_item_id, str) or not work_item_id.strip():
+            raise CloudflarePagesError("WorkItem ID is required for deployment approval")
+        approval_scope = {
+            "project_id": factory_project_id,
+            "work_item_id": work_item_id,
+            "provider_id": "cloudflare_pages",
+            "target_id": project,
+            "environment": environment,
+            "branch": branch,
+            "commit_sha": commit_sha,
+            "artifact_digest": content_manifest_digest,
+            "plan_digest": plan_digest,
+        }
+        try:
+            authorization = self.authorizer.consume(
+                approval_id=approval_id,
+                action=f"deploy.{environment}",
+                subject_digest=plan_digest,
+                scope=approval_scope,
+            )
+        except Exception as error:
+            raise CloudflarePagesError("exact deployment approval could not be consumed") from error
+        if not isinstance(authorization, dict) or authorization.get("consumed") is not True:
+            raise CloudflarePagesError("deployment approval was not consumed")
         upload_token = self.get_upload_token(project)
 
         hashes = sorted({asset.provider_hash for asset in assets})
@@ -309,12 +374,8 @@ class CloudflarePagesClient:
             "manifest_sha256": hashlib.sha256(
                 json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode()
             ).hexdigest(),
-            "content_manifest_sha256": hashlib.sha256(
-                json.dumps(
-                    {asset.path: asset.sha256 for asset in assets},
-                    sort_keys=True, separators=(",", ":"),
-                ).encode()
-            ).hexdigest(),
+            "content_manifest_sha256": content_manifest_digest,
+            "plan_digest": plan_digest,
             "provider_stage": result.get("latest_stage", {}),
             "build_executed_by_provider": False,
         }
