@@ -74,8 +74,8 @@ class FakeClient:
             source_revision=descriptor["source_revision"],
         )
 
-    def execute(self, sandbox_id, command, *, timeout_seconds):
-        self.calls.append(("execute", sandbox_id, command, timeout_seconds))
+    def execute_argv(self, sandbox_id, argv, *, timeout_seconds, cpu_seconds, max_output_bytes):
+        self.calls.append(("execute_argv", sandbox_id, argv, timeout_seconds, cpu_seconds, max_output_bytes))
         return ExecutionResult(0, "probe-ok", "")
 
     def collect_build_output(self, sandbox_id, output_directory, *, source_repository, source_revision):
