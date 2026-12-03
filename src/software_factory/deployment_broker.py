@@ -90,11 +90,6 @@ class CloudflarePagesDeploymentBroker:
             raise CloudflarePagesError(
                 "deployment blocked: the current sandbox environment is not qualified"
             )
-        if not self.approval_identity_check():
-            raise CloudflarePagesError(
-                "deployment blocked: trusted owner approval identity provider is not configured"
-            )
-
         previous = None
         if previous_deployment_id is not None:
             if environment == "preview":
@@ -131,6 +126,13 @@ class CloudflarePagesDeploymentBroker:
                 previous_deployment_id=previous_deployment_id,
             )
         except Exception as error:
+            if (
+                isinstance(error, DeploymentLedgerError)
+                and str(error).startswith(
+                    "deployment blocked: trusted owner approval identity provider is not configured"
+                )
+            ):
+                raise CloudflarePagesError(str(error)) from error
             run = get_deployment_run_by_approval(
                 self.database_path, approval_id=approval_id
             )
