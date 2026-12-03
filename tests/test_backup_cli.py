@@ -65,3 +65,70 @@ def test_backup_cli_keygen_create_and_restore_round_trip(tmp_path, capsys):
 
     restored_store = ArtifactStore(restore_dir / "artifacts")
     assert restored_store.get_bytes(artifact["digest"]) == b"backup CLI artifact"
+
+
+def test_backup_cli_drill_verifies_real_local_round_trip_without_overwriting_factory(tmp_path, capsys):
+    database = tmp_path / "factory.sqlite3"
+    service.initialize(database)
+    service.register_project(
+        database,
+        project_id="backup-drill-project",
+        name="Backup drill fixture",
+        repository="owner/backup-drill-fixture",
+    )
+    artifact_root = tmp_path / "artifacts"
+    artifact = ArtifactStore(artifact_root).put_bytes(b"backup drill artifact")
+    key_file = tmp_path / "offline-key.bin"
+
+    assert main(["backup", "keygen", "--key-file", str(key_file)]) == 0
+    capsys.readouterr()
+
+    assert main([
+        "--db", str(database),
+        "backup", "drill",
+        "--artifact-store", str(artifact_root),
+        "--key-file", str(key_file),
+    ]) == 0
+
+    result = json.loads(capsys.readouterr().out)
+    assert result["drill_passed"] is True
+    assert result["restore_verified"] is True
+    assert result["active_factory_overwritten"] is False
+    assert result["database_digest_match"] is True
+    assert result["artifact_count"] == 1
+    assert result["artifact_bytes_verified"] == len(b"backup drill artifact")
+    assert result["temporary_backup_and_restore_removed"] is True
+    assert result["rpo_measured"] is False
+    assert result["offline_recovery_key_verified"] is False
+    assert ArtifactStore(artifact_root).get_bytes(artifact["digest"]) == b"backup drill artifact"
+
+    connection = sqlite3.connect(database)
+    try:
+        assert connection.execute(
+            "SELECT name FROM projects WHERE project_id = 'backup-drill-project'"
+        ).fetchone() == ("Backup drill fixture",)
+    finally:
+        connection.close()
+
+
+def test_backup_cli_drill_supports_empty_artifact_store(tmp_path, capsys):
+    database = tmp_path / "factory.sqlite3"
+    service.initialize(database)
+    artifact_root = tmp_path / "empty-artifacts"
+    artifact_root.mkdir()
+    key_file = tmp_path / "offline-key.bin"
+
+    assert main(["backup", "keygen", "--key-file", str(key_file)]) == 0
+    capsys.readouterr()
+
+    assert main([
+        "--db", str(database),
+        "backup", "drill",
+        "--artifact-store", str(artifact_root),
+        "--key-file", str(key_file),
+    ]) == 0
+
+    result = json.loads(capsys.readouterr().out)
+    assert result["drill_passed"] is True
+    assert result["artifact_count"] == 0
+    assert result["artifact_bytes_verified"] == 0

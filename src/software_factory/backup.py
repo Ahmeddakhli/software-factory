@@ -14,6 +14,7 @@ import sqlite3
 import stat
 import tarfile
 import tempfile
+import time
 from datetime import datetime, timezone
 from io import BytesIO
 from pathlib import Path, PurePosixPath
@@ -52,6 +53,7 @@ def backup_status() -> dict[str, Any]:
         "backup_scope": "full_factory_instance",
         "restore_target": "new_directory_only",
         "operational_proof": "not_proven",
+        "drill_command_available": True,
         "worker_access_to_key": False,
         "remote_upload": False,
         "reason": (
@@ -288,6 +290,7 @@ def create_backup(
         "artifact_count": len(artifacts),
         "backup_size_bytes": output.stat().st_size,
         "manifest_digest": _sha256(manifest_bytes),
+        "database_digest": _sha256(database_bytes),
     }
 
 
@@ -443,6 +446,7 @@ def restore_backup(
         finally:
             connection.close()
 
+        (staging / "artifacts").mkdir(parents=True, exist_ok=True)
         for name, data in payloads.items():
             if name == "database.sqlite3":
                 continue
@@ -461,6 +465,60 @@ def restore_backup(
         "database_path": str(target / "database.sqlite3"),
         "artifact_root": str(target / "artifacts"),
         "database_schema_version": schema_version,
+        "database_digest": expected["database.sqlite3"]["sha256"],
         "artifact_count": len(payloads) - 1,
         "active_factory_overwritten": False,
     }
+
+
+
+def run_backup_restore_drill(
+    database_path: str | Path,
+    artifact_root: str | Path,
+    key_path: str | Path,
+) -> dict[str, Any]:
+    """Run an encrypted backup/restore round trip against live local state without overwriting it."""
+    started = time.perf_counter()
+    with tempfile.TemporaryDirectory(prefix="sf-backup-restore-drill-") as temporary:
+        temporary_dir = Path(temporary)
+        backup_file = temporary_dir / "drill.sfb"
+        restored_dir = temporary_dir / "restored"
+
+        backup_started = time.perf_counter()
+        backup = create_backup(database_path, artifact_root, backup_file, key_path)
+        backup_duration = time.perf_counter() - backup_started
+
+        restore_started = time.perf_counter()
+        restored = restore_backup(backup_file, key_path, restored_dir)
+        restore_duration = time.perf_counter() - restore_started
+
+        if backup["database_digest"] != restored["database_digest"]:
+            raise BackupError("restore drill database digest does not match the encrypted snapshot")
+        if backup["database_schema_version"] != restored["database_schema_version"]:
+            raise BackupError("restore drill database schema version changed")
+        if backup["artifact_count"] != restored["artifact_count"]:
+            raise BackupError("restore drill artifact count changed")
+
+        restored_artifacts = _collect_artifacts(Path(restored["artifact_root"]))
+        if len(restored_artifacts) != backup["artifact_count"]:
+            raise BackupError("restore drill artifact store failed content-addressed verification")
+
+        return {
+            "drill_passed": True,
+            "restore_verified": True,
+            "active_factory_overwritten": False,
+            "backup_encrypted": backup["encrypted"],
+            "cipher": backup["cipher"],
+            "database_schema_version": backup["database_schema_version"],
+            "database_digest_match": True,
+            "artifact_count": backup["artifact_count"],
+            "artifact_bytes_verified": sum(len(data) for _, data in restored_artifacts),
+            "backup_size_bytes": backup["backup_size_bytes"],
+            "manifest_digest": backup["manifest_digest"],
+            "backup_duration_seconds": round(backup_duration, 3),
+            "restore_duration_seconds": round(restore_duration, 3),
+            "total_duration_seconds": round(time.perf_counter() - started, 3),
+            "temporary_backup_and_restore_removed": True,
+            "rpo_measured": False,
+            "offline_recovery_key_verified": False,
+        }
