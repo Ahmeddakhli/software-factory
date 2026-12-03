@@ -21,7 +21,7 @@ _BRANCH = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$")
 _ENVIRONMENTS = {"preview", "staging", "production"}
 _TRANSITIONS = {
     "Prepared": {"Deploying", "Failed", "RecoveryRequired"},
-    "Deploying": {"Healthy", "Failed", "RecoveryRequired"},
+    "Deploying": {"Healthy", "Failed", "RolledBack", "RecoveryRequired"},
     "Healthy": {"RolledBack", "RecoveryRequired"},
 }
 
