@@ -90,7 +90,10 @@ def prepare_deployment_run(
             FROM approval_principal_bindings
             WHERE approval_id = ? AND decision_version = ?
             """,
-            (approval_id, approval["version"]),
+            (
+                approval_id,
+                approval["version"] if approval["status"] == "Approved" else approval["version"] - 1,
+            ),
         ).fetchone()
         if (
             binding is None
