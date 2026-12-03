@@ -129,8 +129,10 @@ def _load_descriptor(artifact_store: ArtifactStore, descriptor_digest: str) -> d
     if (
         relative.is_absolute()
         or not relative.parts
+        or len(output_directory) > 256
         or relative.as_posix() != output_directory
         or any(part in {"", ".", ".."} for part in relative.parts)
+        or any(part.lower() in _BLOCKED_PARTS or part.lower().startswith(".env") for part in relative.parts)
         or any(ord(char) < 32 for char in output_directory)
     ):
         raise BuildArtifactError("build artifact output directory is invalid")
