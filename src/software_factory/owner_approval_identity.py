@@ -242,18 +242,18 @@ def _load_owner_private_key(
         raise OwnerApprovalIdentityError("owner private key could not be unlocked") from error
     if len(raw) != _PRIVATE_BYTES:
         raise OwnerApprovalIdentityError("owner private key payload is invalid")
-    trust_path = Path(trust_store_path).expanduser()
     try:
-        store = json.loads(trust_path.read_text(encoding="utf-8"))
-        entry = store["trusted_signers"][signer_id]
-        public = base64.b64decode(entry["public_key"], validate=True)
-    except (OSError, ValueError, KeyError, TypeError) as error:
+        trust = load_principal_trust_store(trust_store_path)
+        public = trust.public_key_for(signer_id)
+    except (OSError, ValueError, KeyError, TypeError, SandboxProofError) as error:
         raise OwnerApprovalIdentityError("owner trust store is missing the expected signer") from error
+    if public is None:
+        raise OwnerApprovalIdentityError("owner trust store is missing the expected signer")
     private_key = Ed25519PrivateKey.from_private_bytes(raw)
     derived_public = private_key.public_key().public_bytes(
         serialization.Encoding.Raw, serialization.PublicFormat.Raw
     )
-    if public != derived_public or entry.get("status") != "active":
+    if public != derived_public:
         raise OwnerApprovalIdentityError("owner private key does not match the active trust-store key")
     return private_key
 
