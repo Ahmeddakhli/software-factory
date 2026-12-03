@@ -116,19 +116,20 @@ def _approval(database, work_item_id, environment, *, artifact="a" * 64, commit=
         approver_attestation=assertion,
         approver_trust_store_path=trust_store,
     )
-    return request["approval_id"], digest, scope
+    return request["approval_id"], digest, scope, trust_store
 
 
 def _prepare(database, work_item_id, environment, **kwargs):
-    approval_id, digest, scope = _approval(database, work_item_id, environment, **kwargs)
+    approval_id, digest, scope, trust_store = _approval(database, work_item_id, environment, **kwargs)
     run = prepare_deployment_run(
         database,
         approval_id=approval_id,
         action=f"deploy.{environment}",
         subject_digest=digest,
         scope=scope,
+        owner_trust_store_path=trust_store,
     )
-    return run, approval_id, digest, scope
+    return run, approval_id, digest, scope, trust_store
 
 
 def _mark_preview_healthy(database, work_item_id, *, artifact="a" * 64, commit="b" * 40):
@@ -153,7 +154,7 @@ def _mark_preview_healthy(database, work_item_id, *, artifact="a" * 64, commit="
 
 def test_deployment_run_consumes_exact_approval_atomically_and_is_idempotent(tmp_path):
     database, work_item_id = _fixture(tmp_path)
-    run, approval_id, digest, scope = _prepare(database, work_item_id, "preview")
+    run, approval_id, digest, scope, trust_store = _prepare(database, work_item_id, "preview")
 
     assert run["status"] == "Prepared"
     assert run["plan_digest"] == digest
@@ -162,7 +163,7 @@ def test_deployment_run_consumes_exact_approval_atomically_and_is_idempotent(tmp
     assert approval["approval_id"] == approval_id
     assert approval["status"] == "Consumed"
 
-    authorizer = DeploymentRunAuthorizer(database)
+    authorizer = DeploymentRunAuthorizer(database, owner_trust_store_path=trust_store)
     retry = authorizer.consume(
         approval_id=approval_id,
         action="deploy.preview",
@@ -176,7 +177,7 @@ def test_deployment_run_consumes_exact_approval_atomically_and_is_idempotent(tmp
 
 def test_mismatched_approval_scope_cannot_create_a_deployment_run(tmp_path):
     database, work_item_id = _fixture(tmp_path)
-    approval_id, digest, scope = _approval(database, work_item_id, "preview")
+    approval_id, digest, scope, _ = _approval(database, work_item_id, "preview")
     wrong_scope = {**scope, "target_id": "attacker-project"}
 
     with pytest.raises(ValueError, match="scope mismatch"):
@@ -336,7 +337,7 @@ def test_schema_version_18_contains_persistent_deployment_runs(tmp_path):
 
 def test_database_trigger_rejects_direct_staging_insert_without_healthy_preview(tmp_path):
     database, work_item_id = _fixture(tmp_path)
-    approval_id, digest, scope = _approval(database, work_item_id, "staging")
+    approval_id, digest, scope, _ = _approval(database, work_item_id, "staging")
     service.consume_approval(
         database,
         approval_id=approval_id,
@@ -407,7 +408,7 @@ def test_deployment_approval_cannot_be_approved_without_owner_identity(tmp_path)
 
 def test_owner_approval_binding_is_append_only(tmp_path):
     database, work_item_id = _fixture(tmp_path)
-    approval_id, _, _ = _approval(database, work_item_id, "preview")
+    approval_id, _, _, _ = _approval(database, work_item_id, "preview")
     connection = connect(database)
     try:
         with pytest.raises(sqlite3.IntegrityError, match="immutable"):
