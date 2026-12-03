@@ -307,7 +307,7 @@ class AcaSandboxSdkClient:
         return (
             state.casefold() == "ready"
             and isinstance(base, str)
-            and base.endswith("@sha256:" + expected_digest)
+            and base.endswith("@" + expected_digest)
         )
 
     def create_sandbox(self, create_request: dict[str, Any]) -> str:
