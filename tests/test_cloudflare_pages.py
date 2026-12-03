@@ -80,7 +80,7 @@ def _client(transport, authorizer=None):
 
 def _output(tmp_path):
     root = tmp_path / "dist"
-    root.mkdir(parents=True)
+    root.mkdir(parents=True, exist_ok=True)
     (root / "index.html").write_text("<html>ok</html>")
     assets = root / "assets"
     assets.mkdir()
