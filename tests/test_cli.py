@@ -245,6 +245,7 @@ def test_approval_cli_request_approve_and_consume(tmp_path, monkeypatch, capsys)
         "--db", str(database), "approval", "approve",
         "--id", approval_id,
         "--expected-version", "0",
+        "--allow-caller-asserted-local",
     ]) == 0
     assert "Approved" in capsys.readouterr().out
 
@@ -293,6 +294,7 @@ def test_approval_revoke_cli(tmp_path, monkeypatch, capsys):
     main([
         "--db", str(database), "approval", "approve",
         "--id", approval_id, "--expected-version", "0",
+        "--allow-caller-asserted-local",
     ])
     capsys.readouterr()
 
@@ -300,6 +302,7 @@ def test_approval_revoke_cli(tmp_path, monkeypatch, capsys):
     assert main([
         "--db", str(database), "approval", "revoke",
         "--id", approval_id, "--expected-version", "1",
+        "--allow-caller-asserted-local",
     ]) == 0
     assert "Revoked" in capsys.readouterr().out
 
