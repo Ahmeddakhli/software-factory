@@ -78,7 +78,7 @@ class FakeRunner:
             command = args[args.index("-c") + 1]
             stdout = (
                 json.dumps(self.transfer_evidence)
-                if "safe_extract_workspace_archive" in command
+                if "sandbox_workspace_extractor" in command
                 else json.dumps({
                     "exit_code": 0,
                     "stdout": "build ok",
@@ -296,8 +296,9 @@ def test_cli_provider_drives_runtime_lifecycle_without_host_project_execution(tm
     result = runtime.execute(_dispatch_contract(descriptor))
     assert result == ExecutionResult(0, "build ok", "")
     assert any(call[0][1:3] == ["sandbox", "apply"] for call in runner.calls)
-    assert any("safe_extract_workspace_archive" in " ".join(call[0]) for call in runner.calls)
+    assert any("sandbox_workspace_extractor" in " ".join(call[0]) for call in runner.calls)
     assert any("sandbox_command_runner.py" in " ".join(call[0]) for call in runner.calls)
+    assert any("sandbox_workspace_extractor.py" in " ".join(call[0]) for call in runner.calls)
     assert any(call[0][1:3] == ["sandbox", "delete"] for call in runner.calls)
 
 
