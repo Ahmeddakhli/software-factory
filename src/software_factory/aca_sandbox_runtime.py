@@ -6,16 +6,19 @@ implement the client protocol in an isolated, pinned environment.
 
 from __future__ import annotations
 
-import re
-from dataclasses import dataclass
-from typing import Any, Callable, Mapping, Protocol
-from pathlib import Path
 import hashlib
+import json
+import re
+import tempfile
+from dataclasses import dataclass
+from pathlib import Path, PurePosixPath
+from typing import Any, Callable, Mapping, Protocol
 
 from software_factory.artifacts import ArtifactStore
 from software_factory.runtime import ExecutionResult, RuntimeNotQualified
 from software_factory.workspace import verify_workspace_artifact
 from software_factory.sandbox import load_attestation_trust_store, load_proof_report_file, validate_proof_report
+from software_factory.workspace_extract import safe_extract_workspace_archive
 
 _SHA256 = re.compile(r"^sha256:[0-9a-f]{64}$")
 _HEX_DIGEST = re.compile(r"^[0-9a-f]{64}$")
@@ -125,6 +128,52 @@ class WorkspaceTransferResult:
             raise ValueError("source_revision must be a lowercase Git commit SHA")
 
 
+@dataclass(frozen=True)
+class BuildArtifactTransferResult:
+    """Untrusted build-output archive returned by the sandbox data plane."""
+
+    archive_bytes: bytes
+    manifest_digest: str
+    file_count: int
+    source_repository: str
+    source_revision: str
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.archive_bytes, bytes) or not self.archive_bytes:
+            raise ValueError("build output archive must be non-empty bytes")
+        if len(self.archive_bytes) > 25 * 1024 * 1024:
+            raise ValueError("build output archive exceeds the 25 MiB handoff limit")
+        if not isinstance(self.manifest_digest, str) or not _HEX_DIGEST.fullmatch(self.manifest_digest):
+            raise ValueError("build output manifest_digest must be a lowercase SHA-256 digest")
+        if type(self.file_count) is not int or not 1 <= self.file_count <= 20_000:
+            raise ValueError("build output file_count must be between 1 and 20,000")
+        if not isinstance(self.source_repository, str) or not re.fullmatch(
+            r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", self.source_repository
+        ):
+            raise ValueError("build output source_repository must be an owner/repository identifier")
+        if not isinstance(self.source_revision, str) or not re.fullmatch(
+            r"(?:[0-9a-f]{40}|[0-9a-f]{64})", self.source_revision
+        ):
+            raise ValueError("build output source_revision must be a lowercase Git commit SHA")
+
+
+def _validate_build_output_request(value: Any) -> str:
+    if not isinstance(value, dict) or set(value) != {"directory"}:
+        raise ValueError("build_output must contain exactly one relative directory field")
+    directory = value["directory"]
+    if not isinstance(directory, str) or not directory or "\\" in directory:
+        raise ValueError("build output directory must be a safe relative POSIX path")
+    path = PurePosixPath(directory)
+    if (
+        path.is_absolute()
+        or path.as_posix() != directory
+        or any(part in {"", ".", ".."} for part in path.parts)
+        or any(ord(char) < 32 for char in directory)
+    ):
+        raise ValueError("build output directory must be a safe relative POSIX path")
+    return directory
+
+
 class AcaSandboxClient(Protocol):
     """Normalized data-plane contract; no Azure SDK types cross this boundary.
 
@@ -158,6 +207,15 @@ class AcaSandboxClient(Protocol):
         *,
         timeout_seconds: int,
     ) -> ExecutionResult: ...
+
+    def collect_build_output(
+        self,
+        sandbox_id: str,
+        output_directory: str,
+        *,
+        source_repository: str,
+        source_revision: str,
+    ) -> BuildArtifactTransferResult: ...
 
     def delete_sandbox(self, sandbox_id: str) -> bool: ...
 
@@ -313,7 +371,69 @@ class AcaSandboxRuntime:
             )
             if not isinstance(result, ExecutionResult):
                 raise TypeError("ACA Sandbox client must return ExecutionResult")
-            return result
+
+            build_output_request = contract.get("build_output")
+            if build_output_request is None or result.exit_code != 0:
+                return result
+
+            output_directory = _validate_build_output_request(build_output_request)
+            collector = getattr(self.client, "collect_build_output", None)
+            if not callable(collector):
+                raise AcaSandboxError("ACA Sandbox client does not support verified build-output collection")
+            build_output = collector(
+                sandbox_id,
+                output_directory,
+                source_repository=workspace["source_repository"],
+                source_revision=workspace["source_revision"],
+            )
+            if not isinstance(build_output, BuildArtifactTransferResult):
+                raise AcaSandboxError("build-output collection returned an invalid transfer result")
+            if (
+                build_output.source_repository != workspace["source_repository"]
+                or build_output.source_revision != workspace["source_revision"]
+            ):
+                raise AcaSandboxError("build output provenance does not match the approved source revision")
+
+            archive_digest = hashlib.sha256(build_output.archive_bytes).hexdigest()
+            with tempfile.TemporaryDirectory(prefix="sf-build-output-") as temporary:
+                extracted = Path(temporary) / "output"
+                extraction = safe_extract_workspace_archive(
+                    build_output.archive_bytes,
+                    extracted,
+                    expected_archive_digest=archive_digest,
+                    expected_manifest_digest=build_output.manifest_digest,
+                    expected_source_repository=workspace["source_repository"],
+                    expected_source_revision=workspace["source_revision"],
+                )
+                if extraction.file_count != build_output.file_count:
+                    raise AcaSandboxError("build-output file count does not match its verified manifest")
+                entrypoint = extracted / "index.html"
+                if entrypoint.is_symlink() or not entrypoint.is_file():
+                    raise AcaSandboxError("static build output must contain a regular root index.html")
+
+            archive_record = self.artifact_store.put_bytes(build_output.archive_bytes)
+            descriptor = {
+                "schema_version": 1,
+                "format": "software-factory-static-build",
+                "profile": "static_spa",
+                "output_directory": output_directory,
+                "archive_digest": archive_record["digest"],
+                "manifest_digest": build_output.manifest_digest,
+                "file_count": build_output.file_count,
+                "source_repository": build_output.source_repository,
+                "source_revision": build_output.source_revision,
+                "entrypoint": "index.html",
+            }
+            descriptor_bytes = json.dumps(
+                descriptor, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+            ).encode("utf-8")
+            descriptor_record = self.artifact_store.put_bytes(descriptor_bytes)
+            return ExecutionResult(
+                result.exit_code,
+                result.stdout,
+                result.stderr,
+                (*result.artifacts, descriptor_record["digest"]),
+            )
         finally:
             if sandbox_id is not None and self.client.delete_sandbox(sandbox_id) is not True:
                 raise AcaSandboxCleanupError("ACA Sandbox deletion was not confirmed")
