@@ -93,9 +93,8 @@ class AcaCliConfig:
                 raise ValueError(f"{field_name} must be a non-empty string without control characters")
         if self.region != self.region.lower():
             raise ValueError("region must be lowercase")
-        import uuid as _uuid
         try:
-            _uuid.UUID(self.subscription_id)
+            uuid.UUID(self.subscription_id)
         except (ValueError, AttributeError) as error:
             raise ValueError("subscription_id must be a UUID") from error
         if self.expected_version != ACA_CLI_EXPECTED_VERSION:
@@ -224,7 +223,8 @@ class AcaCliSandboxClient:
             ["sandboxgroup", "disk", "get", "--id", disk_image_id],
             timeout=45,
         )
-        if not isinstance(detail, dict) or detail.get("id", disk_image_id).lower() != disk_image_id.lower():
+        returned_id = detail.get("id") if isinstance(detail, dict) else None
+        if not isinstance(returned_id, str) or returned_id.lower() != disk_image_id.lower():
             return False
         status = detail.get("status")
         if isinstance(status, dict) and status.get("state") not in {"Ready", "ready"}:
@@ -318,19 +318,17 @@ class AcaCliSandboxClient:
 
     @staticmethod
     def _find_sandbox_id(value: Any) -> str | None:
-        if isinstance(value, dict):
-            candidate = value.get("id")
+        if not isinstance(value, dict):
+            return None
+        for key in ("id", "sandboxId", "sandbox_id"):
+            candidate = value.get(key)
             if isinstance(candidate, str) and _SANDBOX_ID.fullmatch(candidate):
                 return candidate
-            for nested in value.values():
-                found = AcaCliSandboxClient._find_sandbox_id(nested)
-                if found:
-                    return found
-        elif isinstance(value, list):
-            for nested in value:
-                found = AcaCliSandboxClient._find_sandbox_id(nested)
-                if found:
-                    return found
+        sandbox = value.get("sandbox")
+        if isinstance(sandbox, dict):
+            candidate = sandbox.get("id")
+            if isinstance(candidate, str) and _SANDBOX_ID.fullmatch(candidate):
+                return candidate
         return None
 
     @staticmethod
