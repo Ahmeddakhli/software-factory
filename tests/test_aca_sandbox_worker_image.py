@@ -12,7 +12,7 @@ def test_aca_worker_image_has_root_supervisor_and_nonroot_project_execution():
     assert "command -v timeout" in dockerfile
     assert "command -v pkill" in dockerfile
     assert "command -v setpriv" in dockerfile
-    assert "setpriv --no-new-privs" in dockerfile
+    assert "setpriv --reuid=65534 --regid=65534 --clear-groups --no-new-privs --" in dockerfile
     assert "CapEff:" in dockerfile
     assert "CapPrm:" in dockerfile
     assert "NoNewPrivs:" in dockerfile
