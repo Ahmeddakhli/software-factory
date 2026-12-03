@@ -112,6 +112,7 @@ def _approve(database, broker, output, work_item_id, environment, *, commit="a" 
         scope=plan["scope"],
     )
     private_key, trust_store = _owner_identity(database)
+    broker.owner_trust_store_path = trust_store
     assertion = sign_approval_decision(
         owner_id="owner-test",
         private_key_path=private_key,
