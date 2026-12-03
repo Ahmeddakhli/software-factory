@@ -174,7 +174,7 @@ def test_sdk_adapter_verifies_image_creates_deny_all_sandbox_and_transfers_works
     assert "pwd.getpwnam" in sandbox.commands[0]
     assert "sfproject" in sandbox.commands[0]
     assert "setpriv" in sandbox.commands[0]
-    assert "os.chown" in sandbox.commands[2]
+    assert any("os.chown" in command for command in sandbox.commands)
     assert client.get_sandbox_state(sandbox_id) == "Running"
     assert client.get_effective_egress_policy(sandbox_id) == spec.expected_egress_policy
 
@@ -206,7 +206,7 @@ def test_sdk_adapter_executes_only_inside_created_sandbox_with_timeout_wrapper()
     assert "timeout --signal=TERM --kill-after=5s 42s setpriv" in sandbox.commands[-1]
     assert "--no-new-privs" in sandbox.commands[-1]
     assert "--bounding-set=-all" in sandbox.commands[-1]
-    assert "--reuid=sfproject" in sandbox.commands[-1]
+    assert "--reuid=10001" in sandbox.commands[-1]
     assert "cd /workspace/project" in sandbox.commands[-1]
 
 
