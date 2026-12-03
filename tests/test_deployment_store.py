@@ -402,3 +402,23 @@ def test_deployment_approval_cannot_be_approved_without_owner_identity(tmp_path)
     )
     assert approval["status"] == "Pending"
     assert list_deployment_runs(database, project_id="deployment-project") == []
+
+
+
+def test_owner_approval_binding_is_append_only(tmp_path):
+    database, work_item_id = _fixture(tmp_path)
+    approval_id, _, _ = _approval(database, work_item_id, "preview")
+    connection = connect(database)
+    try:
+        with pytest.raises(sqlite3.IntegrityError, match="immutable"):
+            connection.execute(
+                "UPDATE approval_principal_bindings SET subject_id = 'attacker' WHERE approval_id = ?",
+                (approval_id,),
+            )
+        with pytest.raises(sqlite3.IntegrityError, match="retained for audit"):
+            connection.execute(
+                "DELETE FROM approval_principal_bindings WHERE approval_id = ?",
+                (approval_id,),
+            )
+    finally:
+        connection.close()
