@@ -2,14 +2,17 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 from software_factory import service
 from software_factory.cloudflare_pages import (
     CloudflarePagesClient,
     HttpResponse,
     PagesConfig,
+    CloudflarePagesError,
 )
 from software_factory.deployment_broker import CloudflarePagesDeploymentBroker
-from software_factory.deployment_store import get_deployment_run
+from software_factory.deployment_store import get_deployment_run, list_deployment_runs
 
 
 ACCOUNT = "a" * 32
@@ -349,3 +352,30 @@ def test_broker_marks_production_recovery_required_when_no_previous_release_exis
     assert result["status"] == "RecoveryRequired"
     assert result["run"]["rollback_status"] == "unavailable_no_previous_release"
     assert result["run"]["health_status"] == "unhealthy"
+
+
+
+def test_broker_blocks_unqualified_host_before_consuming_approval(tmp_path):
+    database, work_item_id = _fixture(tmp_path)
+    output = _output(tmp_path)
+    transport = FakeTransport([])
+    broker = CloudflarePagesDeploymentBroker(
+        database, CloudflarePagesClient(_config(), transport=transport)
+    )
+    approval_id = _approve(database, broker, output, work_item_id, "preview")
+
+    with pytest.raises(CloudflarePagesError, match="sandbox environment is not qualified"):
+        broker.deploy_static(
+            output,
+            environment="preview",
+            branch="feature/demo",
+            commit_sha="a" * 40,
+            approval_id=approval_id,
+            factory_project_id="deployment-project",
+            work_item_id=work_item_id,
+        )
+
+    approval = service.list_approvals(database, work_item_id=work_item_id)[0]
+    assert approval["status"] == "Approved"
+    assert list_deployment_runs(database, project_id="deployment-project") == []
+    assert transport.calls == []
