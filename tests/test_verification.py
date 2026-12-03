@@ -726,3 +726,48 @@ def test_review_gate_requires_trusted_review_and_successful_underlying_attempt(t
         )
     blocked = review_gate(database, work_item_id=item["work_item_id"])
     assert blocked["trusted_review_passed_for_current_version"] is False
+
+
+def test_end_to_end_fixture_pipeline_cannot_cross_trusted_review_or_delivery_boundary(tmp_path):
+    """A green fixture run must stop before trusted review and delivery."""
+    database = tmp_path / "factory.sqlite3"
+    item, attempt = make_succeeded_attempt(database)
+
+    verification = record_fixture_verification(
+        database,
+        attempt_id=attempt["attempt_id"],
+        results=passing_results(),
+    )
+    assert verification["result_status"] == "Passed"
+    assert verification["trusted"] == 0
+    assert verification_gate(
+        database, work_item_id=item["work_item_id"]
+    )["delivery_eligible"] is False
+
+    # Move the lifecycle forward deliberately: state alone must not elevate fixture evidence.
+    service.transition_work_item(
+        database,
+        work_item_id=item["work_item_id"],
+        target_status="InReview",
+        expected_version=6,
+    )
+    with pytest.raises(ValueError, match="trusted passing verification"):
+        record_fixture_review(
+            database,
+            attempt_id=attempt["attempt_id"],
+            reviewer_id="fixture-reviewer",
+            patch_digest="c" * 64,
+            summary="Attempt to review fixture-only evidence",
+            findings=[],
+        )
+
+    assert list_reviews(database, work_item_id=item["work_item_id"]) == []
+    assert review_gate(
+        database, work_item_id=item["work_item_id"]
+    )["delivery_eligible"] is False
+    with session(database) as connection:
+        assert connection.execute(
+            "SELECT COUNT(*) FROM delivery_packages WHERE work_item_id = ?",
+            (item["work_item_id"],),
+        ).fetchone()[0] == 0
+    assert reviewer_status()["trusted_readonly_reviewer"] == "disabled"
