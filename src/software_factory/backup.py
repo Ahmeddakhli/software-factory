@@ -408,6 +408,19 @@ def restore_backup(
         entry = expected[name]
         if len(data) != entry["size_bytes"] or _sha256(data) != entry["sha256"]:
             raise BackupError("backup entry digest or size verification failed")
+        if name.startswith("artifacts/"):
+            parts = PurePosixPath(name).parts
+            if (
+                len(parts) != 4
+                or parts[0] != "artifacts"
+                or parts[1] != "sha256"
+                or len(parts[2]) != 2
+                or len(parts[3]) != 64
+                or any(char not in "0123456789abcdef" for char in parts[2] + parts[3])
+                or parts[3][:2] != parts[2]
+                or _sha256(data) != parts[3]
+            ):
+                raise BackupError("artifact content does not match its content-addressed path")
 
     schema_version = manifest.get("database_schema_version")
     if type(schema_version) is not int or not 1 <= schema_version <= SCHEMA_VERSION:
