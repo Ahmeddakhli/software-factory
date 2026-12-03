@@ -1,6 +1,7 @@
 """Approval-gated Cloudflare Pages deployment broker with persistent run tracking."""
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Callable
 from typing import Any
@@ -25,10 +26,15 @@ class CloudflarePagesDeploymentBroker:
         client: CloudflarePagesClient,
         *,
         qualification_check: Callable[[], bool] | None = None,
+        owner_trust_store_path: str | Path | None = None,
     ):
         self.database_path = Path(database_path)
         self.base_client = client
         self.qualification_check = qualification_check or client.qualification_check
+        configured_trust_store = owner_trust_store_path or os.environ.get("SF_OWNER_TRUST_STORE")
+        self.owner_trust_store_path = (
+            Path(configured_trust_store) if configured_trust_store else None
+        )
 
     def plan_static(self, output_directory: str | Path, **kwargs: Any) -> dict[str, Any]:
         return self.base_client.plan_static(output_directory, **kwargs)
@@ -51,7 +57,9 @@ class CloudflarePagesDeploymentBroker:
         client = CloudflarePagesClient(
             self.base_client.config,
             transport=self.base_client.transport,
-            authorizer=DeploymentRunAuthorizer(self.database_path),
+            authorizer=DeploymentRunAuthorizer(
+                self.database_path, owner_trust_store_path=self.owner_trust_store_path
+            ),
             qualification_check=self.qualification_check,
         )
         plan = client.plan_static(
