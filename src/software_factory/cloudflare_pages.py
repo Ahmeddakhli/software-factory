@@ -20,6 +20,8 @@ from pathlib import Path, PurePosixPath
 from typing import Any, Callable, Protocol
 from urllib.parse import urlsplit
 
+from software_factory.deployment_store import DeploymentIdentityNotConfigured
+
 _API_BASE = "https://api.cloudflare.com/client/v4"
 _PROJECT = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
 _BRANCH = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$")
@@ -377,6 +379,8 @@ class CloudflarePagesClient:
                 subject_digest=plan["plan_digest"],
                 scope=approval_scope,
             )
+        except DeploymentIdentityNotConfigured as error:
+            raise CloudflarePagesError(str(error)) from error
         except Exception as error:
             raise CloudflarePagesError("exact deployment approval could not be consumed") from error
         if not isinstance(authorization, dict) or authorization.get("consumed") is not True:
