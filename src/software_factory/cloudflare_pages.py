@@ -506,7 +506,7 @@ class CloudflarePagesClient:
             previous_deployment_id=previous_deployment_id,
         )
         try:
-            deployed = self.wait_for_deployment(
+            self.wait_for_deployment(
                 project, created["deployment_id"],
                 timeout_seconds=timeout_seconds,
                 poll_interval_seconds=poll_interval_seconds,
