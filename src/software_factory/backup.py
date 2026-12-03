@@ -303,8 +303,8 @@ def restore_backup(
         raise BackupError("backup input must be a regular, non-symlink file")
     if target.exists() or target.is_symlink() or not target.name:
         raise BackupError("restore destination must be a new directory")
-    encrypted = _read_regular_file_no_follow(source, _MAX_BACKUP_BYTES)
-    if len(encrypted) > _MAX_BACKUP_BYTES:
+    encrypted = _read_regular_file_no_follow(source, _MAX_BACKUP_BYTES + len(_MAGIC) + _NONCE_BYTES + 16)
+    if len(encrypted) > _MAX_BACKUP_BYTES + len(_MAGIC) + _NONCE_BYTES + 16:
         raise BackupError("encrypted backup has an invalid size")
     if encrypted.startswith(_MAGIC_V1):
         format_magic = _MAGIC_V1
