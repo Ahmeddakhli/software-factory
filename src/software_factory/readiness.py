@@ -45,7 +45,7 @@ def readiness_status() -> dict[str, Any]:
     blockers = [name for name, enabled in gates.items() if not enabled]
 
     return {
-        "report_schema_version": 2,
+        "report_schema_version": 3,
         "assessment": "foundation_available_execution_blocked" if blockers else "operational_gates_available",
         "read_only": True,
         "side_effects_performed": False,
@@ -98,11 +98,24 @@ def readiness_status() -> dict[str, Any]:
             "environment_qualification": sandbox["qualification_status"],
             "live_operational_proof": "not_proven",
             "production_readiness": "not_established",
+            "backup_restore": "not_proven",
+            "production_recovery": "not_proven",
             "note": (
                 "This report does not query CI, inspect external attestations, "
                 "probe the host, or perform live operations. Consult exact-commit "
                 "CI results and host-specific qualification evidence separately."
             ),
+        },
+        "operational_requirements": {
+            "backup_restore": {
+                "status": "not_proven",
+                "decision": "O-007",
+                "reason": "No approved backup encryption/key strategy or successful restore drill is recorded.",
+            },
+            "production_recovery": {
+                "status": "not_proven",
+                "reason": "No production recovery, rollback, or restore operation has been qualified.",
+            },
         },
         "interpretation": (
             "A green unit-test suite does not qualify the current host or enable project-code execution. "
