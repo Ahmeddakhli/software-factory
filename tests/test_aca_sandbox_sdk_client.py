@@ -246,7 +246,7 @@ def test_sandbox_build_collector_creates_a_manifest_verified_archive(tmp_path):
     encoded = base64.b64encode(json.dumps(payload).encode("utf-8")).decode("ascii")
     script_path = tmp_path / "collector.py"
     script_source = _manifest_script().replace('workspace = "/workspace"', f"workspace = {str(workspace)!r}").replace(
-        'archive_path = "/tmp/software-factory-build-output.tar.gz"',
+        'archive_path = "/run/sf-private/software-factory-build-output.tar.gz"',
         f"archive_path = {str(archive_path)!r}",
     )
     script_path.write_text(script_source, encoding="utf-8")
@@ -285,7 +285,11 @@ def test_workspace_file_helper_uses_no_follow_and_descriptor_relative_paths(tmp_
     source.mkdir(parents=True)
     (source / "readme.txt").write_text("read-safe", encoding="utf-8")
     script_path = tmp_path / "file-helper.py"
-    script_source = _workspace_file_script().replace('workspace = "/workspace"', f"workspace = {str(workspace)!r}")
+    temp_file = Path("/tmp") / f".sf-tool-write-{uuid.uuid4().hex}"
+    script_source = _workspace_file_script().replace('workspace = "/workspace"', f"workspace = {str(workspace)!r}").replace(
+        'temp_path = "/run/sf-private/tool-write-payload"',
+        f"temp_path = {str(temp_file)!r}",
+    )
     script_path.write_text(script_source, encoding="utf-8")
 
     def invoke(payload):
@@ -308,12 +312,10 @@ def test_workspace_file_helper_uses_no_follow_and_descriptor_relative_paths(tmp_
     assert base64.b64decode(read_metadata["content_base64"]) == b"read-safe"
 
     payload = b"write-safe"
-    temp_file = Path("/tmp") / f".sf-tool-write-{uuid.uuid4().hex}"
     temp_file.write_bytes(payload)
     write_result = invoke({
         "operation": "write",
         "path": "src/new.txt",
-        "temp_path": str(temp_file),
         "sha256": hashlib.sha256(payload).hexdigest(),
         "max_bytes": 1024 * 1024,
         "owner_uid": os.getuid(),
@@ -335,12 +337,11 @@ def test_workspace_file_helper_uses_no_follow_and_descriptor_relative_paths(tmp_
     assert rejected_read.returncode != 0
 
     replacement = b"must-not-write"
-    replacement_file = Path("/tmp") / f".sf-tool-write-{uuid.uuid4().hex}"
+    replacement_file = temp_file
     replacement_file.write_bytes(replacement)
     rejected_write = invoke({
         "operation": "write",
         "path": "src/link.txt",
-        "temp_path": str(replacement_file),
         "sha256": hashlib.sha256(replacement).hexdigest(),
         "max_bytes": 1024 * 1024,
         "owner_uid": os.getuid(),
