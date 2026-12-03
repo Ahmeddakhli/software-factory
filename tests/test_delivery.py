@@ -504,3 +504,28 @@ def test_delivery_authorization_reverifies_artifact_before_consuming_approval(tm
     stored = get_delivery_package(database, delivery_id=package["delivery_id"])
     assert stored["status"] == "Prepared"
     assert stored["approval"]["status"] == "Approved"
+
+
+
+def test_rejected_delivery_approval_never_authorizes_handoff(tmp_path):
+    database = tmp_path / "factory.sqlite3"
+    context = make_review_ready_delivery(database, tmp_path / "artifacts")
+    package = prepare(database, context)
+    service.decide_approval(
+        database,
+        approval_id=package["approval_id"],
+        decision="Rejected",
+        expected_version=0,
+    )
+
+    with pytest.raises(ValueError, match="delivery approval is not Approved: Rejected"):
+        authorize_delivery(
+            database,
+            delivery_id=package["delivery_id"],
+            approval_id=package["approval_id"],
+            artifact_root=context["artifact_root"],
+        )
+
+    stored = get_delivery_package(database, delivery_id=package["delivery_id"])
+    assert stored["status"] == "Prepared"
+    assert stored["approval"]["status"] == "Rejected"
