@@ -98,6 +98,8 @@ This register consolidates decisions accepted by the Factory owner during archit
 
 ADR-0009 selects AES-256-GCM for authenticated local full-instance backups, a separate owner-managed 256-bit random key file, SQLite online snapshots, and fresh-directory-only restore. The implementation and automated negative/round-trip tests are present. O-007 remains open until the host-specific recovery drill, offline key-copy verification, RPO/RTO measurement, and retention/deletion policy are evidenced.
 
+The local owner-approval signing key is a separate passphrase-encrypted Ed25519 key file with a pinned public trust-store entry. It is not included in Factory backups; the operator must retain an offline copy and the passphrase separately. This identity is used for deployment approval decisions and does not replace the independent reviewer identity required for SDD.
+
 The following operational and lifecycle questions remain:
 
 1. **Confidentiality and integrity:** authenticated encryption for backup payloads; unique nonce requirements; authenticated metadata; tamper detection; manifest and per-artifact hashes; safe handling of partial or corrupted archives.
