@@ -842,8 +842,24 @@ def list_approvals(
                    CASE WHEN rb.identity_kind = 'externally_attested'
                                   AND author.subject_id IS NOT NULL
                                   AND rb.subject_id != author.subject_id
-                        THEN 1 ELSE 0 END AS trusted_review
+                        THEN 1 ELSE 0 END AS trusted_review,
+                   CASE
+                       WHEN a.status = 'Expired' THEN 'not_applicable'
+                       WHEN a.action = 'sdd.artifact.approve' THEN NULL
+                       WHEN op.approval_id IS NOT NULL THEN 'externally_attested'
+                       ELSE 'caller_asserted'
+                   END AS decision_identity_kind,
+                   op.subject_id AS decision_subject_id,
+                   op.signer_id AS decision_signer_id,
+                   op.claims_digest AS decision_claims_digest
             FROM approvals a
+            LEFT JOIN approval_decision_principal_bindings op
+              ON op.approval_id = a.approval_id
+             AND op.decision_version = (
+                 SELECT MAX(history.decision_version)
+                 FROM approval_decision_principal_bindings history
+                 WHERE history.approval_id = a.approval_id
+             )
             LEFT JOIN sdd_revision_approval_bindings b ON b.approval_id = a.approval_id
             LEFT JOIN sdd_revision_approval_reviewer_bindings rb
               ON rb.approval_id = a.approval_id
