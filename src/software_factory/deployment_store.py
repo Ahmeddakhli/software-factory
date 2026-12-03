@@ -416,7 +416,8 @@ def deployment_ledger_status() -> dict[str, Any]:
         "live_deployment_enabled": False,
         "reason": (
             "The broker and provider adapter are implemented, but live enablement still requires "
-            "an installed, authenticated, configured, and independently qualified ACA CLI runtime, "
+            "a concrete qualified isolated build runtime using an installed, authenticated, configured, "
+            "and independently qualified ACA CLI, "
             "a verified build-output artifact handoff, "
             "a trusted owner identity provider, owner-configured Pages projects and credentials, "
             "and a disposable promotion/rollback drill."
