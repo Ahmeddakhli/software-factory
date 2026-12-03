@@ -111,6 +111,9 @@ def _workspace(tmp_path):
     root = tmp_path / "source"
     root.mkdir()
     (root / "app.php").write_text("<?php echo 'not executed';", encoding="utf-8")
+    executable = root / "build.sh"
+    executable.write_text("#!/bin/sh\\necho build\\n", encoding="utf-8")
+    executable.chmod(0o755)
     store = ArtifactStore(tmp_path / "artifacts")
     snapshot = WorkspaceSnapshotBuilder(store, allowed_root=tmp_path).build(
         root,
@@ -166,10 +169,12 @@ def test_sdk_client_transfers_only_verified_workspace_files_without_execution(tm
     assert result.manifest_digest == descriptor["manifest_digest"]
     assert result.file_count == descriptor["file_count"]
     assert sandbox.files["/workspace/app.php"] == b"<?php echo 'not executed';"
+    assert sandbox.files["/workspace/build.sh"] == b"#!/bin/sh\\necho build\\n"
     assert sandbox.commands == [
         "id -u; id -u nobody; id -g nobody; command -v su",
         "mkdir -p -- /workspace",
         "mkdir -p -- /tmp/sf-nobody-home && chown 65534:65534 /tmp/sf-nobody-home && chown -R 65534:65534 /workspace",
+        "chmod 0755 -- /workspace/build.sh",
     ]
 
 
