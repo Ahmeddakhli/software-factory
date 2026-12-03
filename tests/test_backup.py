@@ -16,6 +16,7 @@ from software_factory.backup import (
     create_backup,
     create_backup_key,
     restore_backup,
+    run_backup_restore_drill,
 )
 from software_factory.db import SCHEMA_VERSION, connect
 
@@ -276,3 +277,34 @@ def test_restore_rejects_authenticated_artifact_with_mismatched_content_address(
     with pytest.raises(BackupError, match="content-addressed path"):
         restore_backup(tampered, key_path, tmp_path / "invalid-artifact-restore")
     assert not (tmp_path / "invalid-artifact-restore").exists()
+
+
+
+def test_backup_restore_drill_round_trips_live_state_without_overwriting_it(tmp_path):
+    database, artifact_root, digest = _factory_fixture(tmp_path)
+    key_path = tmp_path / "backup-key.bin"
+    create_backup_key(key_path)
+
+    with connect(database) as connection:
+        before_projects = connection.execute("SELECT COUNT(*) FROM projects").fetchone()[0]
+    original_artifact = ArtifactStore(artifact_root).get_bytes(digest)
+
+    result = run_backup_restore_drill(database, artifact_root, key_path)
+
+    assert result["drill_passed"] is True
+    assert result["restore_verified"] is True
+    assert result["active_factory_overwritten"] is False
+    assert result["backup_encrypted"] is True
+    assert result["database_digest_match"] is True
+    assert result["artifact_count"] == 1
+    assert result["artifact_bytes_verified"] == len(original_artifact)
+    assert result["backup_duration_seconds"] >= 0
+    assert result["restore_duration_seconds"] >= 0
+    assert result["temporary_backup_and_restore_removed"] is True
+    assert result["rpo_measured"] is False
+    assert result["offline_recovery_key_verified"] is False
+    assert not (tmp_path / "drill.sfb").exists()
+    with connect(database) as connection:
+        after_projects = connection.execute("SELECT COUNT(*) FROM projects").fetchone()[0]
+    assert after_projects == before_projects
+    assert ArtifactStore(artifact_root).get_bytes(digest) == original_artifact
