@@ -9,6 +9,8 @@ import pytest
 from software_factory import dispatch_store, service, tool_gateway as gateway_module
 from software_factory.db import session
 from software_factory.cli import main
+from factory_test_support import create_approved_dispatch_attempt
+
 from software_factory.tool_gateway import (
     ToolGatewayError,
     authorize_tool_call,
@@ -16,6 +18,7 @@ from software_factory.tool_gateway import (
     list_capabilities,
     resource_for_argv,
     tool_gateway_status,
+    verify_active_lease,
 )
 from software_factory.tool_execution import (
     ToolExecutionResult,
@@ -46,67 +49,12 @@ def make_running_attempt(database, *, lease_seconds=60):
             target_status=target,
             expected_version=version,
         )
-    dispatch_id = str(uuid.uuid4())
-    attempt_id = str(uuid.uuid4())
-    task_digest = "a" * 64
-    policy_digest = "b" * 64
-    approval = service.request_approval(
+    fixture = create_approved_dispatch_attempt(
         database,
-        work_item_id=item["work_item_id"],
-        action="worker.execute",
-        subject_digest=task_digest,
-        scope={
-            "project_id": "transitx",
-            "work_item_id": item["work_item_id"],
-            "dispatch_id": dispatch_id,
-            "attempt_id": attempt_id,
-            "policy_digest": policy_digest,
-        },
-    )
-    service.decide_approval(
-        database,
-        approval_id=approval["approval_id"],
-        decision="Approved",
-        expected_version=0,
-    )
-    now = datetime.now(timezone.utc)
-    contract = {
-        "schema_version": 1,
-        "dispatch_id": dispatch_id,
-        "attempt_id": attempt_id,
-        "project_id": "transitx",
-        "work_item_id": item["work_item_id"],
-        "work_item_version": 4,
-        "worker_id": "implementer-01",
-        "role": "implementer",
-        "task_digest": task_digest,
-        "policy_digest": policy_digest,
-        "approval_ids": [approval["approval_id"]],
-        "created_at": now.isoformat(),
-        "expires_at": (now + timedelta(minutes=10)).isoformat(),
-        "capabilities": {
-            "filesystem": {"read_paths": ["src", "tests"], "write_paths": ["src"]},
-            "process": {"allowed_argv": [["python", "-m", "pytest"]], "max_processes": 1},
-            "network": "deny",
-            "model": "none",
-            "git": "none",
-            "deployment": "none",
-        },
-        "limits": {
-            "wall_seconds": 600,
-            "cpu_seconds": 300,
-            "memory_mb": 2048,
-            "max_output_bytes": 1048576,
-        },
-    }
-    attempt = dispatch_store.create_dispatch_attempt(database, contract)
-    lease = dispatch_store.claim_dispatch_attempt(
-        database,
-        attempt_id=attempt_id,
-        worker_id="implementer-01",
+        item,
         lease_seconds=lease_seconds,
     )
-    return item, attempt, lease
+    return item, fixture["attempt"], fixture["lease"]
 
 
 def test_filesystem_capability_is_bound_to_attempt_and_consumed_once(tmp_path):
@@ -406,6 +354,8 @@ def test_tool_gateway_status_is_authorization_only():
     assert status["fencing_revocation"] == "automatic"
     assert status["execution_handoff_contract"] == "available"
     assert status["tool_execution"] == "disabled_until_independent_runtime_qualification"
+    assert status["sandbox_runtime_adapter"] == "aca_sandbox_tool_runtime_implemented_unqualified"
+    assert status["network_proxy"] == "not_implemented_direct_egress_denied"
     assert status["worker_execution_enabled"] is False
 
 
@@ -783,3 +733,37 @@ def test_expired_capability_never_reaches_qualified_runtime(tmp_path):
     assert result["reason"] == "capability_expired"
     assert runtime.calls == []
     assert list_capabilities(database, attempt_id=attempt["attempt_id"])[0]["status"] == "Expired"
+
+
+
+def test_runtime_can_revalidate_exact_active_lease_before_each_operation(tmp_path):
+    database = tmp_path / "factory.sqlite3"
+    _item, attempt, lease = make_running_attempt(database)
+
+    result = verify_active_lease(
+        database,
+        attempt_id=attempt["attempt_id"],
+        worker_id="implementer-01",
+        lease_token=lease["lease_token"],
+        fencing_token=lease["fencing_token"],
+    )
+    assert result["active"] is True
+    assert result["attempt_id"] == attempt["attempt_id"]
+    assert result["worker_id"] == "implementer-01"
+
+    with pytest.raises(ToolGatewayError, match="stale dispatch fencing token"):
+        verify_active_lease(
+            database,
+            attempt_id=attempt["attempt_id"],
+            worker_id="implementer-01",
+            lease_token=lease["lease_token"],
+            fencing_token=lease["fencing_token"] + 1,
+        )
+    with pytest.raises(ToolGatewayError, match="dispatch lease token mismatch"):
+        verify_active_lease(
+            database,
+            attempt_id=attempt["attempt_id"],
+            worker_id="implementer-01",
+            lease_token="z" * 64,
+            fencing_token=lease["fencing_token"],
+        )

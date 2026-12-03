@@ -17,6 +17,8 @@ from software_factory.review import (
     reviewer_status,
     TrustedReadOnlyReviewAdapter,
 )
+from factory_test_support import create_approved_dispatch_attempt
+
 from software_factory.verification import (
     record_fixture_verification,
     list_verifications,
@@ -53,60 +55,9 @@ def make_succeeded_attempt(database):
             expected_version=version,
         )
 
-    dispatch_id = str(uuid.uuid4())
-    attempt_id = str(uuid.uuid4())
-    task_digest = "a" * 64
-    policy_digest = "b" * 64
-    approval = service.request_approval(
-        database,
-        work_item_id=item["work_item_id"],
-        action="worker.execute",
-        subject_digest=task_digest,
-        scope={
-            "project_id": "transitx",
-            "work_item_id": item["work_item_id"],
-            "dispatch_id": dispatch_id,
-            "attempt_id": attempt_id,
-            "policy_digest": policy_digest,
-        },
-    )
-    service.decide_approval(
-        database,
-        approval_id=approval["approval_id"],
-        decision="Approved",
-        expected_version=0,
-    )
-    now = datetime.now(timezone.utc)
-    contract = {
-        "schema_version": 1,
-        "dispatch_id": dispatch_id,
-        "attempt_id": attempt_id,
-        "project_id": "transitx",
-        "work_item_id": item["work_item_id"],
-        "work_item_version": 4,
-        "worker_id": "implementer-01",
-        "role": "implementer",
-        "task_digest": task_digest,
-        "policy_digest": policy_digest,
-        "approval_ids": [approval["approval_id"]],
-        "created_at": now.isoformat(),
-        "expires_at": (now + timedelta(minutes=10)).isoformat(),
-        "capabilities": {
-            "filesystem": {"read_paths": ["src", "tests"], "write_paths": ["src"]},
-            "process": {"allowed_argv": [["python", "-m", "pytest"]], "max_processes": 1},
-            "network": "deny",
-            "model": "none",
-            "git": "none",
-            "deployment": "none",
-        },
-        "limits": {
-            "wall_seconds": 600,
-            "cpu_seconds": 300,
-            "memory_mb": 2048,
-            "max_output_bytes": 1048576,
-        },
-    }
-    attempt = dispatch_store.create_dispatch_attempt(database, contract)
+    fixture = create_approved_dispatch_attempt(database, item)
+    attempt = fixture["attempt"]
+    attempt_id = fixture["attempt_id"]
     result = RuntimeSupervisor(
         str(database),
         FixtureRuntime({"pass": ExecutionResult(exit_code=0, stdout="fixture only")}),
