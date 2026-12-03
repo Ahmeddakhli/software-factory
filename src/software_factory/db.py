@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator
 
-SCHEMA_VERSION = 18
+SCHEMA_VERSION = 19
 
 _MIGRATIONS = {
     1: """
@@ -879,6 +879,104 @@ _MIGRATIONS = {
     CREATE TRIGGER deployment_runs_no_delete
     BEFORE DELETE ON deployment_runs
     BEGIN SELECT RAISE(ABORT, 'deployment runs are retained for audit'); END;
+    """,
+
+
+    19: """
+    CREATE TABLE approval_principal_bindings (
+        binding_id TEXT PRIMARY KEY,
+        approval_id TEXT NOT NULL REFERENCES approvals(approval_id),
+        decision_version INTEGER NOT NULL CHECK (decision_version >= 1),
+        decision_status TEXT NOT NULL CHECK (decision_status IN ('Approved', 'Denied', 'Revoked')),
+        action TEXT NOT NULL,
+        subject_digest TEXT NOT NULL CHECK (
+            length(subject_digest) = 64 AND subject_digest NOT GLOB '*[^0-9a-f]*'
+        ),
+        issuer TEXT NOT NULL,
+        subject_id TEXT NOT NULL,
+        roles_json TEXT NOT NULL CHECK (json_valid(roles_json)),
+        authn_context TEXT NOT NULL,
+        assurance_level TEXT NOT NULL CHECK (assurance_level IN ('low', 'substantial', 'high')),
+        signer_id TEXT NOT NULL,
+        claims_digest TEXT NOT NULL CHECK (
+            length(claims_digest) = 64 AND claims_digest NOT GLOB '*[^0-9a-f]*'
+        ),
+        assertion_id TEXT NOT NULL UNIQUE,
+        audience TEXT NOT NULL,
+        session_binding_digest TEXT NOT NULL CHECK (
+            length(session_binding_digest) = 64 AND session_binding_digest NOT GLOB '*[^0-9a-f]*'
+        ),
+        attestation_json TEXT NOT NULL CHECK (json_valid(attestation_json)),
+        created_at TEXT NOT NULL,
+        UNIQUE(approval_id, decision_version)
+    );
+    CREATE INDEX idx_approval_principal_bindings_approval
+        ON approval_principal_bindings(approval_id, decision_version DESC);
+    CREATE TRIGGER approval_principal_bindings_validate
+    BEFORE INSERT ON approval_principal_bindings
+    WHEN NOT EXISTS (
+        SELECT 1 FROM approvals a
+        WHERE a.approval_id = NEW.approval_id
+          AND a.version = NEW.decision_version
+          AND a.status = NEW.decision_status
+          AND a.action = NEW.action
+          AND a.subject_digest = NEW.subject_digest
+          AND json_extract(NEW.attestation_json, '$.issuer') = NEW.issuer
+          AND json_extract(NEW.attestation_json, '$.subject_id') = NEW.subject_id
+          AND json_extract(NEW.attestation_json, '$.authn_context') = NEW.authn_context
+          AND json_extract(NEW.attestation_json, '$.assurance_level') = NEW.assurance_level
+          AND json_extract(NEW.attestation_json, '$.attestation.signer_id') = NEW.signer_id
+          AND json_extract(NEW.attestation_json, '$.audience') = NEW.audience
+          AND json_extract(NEW.attestation_json, '$.session_binding_digest') = NEW.session_binding_digest
+          AND json_extract(NEW.attestation_json, '$.assertion_id') = NEW.assertion_id
+          AND EXISTS (
+              SELECT 1 FROM json_each(NEW.roles_json) r WHERE r.value = 'approver'
+          )
+          AND EXISTS (
+              SELECT 1 FROM json_each(NEW.attestation_json, '$.roles') r WHERE r.value = 'approver'
+          )
+    )
+    BEGIN SELECT RAISE(ABORT, 'approval principal binding must match the exact signed decision'); END;
+    CREATE TRIGGER approval_principal_bindings_no_update
+    BEFORE UPDATE ON approval_principal_bindings
+    BEGIN SELECT RAISE(ABORT, 'approval principal bindings are immutable'); END;
+    CREATE TRIGGER approval_principal_bindings_no_delete
+    BEFORE DELETE ON approval_principal_bindings
+    BEGIN SELECT RAISE(ABORT, 'approval principal bindings are retained for audit'); END;
+
+    DROP TRIGGER deployment_runs_validate_approval;
+    CREATE TRIGGER deployment_runs_validate_approval
+    BEFORE INSERT ON deployment_runs
+    WHEN NOT EXISTS (
+        SELECT 1
+        FROM approvals a
+        JOIN work_items w ON w.work_item_id = a.work_item_id
+        JOIN approval_principal_bindings p
+          ON p.approval_id = a.approval_id
+         AND p.decision_version = a.version - 1
+        WHERE a.approval_id = NEW.approval_id
+          AND a.work_item_id = NEW.work_item_id
+          AND w.project_id = NEW.project_id
+          AND a.action = 'deploy.' || NEW.environment
+          AND a.subject_digest = NEW.plan_digest
+          AND a.status = 'Consumed'
+          AND p.decision_status = 'Approved'
+          AND p.action = a.action
+          AND p.subject_digest = a.subject_digest
+          AND p.issuer = 'software-factory-local-owner'
+          AND json_extract(p.roles_json, '$[0]') = 'approver'
+          AND json_extract(a.scope_json, '$.project_id') = NEW.project_id
+          AND json_extract(a.scope_json, '$.work_item_id') = NEW.work_item_id
+          AND json_extract(a.scope_json, '$.provider_id') = NEW.provider_id
+          AND json_extract(a.scope_json, '$.target_id') = NEW.target_id
+          AND json_extract(a.scope_json, '$.environment') = NEW.environment
+          AND json_extract(a.scope_json, '$.branch') = NEW.branch
+          AND json_extract(a.scope_json, '$.commit_sha') = NEW.commit_sha
+          AND json_extract(a.scope_json, '$.artifact_digest') = NEW.artifact_digest
+          AND json_extract(a.scope_json, '$.plan_digest') = NEW.plan_digest
+          AND json_extract(a.scope_json, '$.previous_deployment_id') = COALESCE(NEW.previous_deployment_id, 'none')
+    )
+    BEGIN SELECT RAISE(ABORT, 'deployment run requires exact consumed approval with trusted owner attestation'); END;
     """,
 
 }
