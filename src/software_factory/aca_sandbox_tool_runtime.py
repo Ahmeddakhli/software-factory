@@ -68,6 +68,7 @@ class AcaSandboxToolRuntime:
         self.workspace: dict[str, Any] | None = None
         self._deadline: datetime | None = None
         self.cpu_seconds: int | None = None
+        self.allowed_argv: list[list[str]] | None = None
         self.max_output_bytes: int | None = None
         self._output_bytes_used = 0
         self._opened = False
@@ -140,8 +141,21 @@ class AcaSandboxToolRuntime:
         ):
             raise ToolGatewayError("sandbox tool runtime v1 requires network, model, git, and deployment to be denied")
         process = capabilities.get("process")
-        if not isinstance(process, dict) or type(process.get("max_processes")) is not int or process["max_processes"] != 1:
-            raise ToolGatewayError("sandbox tool runtime v1 supports one process at a time")
+        allowed_argv = process.get("allowed_argv") if isinstance(process, dict) else None
+        if (
+            not isinstance(process, dict)
+            or type(process.get("max_processes")) is not int
+            or process["max_processes"] != 1
+            or not isinstance(allowed_argv, list)
+            or not allowed_argv
+            or any(
+                not isinstance(argv, list) or not argv
+                or any(not isinstance(part, str) or not part or "\\x00" in part for part in argv)
+                for argv in allowed_argv
+            )
+        ):
+            raise ToolGatewayError("sandbox tool runtime v1 requires an exact process argv allowlist and one process")
+        self.allowed_argv = allowed_argv
         if (
             type(limits.get("wall_seconds")) is not int
             or not 1 <= limits["wall_seconds"] <= self.spec.max_runtime_seconds
@@ -291,8 +305,11 @@ class AcaSandboxToolRuntime:
                 argv = json.loads(resource)
             except json.JSONDecodeError as error:
                 raise ValueError("process.exec resource is not canonical JSON argv") from error
-            if not isinstance(argv, list) or not argv or any(not isinstance(part, str) for part in argv):
-                raise ValueError("process.exec resource must be a non-empty string argv array")
+            if (
+                not isinstance(argv, list) or not argv or any(not isinstance(part, str) for part in argv)
+                or self.allowed_argv is None or argv not in self.allowed_argv
+            ):
+                raise ToolGatewayError("process.exec argv is not in the exact dispatch allowlist")
             command = shlex.join(argv)
             result_queue: queue.Queue[tuple[bool, Any]] = queue.Queue(maxsize=1)
             active_sandbox_id = self.sandbox_id
