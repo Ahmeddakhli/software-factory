@@ -77,3 +77,12 @@ No Worker execution, remote model invocation, Git push/merge, or deployment is e
 The CLI requires an interactive terminal before `approve`, `deny`, or `revoke` can change an approval. The operator must type the complete approval ID shown in the prompt. This blocks accidental or non-interactive automation from making caller-asserted decisions through the CLI.
 
 This is an explicit human-confirmation safeguard, **not strong user authentication**. Generic local approval decisions remain caller-asserted until a production host identity provider is configured. Do not treat this prompt as proof of a separately authenticated reviewer. Trusted SDD review still requires the independent, session-bound host identity path.
+
+
+## Trusted owner identity for operation approvals
+
+Generic operation approvals can now be decided through `TrustedHostIdentity.decide_operation_approval`. The host must provide a signed, session-bound assertion with the `owner` role and an audience bound to the exact approval ID, decision, and next version:
+
+`software-factory:approval:<approval-id>:<Approved|Denied|Revoked>:<next-version>`
+
+The Factory verifies the assertion, consumes its assertion ID in the persistent replay ledger, and records an append-only `approval_decision_principal_bindings` row in the same transaction as the approval state/event update. A missing host identity provider does not silently fall back to trusted identity: the existing CLI path remains explicitly caller-asserted and should be treated as a local experimental workflow, not as a production human-authentication boundary. SDD artifact approvals continue to use the distinct reviewer path and author/reviewer separation.
