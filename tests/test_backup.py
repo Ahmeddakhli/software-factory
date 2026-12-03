@@ -197,3 +197,30 @@ def test_restore_remains_compatible_with_legacy_v1_gzip_backups(tmp_path):
     restored_store = ArtifactStore(tmp_path / "legacy-restored" / "artifacts")
     assert restored["restored"] is True
     assert restored_store.get_bytes(digest) == b"verified immutable artifact"
+
+
+
+def test_backup_rejects_symlinked_artifact_entries(tmp_path):
+    database, artifact_root, digest = _factory_fixture(tmp_path)
+    artifact = artifact_root / "sha256" / digest[:2] / digest
+    outside = tmp_path / "outside.bin"
+    outside.write_bytes(artifact.read_bytes())
+    artifact.unlink()
+    artifact.symlink_to(outside)
+    key = tmp_path / "backup-key.bin"
+    create_backup_key(key)
+
+    with pytest.raises(BackupError, match="non-regular or invalid artifact"):
+        create_backup(database, artifact_root, tmp_path / "backup.sfb", key)
+
+
+def test_restore_rejects_symlinked_backup_input(tmp_path):
+    database, artifact_root, _ = _factory_fixture(tmp_path)
+    key, backup, _ = _backup(tmp_path, database, artifact_root)
+    outside = tmp_path / "outside-backup.sfb"
+    outside.write_bytes(backup.read_bytes())
+    linked = tmp_path / "linked-backup.sfb"
+    linked.symlink_to(outside)
+
+    with pytest.raises(BackupError, match="regular, non-symlink"):
+        restore_backup(linked, key, tmp_path / "restore")
