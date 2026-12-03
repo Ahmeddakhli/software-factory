@@ -5,6 +5,8 @@ def test_aca_worker_image_has_root_supervisor_and_nonroot_project_execution():
     dockerfile = Path("deploy/aca-sandbox/worker/Dockerfile").read_text(encoding="utf-8")
 
     assert "FROM python:3.12-slim-bookworm@sha256:" in dockerfile
+    assert "COPY src/software_factory /usr/local/lib/python3.12/site-packages/software_factory" in dockerfile
+    assert "pip install" not in dockerfile
     assert "USER root" in dockerfile
     assert "id -u nobody" in dockerfile
     assert "id -g nobody" in dockerfile
