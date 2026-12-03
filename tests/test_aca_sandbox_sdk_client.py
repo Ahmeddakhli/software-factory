@@ -247,6 +247,7 @@ def test_sdk_adapter_rejects_build_archive_digest_mismatch():
     }
     sandbox = FakeSandbox(exec_responses=[
         SimpleNamespace(exit_code=0, stdout="", stderr=""),
+        _tempdir_response("sf-build-"),
         SimpleNamespace(exit_code=0, stdout=json.dumps(metadata), stderr=""),
     ], build_archive=archive)
     client, _ = _client(sandbox)
