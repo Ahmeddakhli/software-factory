@@ -205,7 +205,6 @@ def test_broker_requires_preview_and_rolls_back_unhealthy_staging_release(tmp_pa
     preview_broker = CloudflarePagesDeploymentBroker(
         database, CloudflarePagesClient(_config(), transport=preview_transport),
         qualification_check=lambda: True,
-        approval_identity_check=lambda: True,
     )
     preview_approval = _approve(database, preview_broker, output, work_item_id, "preview")
     preview = preview_broker.deploy_static(
@@ -234,7 +233,6 @@ def test_broker_requires_preview_and_rolls_back_unhealthy_staging_release(tmp_pa
     first_staging_broker = CloudflarePagesDeploymentBroker(
         database, CloudflarePagesClient(_config(), transport=first_staging_transport),
         qualification_check=lambda: True,
-        approval_identity_check=lambda: True,
     )
     first_approval = _approve(database, first_staging_broker, output, work_item_id, "staging")
     first_staging = first_staging_broker.deploy_static(
@@ -271,7 +269,6 @@ def test_broker_requires_preview_and_rolls_back_unhealthy_staging_release(tmp_pa
     second_staging_broker = CloudflarePagesDeploymentBroker(
         database, CloudflarePagesClient(_config(), transport=second_staging_transport),
         qualification_check=lambda: True,
-        approval_identity_check=lambda: True,
     )
     second_approval = _approve(
         database, second_staging_broker, output, work_item_id, "staging",
@@ -315,7 +312,6 @@ def test_broker_marks_production_recovery_required_when_no_previous_release_exis
     preview_broker = CloudflarePagesDeploymentBroker(
         database, CloudflarePagesClient(_config(), transport=preview_transport),
         qualification_check=lambda: True,
-        approval_identity_check=lambda: True,
     )
     preview_approval = _approve(database, preview_broker, output, work_item_id, "preview", commit="b" * 40)
     preview = preview_broker.deploy_static(
@@ -344,7 +340,6 @@ def test_broker_marks_production_recovery_required_when_no_previous_release_exis
     staging_broker = CloudflarePagesDeploymentBroker(
         database, CloudflarePagesClient(_config(), transport=staging_transport),
         qualification_check=lambda: True,
-        approval_identity_check=lambda: True,
     )
     staging_approval = _approve(database, staging_broker, output, work_item_id, "staging", commit="b" * 40)
     staging = staging_broker.deploy_static(
@@ -373,7 +368,6 @@ def test_broker_marks_production_recovery_required_when_no_previous_release_exis
     production_broker = CloudflarePagesDeploymentBroker(
         database, CloudflarePagesClient(_config(), transport=production_transport),
         qualification_check=lambda: True,
-        approval_identity_check=lambda: True,
     )
     production_approval = _approve(
         database, production_broker, output, work_item_id, "production", commit="b" * 40
@@ -434,7 +428,6 @@ def test_broker_marks_recovery_required_when_staging_rollback_fails(tmp_path):
     preview_broker = CloudflarePagesDeploymentBroker(
         database, CloudflarePagesClient(_config(), transport=preview_transport),
         qualification_check=lambda: True,
-        approval_identity_check=lambda: True,
     )
     preview_approval = _approve(database, preview_broker, output, work_item_id, "preview", commit=commit)
     preview = preview_broker.deploy_static(
@@ -453,7 +446,6 @@ def test_broker_marks_recovery_required_when_staging_rollback_fails(tmp_path):
     staging_broker = CloudflarePagesDeploymentBroker(
         database, CloudflarePagesClient(_config(), transport=staging_transport),
         qualification_check=lambda: True,
-        approval_identity_check=lambda: True,
     )
     staging_approval = _approve(database, staging_broker, output, work_item_id, "staging", commit=commit)
     staging = staging_broker.deploy_static(
@@ -474,7 +466,6 @@ def test_broker_marks_recovery_required_when_staging_rollback_fails(tmp_path):
     failed_broker = CloudflarePagesDeploymentBroker(
         database, CloudflarePagesClient(_config(), transport=failed_transport),
         qualification_check=lambda: True,
-        approval_identity_check=lambda: True,
     )
     failed_approval = _approve(
         database, failed_broker, output, work_item_id, "staging",
