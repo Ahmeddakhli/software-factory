@@ -134,6 +134,16 @@ def test_cli_client_rejects_disk_image_without_exact_pinned_oci_digest():
     assert client.verify_disk_image(DISK_ID, DIGEST) is False
 
 
+def test_cli_client_clears_previous_disk_verification_when_recheck_fails():
+    runner = FakeRunner()
+    client = _client(runner)
+    assert client.verify_disk_image(DISK_ID, DIGEST) is True
+
+    runner.disk_base = "docker.io/library/python:3.12"
+    assert client.verify_disk_image(DISK_ID, DIGEST) is False
+    assert client._verified_images == {}
+
+
 def test_cli_client_rejects_unpinned_cli_version_before_auth_or_resource_calls():
     runner = FakeRunner(version="aca 1.0.0-preview.4")
     client = _client(runner)
