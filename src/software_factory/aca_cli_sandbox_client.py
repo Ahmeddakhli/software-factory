@@ -39,11 +39,11 @@ _SANDBOX_ID = re.compile(r"^[A-Za-z0-9-]{8,128}$")
 _MAX_ARCHIVE_BYTES = 25 * 1024 * 1024
 _MAX_COMMAND_CHARS = 32_768
 _RUNNER_COMMAND = re.compile(
-    r"^PYTHONPATH=/tmp/sf-lib python -m software_factory\\.sandbox_command_runner "
+    r"^PYTHONPATH=/tmp/sf-lib python -m software_factory\.sandbox_command_runner "
     r"--payload-base64 [A-Za-z0-9_-]+={0,2}$"
 )
 _EXTRACTOR_COMMAND = re.compile(
-    r"^PYTHONPATH=/tmp/sf-lib python -m software_factory\\.sandbox_workspace_extractor "
+    r"^PYTHONPATH=/tmp/sf-lib python -m software_factory\.sandbox_workspace_extractor "
     r"--payload-base64 [A-Za-z0-9_-]+={0,2}$"
 )
 
