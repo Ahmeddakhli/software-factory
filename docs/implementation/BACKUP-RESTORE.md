@@ -47,3 +47,8 @@ Restore refuses an existing destination. It authenticates the ciphertext before 
 - Key storage is an owner-managed local file, not an OS keychain, HSM, or cloud KMS.
 - A successful unit test is not an operational recovery drill. Before relying on backups, create a disposable backup on the intended host, restore it to a fresh directory, verify application-level reads and artifact access, measure backup/restore time, and record RPO/RTO.
 - Readiness must remain unproven until the owner has separately verified the offline recovery-key copy and the host-specific drill.
+
+
+## Format hardening
+
+New backups use uncompressed tar payloads inside the AES-256-GCM envelope (format v2), so the configured archive-size limit applies to the actual payload and cannot be bypassed with a gzip expansion bomb. Restore remains backward-compatible with existing authenticated v1 gzip backups. The format version is recorded in the backup command result.
