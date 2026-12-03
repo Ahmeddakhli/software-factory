@@ -7,7 +7,9 @@ disposable ACA sandbox. Direct network operations remain denied by dispatch v1.
 from __future__ import annotations
 
 import json
+import queue
 import shlex
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -83,6 +85,18 @@ class AcaSandboxToolRuntime:
             lease_token=self.lease_token,
             fencing_token=self.fencing_token,
         )
+
+    def _assert_lease_or_close(self) -> None:
+        try:
+            self._assert_lease(
+                self.attempt_id,
+                self.worker_id,
+                self.lease_token,
+                self.fencing_token,
+            )
+        except Exception as error:
+            self.close()
+            raise ToolGatewayError("dispatch lease was revoked or expired; sandbox session terminated") from error
 
     def _load_dispatch_contract(self) -> dict[str, Any]:
         with session(self.database_path) as connection:
@@ -179,12 +193,11 @@ class AcaSandboxToolRuntime:
                 try:
                     if self.client.delete_sandbox(self.sandbox_id) is not True:
                         raise AcaSandboxCleanupError("failed to confirm sandbox deletion after session setup failure")
+                    self.sandbox_id = None
                 except AcaSandboxCleanupError:
                     raise
                 except Exception as error:
                     raise AcaSandboxCleanupError("sandbox cleanup failed after session setup failure") from error
-                finally:
-                    self.sandbox_id = None
             raise
 
     def execute_tool(
@@ -202,12 +215,20 @@ class AcaSandboxToolRuntime:
         if not self._opened or self.sandbox_id is None:
             raise AcaSandboxError("tool runtime session is not open")
         self.assert_qualified()
-        self._assert_lease(attempt_id, worker_id, lease_token, fencing_token)
+        if (
+            attempt_id != self.attempt_id
+            or worker_id != self.worker_id
+            or lease_token != self.lease_token
+            or fencing_token != self.fencing_token
+        ):
+            raise ToolGatewayError("tool runtime request does not match its bound attempt and lease")
+        self._assert_lease_or_close()
         if type(max_output_bytes) is not int or not 1 <= max_output_bytes <= 1024 * 1024:
             raise ValueError("max_output_bytes is invalid")
 
         if operation == "filesystem.read":
             data = self.client.read_workspace_file(self.sandbox_id, resource)
+            self._assert_lease_or_close()
             if len(data) > max_output_bytes:
                 raise AcaSandboxError("filesystem read exceeds the authorized output limit")
             return ToolExecutionResult(
@@ -220,6 +241,7 @@ class AcaSandboxToolRuntime:
             if payload is None:
                 raise ValueError("filesystem.write requires a byte payload")
             digest = self.client.write_workspace_file(self.sandbox_id, resource, payload)
+            self._assert_lease_or_close()
             return ToolExecutionResult(
                 operation=operation,
                 resource=resource,
@@ -234,11 +256,30 @@ class AcaSandboxToolRuntime:
             if not isinstance(argv, list) or not argv or any(not isinstance(part, str) for part in argv):
                 raise ValueError("process.exec resource must be a non-empty string argv array")
             command = shlex.join(argv)
-            result = self.client.execute(
-                self.sandbox_id,
-                command,
-                timeout_seconds=min(60, self.spec.max_runtime_seconds),
-            )
+            result_queue: queue.Queue[tuple[bool, Any]] = queue.Queue(maxsize=1)
+
+            def run_sandbox_command() -> None:
+                try:
+                    result_queue.put((True, self.client.execute(
+                        self.sandbox_id,
+                        command,
+                        timeout_seconds=min(60, self.spec.max_runtime_seconds),
+                    )))
+                except BaseException as error:
+                    result_queue.put((False, error))
+
+            worker = threading.Thread(target=run_sandbox_command, daemon=True)
+            worker.start()
+            while True:
+                try:
+                    succeeded, value = result_queue.get(timeout=0.25)
+                    if not succeeded:
+                        raise value
+                    result = value
+                    break
+                except queue.Empty:
+                    self._assert_lease_or_close()
+            self._assert_lease_or_close()
             stdout = result.stdout.encode("utf-8")
             stderr = result.stderr.encode("utf-8")
             if len(stdout) + len(stderr) > max_output_bytes:
@@ -257,12 +298,10 @@ class AcaSandboxToolRuntime:
             self._opened = False
             return
         sandbox_id = self.sandbox_id
-        try:
-            if self.client.delete_sandbox(sandbox_id) is not True:
-                raise AcaSandboxCleanupError("ACA Sandbox deletion could not be confirmed")
-        finally:
-            self.sandbox_id = None
-            self._opened = False
+        if self.client.delete_sandbox(sandbox_id) is not True:
+            raise AcaSandboxCleanupError("ACA Sandbox deletion could not be confirmed")
+        self.sandbox_id = None
+        self._opened = False
 
     def __enter__(self) -> "AcaSandboxToolRuntime":
         return self.open()
