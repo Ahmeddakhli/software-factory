@@ -19,6 +19,7 @@ from software_factory.db import session
 from software_factory.sdd_contracts import validate_sdd_artifact
 from software_factory.service import _append_event, _now
 from software_factory.principal_attestation import TrustedPrincipalAttestationGate
+from software_factory.principal_assertion_replay import consume_principal_assertion
 
 _MAX_CONTENT_BYTES = 256 * 1024
 _MAX_PROVENANCE_BYTES = 8 * 1024
@@ -163,6 +164,18 @@ def register_sdd_revision(
                 raise SDDRevisionError(
                     "verification evidence must bind a specification revision with the exact project, WorkItem, and artifact ID"
                 )
+
+        if verified_principal is not None and principal_expected_audience is not None:
+            operation_id = _digest(
+                f"{project_id}:{work_item_id}:{artifact_type}:{artifact_id}:{artifact_digest}"
+            )
+            consume_principal_assertion(
+                connection,
+                verified_principal,
+                operation_kind="sdd.revision.register",
+                operation_id=operation_id,
+                consumed_at=_now(),
+            )
 
         latest = connection.execute(
             """SELECT revision_number, artifact_digest FROM sdd_artifact_revisions
