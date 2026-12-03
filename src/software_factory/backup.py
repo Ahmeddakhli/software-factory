@@ -6,6 +6,7 @@ They are encrypted before leaving the process and restore only into a new direct
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
 import os
 import secrets
@@ -47,9 +48,12 @@ def backup_status() -> dict[str, Any]:
     """Describe backup capabilities without reading keys, databases, or the filesystem."""
     return {
         "encrypted_backup": "available",
-        "format_version": 2,
+        "format_version": 3,
         "cipher": "AES-256-GCM",
-        "key_custody": "owner_managed_external_file",
+        "key_custody": "owner_managed_external_key_files",
+        "key_rotation": "per_backup_sha256_key_id",
+        "recovery_key_copy_verification": "available",
+        "offline_disconnect": "manual_physical_confirmation_required",
         "backup_scope": "full_factory_instance",
         "restore_target": "new_directory_only",
         "operational_proof": "not_proven",
@@ -58,7 +62,8 @@ def backup_status() -> dict[str, Any]:
         "remote_upload": False,
         "reason": (
             "A disposable host-specific restore drill, RPO/RTO measurement, and "
-            "separate offline recovery-key verification are still required."
+            "separate-filesystem recovery-key verification and physical offline disconnection "
+            "are still required; software cannot prove that a recovery medium is disconnected."
         ),
     }
 
@@ -79,10 +84,15 @@ def create_backup_key(path: str | Path) -> dict[str, Any]:
             os.fsync(stream.fileno())
     except FileExistsError as error:
         raise BackupError("backup key path already exists") from error
-    return {"key_file": str(target), "key_bytes": _KEY_BYTES, "created": True}
+    return {
+        "key_file": str(target),
+        "key_bytes": _KEY_BYTES,
+        "key_id": hashlib.sha256(key).hexdigest(),
+        "created": True,
+    }
 
 
-def _load_key(path: str | Path) -> bytes:
+def _load_key_with_metadata(path: str | Path) -> tuple[bytes, os.stat_result]:
     target = Path(path).expanduser()
     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
     try:
@@ -101,9 +111,47 @@ def _load_key(path: str | Path) -> bytes:
             key = stream.read(_KEY_BYTES + 1)
         if len(key) != _KEY_BYTES:
             raise BackupError("backup key changed while being read")
-        return key
+        return key, metadata
     finally:
         os.close(descriptor)
+
+
+def _load_key(path: str | Path) -> bytes:
+    return _load_key_with_metadata(path)[0]
+
+
+def verify_backup_key_copies(
+    primary_key_path: str | Path,
+    recovery_key_path: str | Path,
+) -> dict[str, Any]:
+    """Verify matching owner-only key copies and report storage separation honestly."""
+    primary_path = Path(primary_key_path).expanduser().absolute()
+    recovery_path = Path(recovery_key_path).expanduser().absolute()
+    if primary_path == recovery_path:
+        raise BackupError("primary and recovery key paths must be different")
+    primary_key, primary_info = _load_key_with_metadata(primary_path)
+    recovery_key, recovery_info = _load_key_with_metadata(recovery_path)
+    if (
+        primary_info.st_dev == recovery_info.st_dev
+        and primary_info.st_ino == recovery_info.st_ino
+    ):
+        raise BackupError("primary and recovery key files must be separate file copies")
+    if not hmac.compare_digest(primary_key, recovery_key):
+        raise BackupError("recovery key copy does not match the primary key")
+    separate_filesystem = primary_info.st_dev != recovery_info.st_dev
+    return {
+        "recovery_copy_verified": True,
+        "key_id": hashlib.sha256(primary_key).hexdigest(),
+        "separate_filesystem": separate_filesystem,
+        "offline_recovery_proof": (
+            "separate_filesystem_copy_verified_disconnect_required"
+            if separate_filesystem
+            else "same_filesystem_copy_only"
+        ),
+        "physical_disconnect_required": True,
+        "primary_key_file": primary_path.name,
+        "recovery_key_file": recovery_path.name,
+    }
 
 
 def _require_crypto() -> Any:
