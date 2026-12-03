@@ -28,18 +28,20 @@ sf approval request \
   --ttl-seconds 600
 ```
 
-Approve or deny a pending request (new requests start at version 0):
+Approve or deny a pending request through the local experimental caller-asserted path (new requests start at version 0):
 
 ```bash
-sf approval approve --id <approval-uuid> --expected-version 0
-sf approval deny --id <approval-uuid> --expected-version 0
+sf approval approve --id <approval-uuid> --expected-version 0 --allow-caller-asserted-local
+sf approval deny --id <approval-uuid> --expected-version 0 --allow-caller-asserted-local
 ```
 
 Revoke a pending or approved request using its current version:
 
 ```bash
-sf approval revoke --id <approval-uuid> --expected-version 1
+sf approval revoke --id <approval-uuid> --expected-version 1 --allow-caller-asserted-local
 ```
+
+The local path is disabled by default. The explicit flag is for isolated local experiments only; the CLI still requires an interactive terminal and typing the complete approval ID. It does not authenticate the human.
 
 Consume the approval for the exact operation:
 
@@ -62,7 +64,7 @@ sf approval list --work-item <work-item-uuid>
 ## Security boundary and limitations
 
 This is an experimental persistence and matching mechanism, **not yet a complete authorization system**:
-- It does not authenticate the human who ran `sf approval approve`; the local CLI/database trust model is still provisional.
+- The local caller-asserted CLI decision path is disabled by default and requires the explicit `--allow-caller-asserted-local` experimental flag. It still does not authenticate the human who ran the command; the local CLI/database trust model is provisional.
 - It does not compute the digest from a Git tree, patch, or artifact. The caller must supply a digest from the exact immutable input, and a future Tool Gateway must independently recompute and compare it.
 - It does not itself grant a Worker filesystem, process, model, GitHub, or deployment capability.
 - It does not protect the SQLite file from a host administrator or a process with direct write access.
