@@ -899,7 +899,11 @@ finally:
             "PATH=/usr/local/bin:/usr/bin:/bin "
             + launcher
         )
-        worker_command = f"prlimit --cpu={cpu_seconds}:{cpu_seconds} -- {worker_command}"
+        worker_command = (
+            f"prlimit --cpu={cpu_seconds}:{cpu_seconds} "
+            "--nproc=256:256 --nofile=512:512 --fsize=209715200:209715200 -- "
+            f"{worker_command}"
+        )
         wrapped = f"timeout --signal=TERM --kill-after=5s {timeout_seconds + 5}s {worker_command}"
         result = sandbox.exec(wrapped)
         _run_supervisor_command(
