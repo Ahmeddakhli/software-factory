@@ -177,7 +177,7 @@ def test_deployment_run_consumes_exact_approval_atomically_and_is_idempotent(tmp
 
 def test_mismatched_approval_scope_cannot_create_a_deployment_run(tmp_path):
     database, work_item_id = _fixture(tmp_path)
-    approval_id, digest, scope, _ = _approval(database, work_item_id, "preview")
+    approval_id, digest, scope, trust_store = _approval(database, work_item_id, "preview")
     wrong_scope = {**scope, "target_id": "attacker-project"}
 
     with pytest.raises(ValueError, match="scope mismatch"):
@@ -187,6 +187,7 @@ def test_mismatched_approval_scope_cannot_create_a_deployment_run(tmp_path):
             action="deploy.preview",
             subject_digest=digest,
             scope=wrong_scope,
+            owner_trust_store_path=trust_store,
         )
 
     assert service.list_approvals(database, work_item_id=work_item_id)[0]["status"] == "Approved"
