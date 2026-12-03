@@ -163,7 +163,7 @@ def test_sdk_client_transfers_only_verified_workspace_files_without_execution(tm
     client = AcaSandboxSdkClient(FakeGroupClient(sandbox), spec=_spec())
     client._sandboxes[sandbox.sandbox_id] = sandbox
 
-    result = client.transfer_workspace(sandbox.id, archive, descriptor)
+    result = client.transfer_workspace(sandbox.sandbox_id, archive, descriptor)
 
     assert result.archive_digest == descriptor["artifact_digest"]
     assert result.manifest_digest == descriptor["manifest_digest"]
@@ -181,16 +181,16 @@ def test_sdk_client_transfers_only_verified_workspace_files_without_execution(tm
 def test_sdk_client_executes_only_inside_sandbox_with_bounded_timeout():
     sandbox = FakeSandbox()
     client = AcaSandboxSdkClient(FakeGroupClient(sandbox), spec=_spec())
-    client._sandboxes[sandbox.id] = sandbox
+    client._sandboxes[sandbox.sandbox_id] = sandbox
 
-    result = client.execute(sandbox.id, "phpunit --testsuite Unit", timeout_seconds=60)
+    result = client.execute(sandbox.sandbox_id, "phpunit --testsuite Unit", timeout_seconds=60)
 
     assert result.exit_code == 0
     assert result.stdout == "command-output"
     assert sandbox.commands[0] == "id -u; id -u nobody; id -g nobody; command -v su"
     assert sandbox.commands[1].startswith("timeout --signal=TERM --kill-after=5s 60s su -s /bin/bash nobody -c ")
     with pytest.raises(ValueError, match="immutable sandbox limit"):
-        client.execute(sandbox.id, "echo unsafe", timeout_seconds=121)
+        client.execute(sandbox.sandbox_id, "echo unsafe", timeout_seconds=121)
 
 
 def test_sdk_client_collects_build_output_with_source_provenance(tmp_path):
@@ -208,10 +208,10 @@ def test_sdk_client_collects_build_output_with_source_provenance(tmp_path):
     sandbox.build_archive = archive
     group = FakeGroupClient(sandbox)
     client = AcaSandboxSdkClient(group, spec=_spec())
-    client._sandboxes[sandbox.id] = sandbox
+    client._sandboxes[sandbox.sandbox_id] = sandbox
 
     result = client.collect_build_output(
-        sandbox.id,
+        sandbox.sandbox_id,
         "dist",
         source_repository=REPOSITORY,
         source_revision=REVISION,
