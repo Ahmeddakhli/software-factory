@@ -9,6 +9,7 @@ from software_factory.aca_sandbox_runtime import (
     AcaSandboxError,
     AcaSandboxRuntime,
     AcaSandboxSpec,
+    BuildArtifactTransferResult,
     WorkspaceTransferResult,
 )
 from software_factory.runtime import ExecutionResult, RuntimeNotQualified
@@ -34,7 +35,7 @@ class FakeGate:
 
 
 class FakeClient:
-    def __init__(self, *, policy=None, transfer_mismatch=False, delete_ok=True, image_ok=True, state="Running"):
+    def __init__(self, *, policy=None, transfer_mismatch=False, delete_ok=True, image_ok=True, state="Running", build_output_result=None):
         self.calls = []
         self.policy = policy or {
             "http": {"default_action": "Deny", "traffic_inspection": "Full", "rules": []},
@@ -45,6 +46,7 @@ class FakeClient:
         self.delete_ok = delete_ok
         self.image_ok = image_ok
         self.state = state
+        self.build_output_result = build_output_result
 
     def verify_disk_image(self, disk_image_id, expected_digest):
         self.calls.append(("image", disk_image_id, expected_digest))
@@ -75,6 +77,10 @@ class FakeClient:
     def execute(self, sandbox_id, command, *, timeout_seconds):
         self.calls.append(("execute", sandbox_id, command, timeout_seconds))
         return ExecutionResult(0, "probe-ok", "")
+
+    def collect_build_output(self, sandbox_id, output_directory, *, source_repository, source_revision):
+        self.calls.append(("collect_build_output", sandbox_id, output_directory, source_repository, source_revision))
+        return self.build_output_result
 
     def delete_sandbox(self, sandbox_id):
         self.calls.append(("delete", sandbox_id))
@@ -172,6 +178,82 @@ def test_aca_sandbox_runtime_fails_if_cleanup_is_not_confirmed(tmp_path):
     with pytest.raises(AcaSandboxCleanupError, match="deletion was not confirmed"):
         runtime.execute(contract)
     assert client.calls[-1] == ("delete", "sandbox-123")
+
+
+def make_build_output_bundle(tmp_path, *, include_index=True):
+    output = tmp_path / "sandbox-build-output"
+    output.mkdir()
+    if include_index:
+        (output / "index.html").write_text("<html>verified build</html>", encoding="utf-8")
+    (output / "assets").mkdir()
+    (output / "assets" / "app.js").write_text("console.log('ok');", encoding="utf-8")
+    archive_store = ArtifactStore(tmp_path / "build-archive-store")
+    snapshot = WorkspaceSnapshotBuilder(archive_store, allowed_root=tmp_path).build(
+        output,
+        source_revision="b" * 40,
+        source_repository="Ahmeddakhli/TransitX",
+    )
+    return BuildArtifactTransferResult(
+        archive_bytes=archive_store.get_bytes(snapshot.artifact_digest),
+        manifest_digest=snapshot.manifest_digest,
+        file_count=snapshot.file_count,
+        source_repository="Ahmeddakhli/TransitX",
+        source_revision="b" * 40,
+    )
+
+
+def test_aca_sandbox_runtime_persists_only_manifest_verified_static_build_output(tmp_path):
+    build_output = make_build_output_bundle(tmp_path)
+    client = FakeClient(build_output_result=build_output)
+    runtime, client, contract, _ = make_runtime(tmp_path, client=client)
+    contract["build_output"] = {"directory": "dist"}
+
+    result = runtime.execute(contract)
+
+    assert [call[0] for call in client.calls] == [
+        "image", "create", "state", "policy", "transfer", "execute",
+        "collect_build_output", "delete",
+    ]
+    assert len(result.artifacts) == 1
+    descriptor_digest = result.artifacts[0]
+    descriptor = json.loads(runtime.artifact_store.get_bytes(descriptor_digest))
+    assert descriptor == {
+        "schema_version": 1,
+        "format": "software-factory-static-build",
+        "profile": "static_spa",
+        "output_directory": "dist",
+        "archive_digest": hashlib.sha256(build_output.archive_bytes).hexdigest(),
+        "manifest_digest": build_output.manifest_digest,
+        "file_count": build_output.file_count,
+        "source_repository": "Ahmeddakhli/TransitX",
+        "source_revision": "b" * 40,
+        "entrypoint": "index.html",
+    }
+    assert runtime.artifact_store.get_bytes(descriptor["archive_digest"]) == build_output.archive_bytes
+
+
+def test_aca_sandbox_runtime_rejects_build_output_without_root_index_before_persisting(tmp_path):
+    build_output = make_build_output_bundle(tmp_path, include_index=False)
+    client = FakeClient(build_output_result=build_output)
+    runtime, client, contract, _ = make_runtime(tmp_path, client=client)
+    contract["build_output"] = {"directory": "dist"}
+
+    with pytest.raises(AcaSandboxError, match="regular root index.html"):
+        runtime.execute(contract)
+
+    assert [call[0] for call in client.calls][-2:] == ["collect_build_output", "delete"]
+    assert len(list((tmp_path / "artifacts" / "sha256").glob("*/*"))) == 1
+
+
+@pytest.mark.parametrize("directory", ["../dist", "/dist", ".", "dist\\\\release", ""])
+def test_aca_sandbox_runtime_rejects_unsafe_build_output_directory_before_client_calls(tmp_path, directory):
+    runtime, client, contract, _ = make_runtime(tmp_path)
+    contract["build_output"] = {"directory": directory}
+
+    with pytest.raises(ValueError, match="safe relative POSIX path"):
+        runtime.execute(contract)
+
+    assert client.calls == []
 
 
 def test_aca_sandbox_spec_rejects_unpinned_image_and_unapproved_resources():
