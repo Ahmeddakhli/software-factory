@@ -62,7 +62,7 @@ The current SDK path exposes egress policy as a sandbox operation after creation
 
 ### Command timeout
 
-The SDK's `exec` method does not expose a server-side command timeout. The adapter wraps a fixed Python argv launcher with GNU `timeout`; the launcher uses `subprocess.Popen(..., shell=False)`, enforces the exact dispatch argv allowlist, bounds output, and terminates the process group. Project processes receive a `prlimit` CPU-time ceiling. It requires `su`, `prlimit`, `timeout`, `pkill`, and `setpriv` in the pinned worker image. Leftover `nobody` processes are killed after each command.
+The SDK's `exec` method does not expose a server-side command timeout. The adapter wraps a fixed Python argv launcher with GNU `timeout`; the launcher uses `subprocess.Popen(..., shell=False)`, enforces the exact dispatch argv allowlist, bounds output, and terminates the process group. Project processes receive a `prlimit` CPU-time ceiling. It requires `setpriv`, `prlimit`, `timeout`, and `pkill` in the pinned worker image. Leftover `nobody` processes are killed after each command.
 
 ## Qualification boundary
 
