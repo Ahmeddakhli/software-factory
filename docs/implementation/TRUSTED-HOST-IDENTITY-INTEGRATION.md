@@ -8,6 +8,28 @@ obtained from a request-scoped host adapter, then delegates to the existing
 revision and approval services. Callers of this boundary do not supply
 `actor_id` or `reviewer_id` strings.
 
+## Request lifecycle
+
+- Construct a fresh `TrustedHostIdentity` instance for each authenticated
+  host request that performs one SDD identity operation.
+- The instance permits exactly one assertion attempt. It is consumed before
+  reading or verifying the assertion, so invalid assertions cannot be retried
+  with a substituted payload in the same request context.
+- Do not cache or share the instance across requests, users, threads, or
+  asynchronous tasks.
+- A second operation must use a newly constructed instance backed by the
+  authenticated session for that new request.
+
+The single-use transition is protected by a process-local lock, so concurrent
+calls on the same instance cannot both obtain the assertion. The lock does not
+coordinate separate processes or hosts.
+
+This is an in-process single-use guard, not a distributed replay cache. It
+does not prevent a malicious or misconfigured host from replaying a still-valid
+signed assertion through newly constructed instances. The host assertion
+source and identity authority remain responsible for binding the assertion to
+the currently authenticated session and preventing cross-session reuse.
+
 ## Trust requirements
 
 A production host must:

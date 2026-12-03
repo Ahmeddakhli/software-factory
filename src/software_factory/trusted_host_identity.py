@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from pathlib import Path
+from threading import Lock
 from typing import Any, Protocol
 
 from software_factory.principal_attestation import TrustedPrincipalAttestationGate
@@ -24,11 +25,12 @@ class PrincipalAssertionSource(Protocol):
 
 
 class TrustedHostIdentity:
-    """Bind Factory author/reviewer operations to a host-provided signed identity.
+    """Bind one Factory identity operation to a host-provided signed identity.
 
     This class is an integration boundary, not an identity provider. Production
-    hosts must inject a request-scoped source that obtains assertions from their
-    authenticated session and a gate configured with independently pinned keys.
+    hosts must create one instance per authenticated request, using an assertion
+    source scoped to that request and a gate with independently pinned keys.
+    Each instance accepts at most one identity assertion attempt.
     """
 
     def __init__(
@@ -43,8 +45,17 @@ class TrustedHostIdentity:
             raise TypeError("gate must be a TrustedPrincipalAttestationGate")
         self._source = assertion_source
         self._gate = gate
+        self._assertion_consumed = False
+        self._assertion_lock = Lock()
 
     def _verified_assertion(self, *, required_role: str) -> tuple[dict[str, Any], dict[str, Any]]:
+        # Make the one-attempt transition atomic for concurrent callers.
+        with self._assertion_lock:
+            if self._assertion_consumed:
+                raise ValueError("request-scoped identity context has already been consumed")
+            # Consume before reading or verifying so failures cannot be retried
+            # with a different payload inside the same request context.
+            self._assertion_consumed = True
         raw = self._source.current_principal_assertion()
         if not isinstance(raw, Mapping):
             raise ValueError("host principal assertion must be an object")

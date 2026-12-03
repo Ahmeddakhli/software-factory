@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import pytest
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 
 from software_factory.trusted_host_identity import TrustedHostIdentity
 from software_factory.sdd_revision_registry import get_sdd_revision, register_sdd_revision
@@ -11,8 +13,10 @@ from test_sdd_revision_author_identity import _artifact, _identity, _setup
 class _RequestPrincipal:
     def __init__(self, assertion):
         self.assertion = assertion
+        self.calls = 0
 
     def current_principal_assertion(self):
+        self.calls += 1
         return self.assertion
 
 
@@ -116,3 +120,75 @@ def test_host_boundary_fails_closed_for_wrong_role(tmp_path):
             decision="Approved",
             expected_version=0,
         )
+
+
+def test_host_identity_context_is_single_use_per_request(tmp_path):
+    database, work_item_id = _setup(tmp_path)
+    gate, assertion = _identity(tmp_path, subject="single-use-author", role="product_owner")
+    source = _RequestPrincipal(assertion)
+    host = TrustedHostIdentity(assertion_source=source, gate=gate)
+
+    host.register_sdd_revision(
+        database,
+        _artifact(work_item_id),
+        actor_role="product_owner",
+    )
+
+    with pytest.raises(ValueError, match="already been consumed"):
+        host.register_sdd_revision(
+            database,
+            _artifact(work_item_id),
+            actor_role="product_owner",
+        )
+
+    assert source.calls == 1
+
+
+def test_host_identity_context_is_consumed_even_when_assertion_is_invalid(tmp_path):
+    database, work_item_id = _setup(tmp_path)
+    gate, assertion = _identity(tmp_path, subject="invalid-once", role="product_owner")
+    source = _RequestPrincipal({**assertion, "subject_id": "tampered-subject"})
+    host = TrustedHostIdentity(assertion_source=source, gate=gate)
+
+    with pytest.raises(ValueError, match="report digest mismatch"):
+        host.register_sdd_revision(
+            database,
+            _artifact(work_item_id),
+            actor_role="product_owner",
+        )
+
+    with pytest.raises(ValueError, match="already been consumed"):
+        host.register_sdd_revision(
+            database,
+            _artifact(work_item_id),
+            actor_role="product_owner",
+        )
+
+    assert source.calls == 1
+
+
+
+def test_host_identity_context_is_single_use_under_concurrent_calls(tmp_path):
+    database, work_item_id = _setup(tmp_path)
+    gate, assertion = _identity(tmp_path, subject="concurrent-author", role="product_owner")
+    source = _RequestPrincipal(assertion)
+    host = TrustedHostIdentity(assertion_source=source, gate=gate)
+    barrier = Barrier(2)
+
+    def register():
+        barrier.wait()
+        try:
+            return host.register_sdd_revision(
+                database,
+                _artifact(work_item_id),
+                actor_role="product_owner",
+            )
+        except ValueError as error:
+            return error
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(lambda _: register(), range(2)))
+
+    assert sum(isinstance(result, ValueError) for result in results) == 1
+    assert sum(isinstance(result, dict) for result in results) == 1
+    assert source.calls == 1
