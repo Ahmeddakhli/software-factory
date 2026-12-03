@@ -773,8 +773,8 @@ class AcaSandboxSdkClient:
         max_output_bytes: int = _MAX_COMMAND_OUTPUT_BYTES,
     ) -> ExecutionResult:
         sandbox = self._sandbox(sandbox_id)
-        if type(timeout_seconds) is not int or not 1 <= timeout_seconds + 5 <= self.spec.max_runtime_seconds:
-            raise ValueError("runtime timeout plus cleanup margin exceeds the immutable sandbox limit")
+        if type(timeout_seconds) is not int or not 1 <= timeout_seconds <= self.spec.max_runtime_seconds:
+            raise ValueError("runtime timeout exceeds the immutable sandbox limit")
         if cpu_seconds is not None and (
             type(cpu_seconds) is not int or not 1 <= cpu_seconds <= self.spec.max_runtime_seconds
         ):
@@ -893,8 +893,8 @@ class AcaSandboxSdkClient:
             or sum(len(part.encode("utf-8")) for part in argv) > 8192
         ):
             raise ValueError("process argv exceeds its immutable argument limits")
-        if type(timeout_seconds) is not int or not 1 <= timeout_seconds <= self.spec.max_runtime_seconds:
-            raise ValueError("runtime timeout exceeds the immutable sandbox limit")
+        if type(timeout_seconds) is not int or not 1 <= timeout_seconds + 5 <= self.spec.max_runtime_seconds:
+            raise ValueError("runtime timeout plus cleanup margin exceeds the immutable sandbox limit")
         if type(cpu_seconds) is not int or not 1 <= cpu_seconds <= self.spec.max_runtime_seconds:
             raise ValueError("runtime CPU limit exceeds the immutable sandbox limit")
         if type(max_output_bytes) is not int or not 1 <= max_output_bytes <= _MAX_COMMAND_OUTPUT_BYTES:
