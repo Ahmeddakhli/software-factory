@@ -51,6 +51,8 @@ class FakeSandbox:
 
     def exec(self, command):
         self.commands.append(command)
+        if command == "id -u; id -u nobody; id -g nobody; command -v su":
+            return SimpleNamespace(exit_code=0, stdout="0\n65534\n65534\n/usr/bin/su\n", stderr="")
         if "base64.b64decode" in command:
             return SimpleNamespace(
                 exit_code=0,
@@ -161,7 +163,10 @@ def test_sdk_client_transfers_only_verified_workspace_files_without_execution(tm
     assert result.manifest_digest == descriptor["manifest_digest"]
     assert result.file_count == descriptor["file_count"]
     assert sandbox.files["/workspace/app.php"] == b"<?php echo 'not executed';"
-    assert sandbox.commands == []
+    assert sandbox.commands == [
+        "id -u; id -u nobody; id -g nobody; command -v su",
+        "mkdir -p -- /tmp/sf-nobody-home && chown 65534:65534 /tmp/sf-nobody-home && chown -R 65534:65534 /workspace",
+    ]
 
 
 def test_sdk_client_executes_only_inside_sandbox_with_bounded_timeout():
@@ -173,7 +178,8 @@ def test_sdk_client_executes_only_inside_sandbox_with_bounded_timeout():
 
     assert result.exit_code == 0
     assert result.stdout == "command-output"
-    assert sandbox.commands[0].startswith("timeout --signal=TERM --kill-after=5s 60s /bin/bash -lc ")
+    assert sandbox.commands[0] == "id -u; id -u nobody; id -g nobody; command -v su"
+    assert sandbox.commands[1].startswith("timeout --signal=TERM --kill-after=5s 60s su -s /bin/bash nobody -c ")
     with pytest.raises(ValueError, match="immutable sandbox limit"):
         client.execute(sandbox.id, "echo unsafe", timeout_seconds=121)
 
@@ -206,4 +212,6 @@ def test_sdk_client_collects_build_output_with_source_provenance(tmp_path):
     assert result.file_count == snapshot.file_count
     assert result.source_repository == REPOSITORY
     assert result.source_revision == REVISION
-    assert "base64.b64decode" in sandbox.commands[0]
+    assert sandbox.commands[0] == "id -u; id -u nobody; id -g nobody; command -v su"
+    assert "base64.b64decode" in sandbox.commands[1]
+    assert "su -s /bin/bash nobody" in sandbox.commands[1]
