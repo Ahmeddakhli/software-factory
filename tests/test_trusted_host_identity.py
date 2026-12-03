@@ -11,20 +11,30 @@ from test_sdd_revision_author_identity import _artifact, _identity, _setup
 
 
 class _RequestPrincipal:
-    def __init__(self, assertion):
+    def __init__(self, assertion, binding):
         self.assertion = assertion
+        self.binding = binding
         self.calls = 0
+
+    def current_session_binding(self):
+        return self.binding
 
     def current_principal_assertion(self):
         self.calls += 1
         return self.assertion
 
 
+def _host_identity(tmp_path, subject, role):
+    binding = {"audience": "software-factory", "session_binding_digest": "a" * 64}
+    gate, assertion = _identity(tmp_path, subject=subject, role=role, session_binding=binding)
+    return gate, assertion, binding
+
+
 def test_host_boundary_derives_revision_author_from_signed_subject(tmp_path):
     database, work_item_id = _setup(tmp_path)
-    gate, assertion = _identity(tmp_path, subject="host-author", role="product_owner")
+    gate, assertion, binding = _host_identity(tmp_path, subject="host-author", role="product_owner")
     host = TrustedHostIdentity(
-        assertion_source=_RequestPrincipal(assertion),
+        assertion_source=_RequestPrincipal(assertion, binding),
         gate=gate,
     )
 
@@ -41,9 +51,9 @@ def test_host_boundary_derives_revision_author_from_signed_subject(tmp_path):
 
 def test_host_boundary_rejects_caller_supplied_identity_fields(tmp_path):
     database, work_item_id = _setup(tmp_path)
-    gate, assertion = _identity(tmp_path, subject="host-author", role="product_owner")
+    gate, assertion, binding = _host_identity(tmp_path, subject="host-author", role="product_owner")
     host = TrustedHostIdentity(
-        assertion_source=_RequestPrincipal(assertion),
+        assertion_source=_RequestPrincipal(assertion, binding),
         gate=gate,
     )
 
@@ -84,11 +94,11 @@ def test_host_boundary_requires_signed_reviewer_role_and_derives_reviewer(tmp_pa
         },
         sdd_revision_id=revision["revision_id"],
     )
-    reviewer_gate, reviewer_assertion = _identity(
+    reviewer_gate, reviewer_assertion, reviewer_binding = _host_identity(
         tmp_path, subject="host-reviewer", role="reviewer",
     )
     host = TrustedHostIdentity(
-        assertion_source=_RequestPrincipal(reviewer_assertion),
+        assertion_source=_RequestPrincipal(reviewer_assertion, reviewer_binding),
         gate=reviewer_gate,
     )
 
@@ -107,9 +117,9 @@ def test_host_boundary_requires_signed_reviewer_role_and_derives_reviewer(tmp_pa
 
 def test_host_boundary_fails_closed_for_wrong_role(tmp_path):
     database, work_item_id = _setup(tmp_path)
-    gate, assertion = _identity(tmp_path, subject="not-a-reviewer", role="product_owner")
+    gate, assertion, binding = _host_identity(tmp_path, subject="not-a-reviewer", role="product_owner")
     host = TrustedHostIdentity(
-        assertion_source=_RequestPrincipal(assertion),
+        assertion_source=_RequestPrincipal(assertion, binding),
         gate=gate,
     )
 
@@ -124,8 +134,8 @@ def test_host_boundary_fails_closed_for_wrong_role(tmp_path):
 
 def test_host_identity_context_is_single_use_per_request(tmp_path):
     database, work_item_id = _setup(tmp_path)
-    gate, assertion = _identity(tmp_path, subject="single-use-author", role="product_owner")
-    source = _RequestPrincipal(assertion)
+    gate, assertion, binding = _host_identity(tmp_path, subject="single-use-author", role="product_owner")
+    source = _RequestPrincipal(assertion, binding)
     host = TrustedHostIdentity(assertion_source=source, gate=gate)
 
     host.register_sdd_revision(
@@ -146,8 +156,8 @@ def test_host_identity_context_is_single_use_per_request(tmp_path):
 
 def test_host_identity_context_is_consumed_even_when_assertion_is_invalid(tmp_path):
     database, work_item_id = _setup(tmp_path)
-    gate, assertion = _identity(tmp_path, subject="invalid-once", role="product_owner")
-    source = _RequestPrincipal({**assertion, "subject_id": "tampered-subject"})
+    gate, assertion, binding = _host_identity(tmp_path, subject="invalid-once", role="product_owner")
+    source = _RequestPrincipal({**assertion, "subject_id": "tampered-subject"}, binding)
     host = TrustedHostIdentity(assertion_source=source, gate=gate)
 
     with pytest.raises(ValueError, match="report digest mismatch"):
@@ -170,8 +180,8 @@ def test_host_identity_context_is_consumed_even_when_assertion_is_invalid(tmp_pa
 
 def test_host_identity_context_is_single_use_under_concurrent_calls(tmp_path):
     database, work_item_id = _setup(tmp_path)
-    gate, assertion = _identity(tmp_path, subject="concurrent-author", role="product_owner")
-    source = _RequestPrincipal(assertion)
+    gate, assertion, binding = _host_identity(tmp_path, subject="concurrent-author", role="product_owner")
+    source = _RequestPrincipal(assertion, binding)
     host = TrustedHostIdentity(assertion_source=source, gate=gate)
     barrier = Barrier(2)
 
