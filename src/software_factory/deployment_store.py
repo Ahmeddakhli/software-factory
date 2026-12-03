@@ -416,7 +416,7 @@ def deployment_ledger_status() -> dict[str, Any]:
         "live_deployment_enabled": False,
         "reason": (
             "The broker and provider adapter are implemented, but live enablement still requires "
-            a concrete qualified isolated build runtime and provider-backed build-output collection, "
+            "a concrete qualified isolated build runtime and provider-backed build-output collection, "
             "a trusted owner identity provider, owner-configured Pages projects and credentials, "
             "and a disposable promotion/rollback drill."
         ),
