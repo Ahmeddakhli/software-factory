@@ -444,8 +444,11 @@ class CloudflarePagesClient:
             content_type=f"multipart/form-data; boundary={boundary}",
         )
         result = created.get("result")
-        if not isinstance(result, dict) or not isinstance(result.get("id"), str):
-            raise CloudflarePagesError("Pages deployment response is missing a deployment ID")
+        if not isinstance(result, dict) or not isinstance(result.get("id"), str) or not re.fullmatch(
+            r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+            result.get("id", ""),
+        ):
+            raise CloudflarePagesError("Pages deployment response is missing a valid deployment UUID")
         deployment_url = result.get("url")
         if not isinstance(deployment_url, str):
             raise CloudflarePagesError("Pages deployment response is missing its URL")
