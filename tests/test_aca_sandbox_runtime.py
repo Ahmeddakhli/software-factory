@@ -156,7 +156,7 @@ def test_aca_sandbox_runtime_transfers_verified_workspace_then_executes_and_dele
     runtime, client, contract, spec = make_runtime(tmp_path)
     result = runtime.execute(contract)
     assert result == ExecutionResult(0, "probe-ok", "")
-    assert [call[0] for call in client.calls] == ["image", "create", "state", "policy", "transfer", "execute", "delete"]
+    assert [call[0] for call in client.calls] == ["image", "create", "state", "policy", "transfer", "execute_argv", "delete"]
     assert client.calls[1][1]["egress_policy"] == spec.expected_egress_policy
     assert client.calls[1][1]["vnet_connection_name"] is None
     assert client.calls[1][1]["inbound_ports"] == []
@@ -211,7 +211,7 @@ def test_aca_sandbox_runtime_persists_only_manifest_verified_static_build_output
     result = runtime.execute(contract)
 
     assert [call[0] for call in client.calls] == [
-        "image", "create", "state", "policy", "transfer", "execute",
+        "image", "create", "state", "policy", "transfer", "execute_argv",
         "collect_build_output", "delete",
     ]
     assert len(result.artifacts) == 1
