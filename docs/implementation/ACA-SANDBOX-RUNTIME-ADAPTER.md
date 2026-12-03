@@ -8,10 +8,10 @@ This module defines a fail-closed `RuntimeAdapter` contract for ACA Sandboxes wi
 
 1. A separate qualification gate must pass G-A and G-B and require an independent signer. If it fails, the adapter performs no Azure client calls.
 2. The dispatch workspace descriptor is verified against the local ArtifactStore before any sandbox is created.
-3. The provider verifies the disk image resource's actual SHA-256 digest, then creates exactly one sandbox. The create request includes deny-default egress, no VNet, no inbound ports, no managed identity, no secrets, no volumes, no auto-suspend, and a 600-second maximum.
+3. The provider verifies that the disk image is Ready and exposes the exact configured OCI base SHA-256 digest, then creates exactly one sandbox. Unknown or unsupported provider schema fields fail closed. The create request includes deny-default egress, no VNet, no inbound ports, no managed identity, no secrets, no volumes, no auto-suspend, and a 600-second maximum.
 4. The provider waits for Running and reads back the effective policy. HTTP must be Deny with Full inspection and no rules; TDS and transport must also be Deny with no rules. Any mismatch stops the run.
 5. The workspace is transferred only after policy verification. The sandbox-side extractor must verify the archive digest, manifest digest, file count, repository slug, and immutable commit SHA. The returned transfer evidence must match the approved dispatch descriptor exactly.
-6. Only then may the command provider supply a bounded command. The client must enforce the timeout.
+6. Only then may the trusted command provider select one exact argv already authorized by the validated dispatch contract. The in-sandbox launcher rejects shell interpreters and inline-code flags, invokes the process with shell=False, and enforces wall/CPU/memory/process/output limits. The sandbox image must run as a non-root user and provide Python 3.12 for the trusted launcher. Network, model, Git, and deployment capabilities remain denied.
 7. Sandbox deletion is mandatory and must be confirmed. Cleanup failure fails the attempt.
 
 ## Provider interface
@@ -24,7 +24,7 @@ The Python SDK (`azure-containerapps-sandbox` 1.0.0b1) is preview, requires Pyth
 
 - The CLI adapter is not configured or wired into RuntimeSupervisor. The runtime still requires an injected client and a valid independent signed qualification report.
 - No `aca` CLI is installed, no Azure login is performed, and no sandbox group, role assignment, disk image, sandbox, or Azure resource is created.
-- Provider compatibility tests use a fake runner only. No real CLI command, provider API, or project code is executed by CI.
+- Provider compatibility tests use a fake runner only. No real CLI command, provider API, or project code is executed by CI. The CLI adapter accepts only the fixed base64 argv-runner command; arbitrary remote shell commands are rejected. The workspace extractor is a separate fixed module invocation, not dynamically generated shell code.
 - `FixtureRuntime` remains the only enabled RuntimeSupervisor mode; the adapter does not qualify G-A or G-B and does not enable Worker execution.
 
 ## First live canary
@@ -48,3 +48,10 @@ Linux x64 archive SHA-256: 9c2619f5dc3cb33b99a81e60284614d2ec1016eafb132a803f567
 The operator must also have Azure CLI installed and authenticated with an Entra ID account, the `Container Apps SandboxGroup Data Owner` role, an existing sandbox group, and a private disk image created directly from a digest-pinned OCI image. Personal Microsoft accounts are not supported by the current CLI authentication flow. UAE North (`uaenorth`) is listed as a supported ACA Sandboxes region, but subscription quota and feature availability still require an operator-side check.
 
 No installation, login, role assignment, group/image provisioning, or paid sandbox usage is performed by this repository. The CLI release and service are preview; the fake-runner tests do not substitute for a real provider compatibility and security qualification.
+
+
+## Current G-A / G-B boundary
+
+The new AcaSandboxRuntime validates the complete dispatch contract before creating a sandbox. It accepts only exact argv entries from process.allowed_argv, enforces the dispatch limits against the sandbox specification, and runs the project process through sandbox_command_runner.py. The launcher uses subprocess with shell=False, a restricted environment, non-root execution, CPU/address-space/process/file-size/file-descriptor limits, wall-clock termination, process-group cleanup, and bounded stdout/stderr.
+
+This is the G-A build-process path only. It does not implement the Tool Gateway's QualifiedToolRuntime protocol, persistent per-attempt tool sessions, filesystem tool operations, or any network request broker. Egress remains deny-all; no direct project network access is enabled. G-B therefore remains unqualified and disabled.
