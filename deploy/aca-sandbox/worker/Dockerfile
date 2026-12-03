@@ -1,7 +1,6 @@
 # Build context: repository root.
-# This image is the trusted supervisor environment inside one disposable ACA
-# microVM. Only the fixed Factory supervisor runs as root. Project commands are
-# launched as UID/GID 65534 (nobody) with no-new-privileges by the SDK adapter.
+# Runtime supervisor is a dedicated non-root account. Privileged helper binaries
+# live in a root-owned directory inaccessible to project UID/GID 65534.
 
 FROM python:3.12-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64
 
@@ -21,8 +20,10 @@ RUN apt-get update \
        coreutils \
        findutils \
        git \
+       libcap2-bin \
        nodejs \
        npm \
+       passwd \
        php-cli \
        php-bcmath \
        php-curl \
@@ -41,19 +42,33 @@ RUN apt-get update \
        util-linux \
     && rm -rf /var/lib/apt/lists/*
 
-RUN install -d -o root -g root -m 0700 /run/sf-private \
-    && install -d -o nobody -g nogroup -m 0700 /tmp/sf-nobody-home \
-    && install -d -o root -g root -m 0755 /workspace \
-    && chmod 0700 /root \
+RUN groupadd --gid 10001 sfsupervisor \
+    && groupadd --gid 10002 sfproject \
+    && useradd --uid 10001 --gid 10001 --groups sfproject --home-dir /home/sfsupervisor --create-home --shell /usr/sbin/nologin sfsupervisor \
+    && install -d -o root -g sfsupervisor -m 0750 /opt/software-factory/supervisor \
+    && install -o root -g sfsupervisor -m 0750 /usr/bin/setpriv /opt/software-factory/supervisor/setpriv \
+    && install -o root -g sfsupervisor -m 0750 /usr/bin/pkill /opt/software-factory/supervisor/pkill \
+    && install -o root -g sfsupervisor -m 0750 /usr/bin/chown /opt/software-factory/supervisor/chown \
+    && setcap cap_setuid,cap_setgid=ep /opt/software-factory/supervisor/setpriv \
+    && setcap cap_kill=ep /opt/software-factory/supervisor/pkill \
+    && setcap cap_chown=ep /opt/software-factory/supervisor/chown \
+    && install -d -o sfsupervisor -g sfproject -m 0700 /run/sf-private \
+    && install -d -o sfsupervisor -g sfproject -m 2770 /workspace \
+    && install -d -o nobody -g sfproject -m 0700 /tmp/sf-nobody-home \
     && find / -xdev -type f -perm /6000 -exec chmod a-s {} + \
     && test -z "$(find / -xdev -type f -perm /6000 -print -quit)" \
-    && test "$(id -u)" = "0" \
+    && test "$(id -u sfsupervisor)" = "10001" \
     && test "$(id -u nobody)" = "65534" \
-    && test "$(id -g nobody)" = "65534" \
+    && test "$(getent group sfproject | cut -d: -f3)" = "10002" \
+    && getcap /opt/software-factory/supervisor/setpriv | grep -q cap_setuid \
+    && getcap /opt/software-factory/supervisor/setpriv | grep -q cap_setgid \
+    && getcap /opt/software-factory/supervisor/pkill | grep -q cap_kill \
+    && getcap /opt/software-factory/supervisor/chown | grep -q cap_chown \
+    && test -x /opt/software-factory/supervisor/setpriv \
+    && test -x /opt/software-factory/supervisor/pkill \
+    && test -x /opt/software-factory/supervisor/chown \
     && command -v prlimit >/dev/null \
     && command -v timeout >/dev/null \
-    && command -v pkill >/dev/null \
-    && command -v setpriv >/dev/null \
     && command -v php >/dev/null \
     && command -v composer >/dev/null \
     && command -v node >/dev/null \
@@ -61,10 +76,10 @@ RUN install -d -o root -g root -m 0700 /run/sf-private \
     && command -v git >/dev/null \
     && ! command -v sudo >/dev/null 2>&1 \
     && python -I -c "import software_factory.workspace_extract, software_factory.workspace, software_factory.artifacts" \
-    && setpriv --reuid=65534 --regid=65534 --clear-groups --no-new-privs -- env -i HOME=/tmp/sf-nobody-home USER=nobody LOGNAME=nobody PATH=/usr/local/bin:/usr/bin:/bin /usr/local/bin/python3 -I -c "import os; s=open('/proc/self/status').read().splitlines(); n=next(x.split()[1] for x in s if x.startswith('NoNewPrivs:')); c={x.split()[0]:int(x.split()[1],16) for x in s if x.startswith(('CapEff:','CapPrm:'))}; assert os.geteuid()==65534 and n=='1' and c.get('CapEff:')==0 and c.get('CapPrm:')==0"
+    && setpriv --reuid=10001 --regid=10001 --groups=10001,10002 -- /opt/software-factory/supervisor/setpriv --reuid=65534 --regid=10002 --clear-groups --no-new-privs -- env -i HOME=/tmp/sf-nobody-home USER=nobody LOGNAME=nobody PATH=/usr/local/bin:/usr/bin:/bin /usr/local/bin/python3 -I -c "import os; s=open('/proc/self/status').read().splitlines(); n=next(x.split()[1] for x in s if x.startswith('NoNewPrivs:')); c={x.split()[0]:int(x.split()[1],16) for x in s if x.startswith(('CapEff:','CapPrm:'))}; assert os.geteuid()==65534 and os.getegid()==10002 and n=='1' and c.get('CapEff:')==0 and c.get('CapPrm:')==0" \
+    && setpriv --reuid=10001 --regid=10001 --groups=10001,10002 -- /opt/software-factory/supervisor/setpriv --reuid=65534 --regid=10002 --clear-groups --no-new-privs -- env -i HOME=/tmp/sf-nobody-home USER=nobody LOGNAME=nobody PATH=/usr/local/bin:/usr/bin:/bin /bin/bash -c 'test ! -x /opt/software-factory/supervisor/setpriv && test ! -x /opt/software-factory/supervisor/pkill && test ! -x /opt/software-factory/supervisor/chown'
 
-# The sandbox adapter uses a root-only trusted supervisor for fixed file
-# operations. It drops project commands to nobody and sets no_new_privs.
-USER root
+USER 10001:10001
+ENV HOME=/home/sfsupervisor
 WORKDIR /workspace
 CMD ["python3", "-c", "import time; time.sleep(600)"]
