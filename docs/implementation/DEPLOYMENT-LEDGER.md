@@ -40,7 +40,7 @@ Every transition updates the run with an optimistic version check and appends a 
 
 ## Current implementation boundary
 
-The schema, atomic approval consumption, state transitions, audit events, and promotion-order checks are implemented. The Cloudflare Pages Direct Upload adapter has been merged for prebuilt Static/SPA artifacts, but it is not yet wired through DeploymentRunAuthorizer and this persistent ledger. The ledger alone does not qualify the build runtime or prove live provider rollback.
+The schema, atomic approval consumption, state transitions, audit events, promotion-order checks, and Cloudflare Pages deployment broker are implemented. The broker consumes exact approvals through DeploymentRunAuthorizer, persists the run before provider calls, verifies provider status and HTTPS health, and records rollback/recovery outcomes. The ledger and broker still do not qualify the build runtime or prove a live provider rollback drill.
 
 Live deployment remains disabled until:
 1. the provider adapter is merged and connected through DeploymentRunAuthorizer;
@@ -49,4 +49,4 @@ Live deployment remains disabled until:
 4. a disposable Preview → Staging → Production run with a forced health-check failure and verified rollback passes;
 5. the operator reviews the resulting event trail and recovery procedure.
 
-No provider project is provisioned, no credentials are stored, and no deployment is initiated by the schema migration.
+No provider project is provisioned, no credentials are stored in the repository/database, and no deployment is initiated by the schema migration. Read-only CLI inspection is available through sf deployment status/list/show.
