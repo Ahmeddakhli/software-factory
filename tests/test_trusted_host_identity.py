@@ -304,7 +304,7 @@ def test_host_boundary_requires_owner_role_for_deployment(tmp_path):
         gate=gate,
     )
 
-    with pytest.raises(ValueError, match="required reviewer role missing"):
+    with pytest.raises(ValueError, match="required owner role missing"):
         host.authorize_deployment(action="deploy.production", subject_digest=digest)
 
 
