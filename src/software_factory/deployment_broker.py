@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Callable
 from typing import Any
 
 from software_factory.cloudflare_pages import (
@@ -18,9 +19,16 @@ from software_factory.deployment_store import (
 
 
 class CloudflarePagesDeploymentBroker:
-    def __init__(self, database_path: str | Path, client: CloudflarePagesClient):
+    def __init__(
+        self,
+        database_path: str | Path,
+        client: CloudflarePagesClient,
+        *,
+        qualification_check: Callable[[], bool] | None = None,
+    ):
         self.database_path = Path(database_path)
         self.base_client = client
+        self.qualification_check = qualification_check or client.qualification_check
 
     def plan_static(self, output_directory: str | Path, **kwargs: Any) -> dict[str, Any]:
         return self.base_client.plan_static(output_directory, **kwargs)
@@ -44,6 +52,7 @@ class CloudflarePagesDeploymentBroker:
             self.base_client.config,
             transport=self.base_client.transport,
             authorizer=DeploymentRunAuthorizer(self.database_path),
+            qualification_check=self.qualification_check,
         )
         plan = client.plan_static(
             output_directory,
@@ -72,6 +81,10 @@ class CloudflarePagesDeploymentBroker:
         project = client.config.project_names.get(environment)
         if project is None:
             raise CloudflarePagesError("environment must be preview, staging, or production")
+        if not self.qualification_check():
+            raise CloudflarePagesError(
+                "deployment blocked: the current sandbox environment is not qualified"
+            )
 
         previous = None
         if previous_deployment_id is not None:
