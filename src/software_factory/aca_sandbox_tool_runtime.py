@@ -150,7 +150,7 @@ class AcaSandboxToolRuntime:
             or not allowed_argv
             or any(
                 not isinstance(argv, list) or not argv
-                or any(not isinstance(part, str) or not part or "\\x00" in part for part in argv)
+                or any(not isinstance(part, str) or not part or "\x00" in part for part in argv)
                 for argv in allowed_argv
             )
         ):
