@@ -79,10 +79,11 @@ def test_materialize_static_build_artifact_rejects_missing_root_index_without_cr
     assert not destination.exists()
 
 
-def test_materialize_static_build_artifact_rejects_descriptor_path_traversal(tmp_path):
-    store, _, descriptor = _fixture(tmp_path, output_directory="../secrets")
+@pytest.mark.parametrize("output_directory", ["../secrets", "secrets", ".env/build"])
+def test_materialize_static_build_artifact_rejects_protected_descriptor_path(tmp_path, output_directory):
+    store, _, descriptor = _fixture(tmp_path, output_directory="dist")
     invalid = dict(descriptor)
-    invalid["output_directory"] = "../secrets"
+    invalid["output_directory"] = output_directory
     descriptor_digest = store.put_bytes(
         json.dumps(invalid, sort_keys=True, separators=(",", ":")).encode("utf-8")
     )["digest"]
