@@ -801,111 +801,112 @@ finally:
         cpu_seconds: int | None = None,
         max_output_bytes: int = _MAX_COMMAND_OUTPUT_BYTES,
     ) -> ExecutionResult:
-        sandbox = self._sandbox(sandbox_id)
-        if type(timeout_seconds) is not int or not 1 <= timeout_seconds <= self.spec.max_runtime_seconds:
-            raise ValueError("runtime timeout exceeds the immutable sandbox limit")
-        if cpu_seconds is not None and (
-            type(cpu_seconds) is not int or not 1 <= cpu_seconds <= self.spec.max_runtime_seconds
+        """Compatibility wrapper for trusted host-generated shell commands."""
+        if (
+            not isinstance(command, str) or not command or "\x00" in command
+            or len(command.encode("utf-8")) > 8192
         ):
+            raise ValueError("trusted sandbox command exceeds its immutable argument limit")
+        effective_timeout = min(timeout_seconds, max(1, self.spec.max_runtime_seconds - 5))
+        effective_cpu = cpu_seconds if cpu_seconds is not None else self.spec.max_runtime_seconds
+        argv = ["/bin/bash", "-lc", command]
+        return self.execute_argv(
+            sandbox_id,
+            argv,
+            allowed_argv=[argv],
+            timeout_seconds=effective_timeout,
+            cpu_seconds=effective_cpu,
+            max_output_bytes=max_output_bytes,
+        )
+
+    def execute_argv(
+        self,
+        sandbox_id: str,
+        argv: list[str],
+        *,
+        allowed_argv: list[list[str]],
+        timeout_seconds: int,
+        cpu_seconds: int,
+        max_output_bytes: int,
+    ) -> ExecutionResult:
+        sandbox = self._sandbox(sandbox_id)
+        if (
+            not isinstance(argv, list) or not argv or len(argv) > 128
+            or any(not isinstance(part, str) or not part or "\x00" in part or len(part) > 2048 for part in argv)
+            or sum(len(part.encode("utf-8")) for part in argv) > 8192
+            or not isinstance(allowed_argv, list) or argv not in allowed_argv
+        ):
+            raise ValueError("process argv is not in the exact dispatch allowlist")
+        if type(timeout_seconds) is not int or not 1 <= timeout_seconds + 5 <= self.spec.max_runtime_seconds:
+            raise ValueError("runtime timeout plus cleanup margin exceeds the immutable sandbox limit")
+        if type(cpu_seconds) is not int or not 1 <= cpu_seconds <= self.spec.max_runtime_seconds:
             raise ValueError("runtime CPU limit exceeds the immutable sandbox limit")
         if type(max_output_bytes) is not int or not 1 <= max_output_bytes <= _MAX_COMMAND_OUTPUT_BYTES:
             raise ValueError("command output limit must be between 1 and 64 KiB")
         self._assert_unprivileged_execution_available(sandbox)
-        inner = (
-            "cd /workspace && export HOME=/tmp/sf-nobody-home USER=nobody LOGNAME=nobody && "
-            f"exec /bin/bash -lc {shlex.quote(command)}"
+        payload = base64.b64encode(json.dumps({
+            "argv": argv,
+            "allowed_argv": allowed_argv,
+            "timeout_seconds": timeout_seconds,
+            "max_output_bytes": max_output_bytes,
+        }, sort_keys=True, separators=(",", ":")).encode("utf-8")).decode("ascii")
+        script = base64.b64encode(_argv_runner_script().encode("utf-8")).decode("ascii")
+        launcher = (
+            "python3 -c "
+            + shlex.quote("import base64,sys; code=base64.b64decode(sys.argv[1]); payload=sys.argv[2]; marker=sys.argv[3]; sys.argv=[sys.argv[0],payload,marker]; exec(code)")
+            + " "
+            + shlex.quote(script)
+            + " "
+            + shlex.quote(payload)
+            + " SF_ARGV_RUNNER_V1"
         )
-        worker_command = f"su -s /bin/bash nobody -c {shlex.quote(inner)}"
-        if cpu_seconds is not None:
-            worker_command = f"prlimit --cpu={cpu_seconds}:{cpu_seconds} -- {worker_command}"
-        wrapped = (
-            f"timeout --signal=TERM --kill-after=5s {timeout_seconds}s "
-            f"{worker_command}"
-        )
+        worker_command = f"su -s /bin/bash nobody -c {shlex.quote(launcher)}"
+        worker_command = f"prlimit --cpu={cpu_seconds}:{cpu_seconds} -- {worker_command}"
+        wrapped = f"timeout --signal=TERM --kill-after=5s {timeout_seconds + 5}s {worker_command}"
         result = sandbox.exec(wrapped)
         _run_root_command(
             sandbox,
             "pkill -TERM -u nobody || true; sleep 0.2; pkill -KILL -u nobody || true",
             purpose="terminate any leftover unprivileged project processes",
         )
-        stdout = _get(result, "stdout", default="")
-        stderr = _get(result, "stderr", default="")
-        exit_code = _get(result, "exit_code", default=_get(result, "returncode", default=None))
-        if not isinstance(stdout, str) or not isinstance(stderr, str):
-            raise AcaSandboxError("ACA SDK returned non-text command output")
-        if len(stdout.encode("utf-8")) + len(stderr.encode("utf-8")) > max_output_bytes:
-            raise AcaSandboxError("ACA SDK command output exceeds the authorized output bound")
-        if type(exit_code) is not int:
-            raise AcaSandboxError("ACA SDK command result has no integer exit code")
-        return ExecutionResult(exit_code, stdout, stderr)
-
-    def collect_build_output(
-        self,
-        sandbox_id: str,
-        output_directory: str,
-        *,
-        source_repository: str,
-        source_revision: str,
-    ) -> BuildArtifactTransferResult:
-        sandbox = self._sandbox(sandbox_id)
-        read_file = getattr(sandbox, "read_file", None)
-        if not callable(read_file):
-            raise AcaSandboxError("ACA SDK must expose read_file for build artifact collection")
-        self._assert_unprivileged_execution_available(sandbox)
-        self._ensure_private_runtime_directory(sandbox)
-        script = _manifest_script()
-        script_encoded = base64.b64encode(script.encode("utf-8")).decode("ascii")
-        payload = base64.b64encode(json.dumps({
-            "directory": output_directory,
-            "source_repository": source_repository,
-            "source_revision": source_revision,
-        }, sort_keys=True, separators=(",", ":")).encode("utf-8")).decode("ascii")
-        inner_command = (
-            "python3 -c "
-            + shlex.quote("import base64,sys; code=base64.b64decode(sys.argv[1]); payload=sys.argv[2]; sys.argv=[sys.argv[0],payload]; exec(code)")
-            + " "
-            + shlex.quote(script_encoded)
-            + " "
-            + shlex.quote(payload)
-        )
-        command = (
-            f"timeout --signal=TERM --kill-after=5s {min(120, self.spec.max_runtime_seconds)}s "
-            f"/bin/bash -lc {shlex.quote(inner_command)}"
-        )
-        result = sandbox.exec(command)
         exit_code = _get(result, "exit_code", default=_get(result, "returncode", default=None))
         stdout = _get(result, "stdout", default="")
         if type(exit_code) is not int or exit_code != 0 or not isinstance(stdout, str):
-            raise AcaSandboxError("sandbox build-output collector failed")
-        if len(stdout.encode("utf-8")) > _MAX_COMMAND_OUTPUT_BYTES:
-            raise AcaSandboxError("sandbox build-output collector response exceeds its limit")
+            raise AcaSandboxError("bounded argv runner failed inside the sandbox")
+        if len(stdout.encode("utf-8")) > 96 * 1024:
+            raise AcaSandboxError("bounded argv runner metadata exceeds its output limit")
         try:
             metadata = json.loads(stdout)
         except json.JSONDecodeError as error:
-            raise AcaSandboxError("sandbox build-output collector returned invalid JSON") from error
+            raise AcaSandboxError("bounded argv runner returned invalid metadata") from error
         if (
-            not isinstance(metadata, dict)
-            or set(metadata) != {"manifest_digest", "file_count", "archive_size_bytes"}
-            or type(metadata.get("file_count")) is not int
-            or not 1 <= metadata["file_count"] <= 20_000
-            or type(metadata.get("archive_size_bytes")) is not int
-            or not 1 <= metadata["archive_size_bytes"] <= _MAX_BUILD_ARCHIVE_BYTES
-            or not isinstance(metadata.get("manifest_digest"), str)
-            or len(metadata["manifest_digest"]) != 64
-            or any(char not in "0123456789abcdef" for char in metadata["manifest_digest"])
+            set(metadata) != {"exit_code", "timed_out", "output_exceeded", "stdout_base64", "stderr_base64"}
+            or type(metadata.get("exit_code")) is not int
+            or type(metadata.get("timed_out")) is not bool
+            or type(metadata.get("output_exceeded")) is not bool
+            or not isinstance(metadata.get("stdout_base64"), str)
+            or not isinstance(metadata.get("stderr_base64"), str)
         ):
-            raise AcaSandboxError("sandbox build-output collector metadata is invalid")
-        archive = read_file("/run/sf-private/software-factory-build-output.tar.gz")
-        if not isinstance(archive, bytes) or len(archive) != metadata["archive_size_bytes"]:
-            raise AcaSandboxError("sandbox build-output archive size does not match its metadata")
-        return BuildArtifactTransferResult(
-            archive_bytes=archive,
-            manifest_digest=metadata["manifest_digest"],
-            file_count=metadata["file_count"],
-            source_repository=source_repository,
-            source_revision=source_revision,
+            raise AcaSandboxError("bounded argv runner metadata is invalid")
+        try:
+            stdout_bytes = base64.b64decode(metadata["stdout_base64"], validate=True)
+            stderr_bytes = base64.b64decode(metadata["stderr_base64"], validate=True)
+        except ValueError as error:
+            raise AcaSandboxError("bounded argv runner output is invalid base64") from error
+        if len(stdout_bytes) + len(stderr_bytes) > max_output_bytes:
+            raise AcaSandboxError("bounded argv runner exceeded its output limit")
+        if metadata["timed_out"]:
+            raise AcaSandboxError("sandbox process exceeded its wall-clock timeout")
+        if metadata["output_exceeded"]:
+            raise AcaSandboxError("sandbox process exceeded its output limit")
+        reported_exit = metadata["exit_code"]
+        if reported_exit < 0:
+            reported_exit = 128 + abs(reported_exit)
+        return ExecutionResult(
+            exit_code=reported_exit,
+            stdout=stdout_bytes.decode("utf-8", errors="surrogateescape"),
+            stderr=stderr_bytes.decode("utf-8", errors="surrogateescape"),
         )
-
 
     def _run_file_helper(self, sandbox: Any, payload: dict[str, Any]) -> dict[str, Any]:
         encoded_script = base64.b64encode(_workspace_file_script().encode("utf-8")).decode("ascii")
