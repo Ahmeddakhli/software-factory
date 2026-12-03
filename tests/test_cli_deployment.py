@@ -19,6 +19,8 @@ def test_deployment_cli_status_and_list_are_read_only(tmp_path, capsys):
     assert main(["deployment", "status"]) == 0
     status = json.loads(capsys.readouterr().out)
     assert status["persistent_ledger"] == "available"
+    assert status["deployment_broker"] == "available"
+    assert status["cloudflare_pages_adapter"] == "available"
     assert status["live_deployment_enabled"] is False
 
     assert main([
