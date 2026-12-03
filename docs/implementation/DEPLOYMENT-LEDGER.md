@@ -40,7 +40,7 @@ Every transition updates the run with an optimistic version check and appends a 
 
 ## Current implementation boundary
 
-The schema, atomic approval consumption, state transitions, audit events, and promotion-order checks are implemented. The Cloudflare Pages provider adapter is being integrated separately. The ledger alone does not qualify the build runtime or prove live provider rollback.
+The schema, atomic approval consumption, state transitions, audit events, and promotion-order checks are implemented. The Cloudflare Pages Direct Upload adapter has been merged for prebuilt Static/SPA artifacts, but it is not yet wired through DeploymentRunAuthorizer and this persistent ledger. The ledger alone does not qualify the build runtime or prove live provider rollback.
 
 Live deployment remains disabled until:
 1. the provider adapter is merged and connected through DeploymentRunAuthorizer;
