@@ -139,8 +139,8 @@ class AcaCliSandboxClient:
         self._verified_images: dict[str, str] = {}
         if self.runner is _default_runner:
             executable = Path(self.config.executable)
-            if not executable.is_file() or executable.is_symlink():
-                raise AcaSandboxError("configured ACA CLI path must be an existing regular non-symlink file")
+            if not executable.is_file() or executable.is_symlink() or not os.access(executable, os.X_OK):
+                raise AcaSandboxError("configured ACA CLI path must be an executable regular non-symlink file")
             if executable.stat().st_mode & 0o022:
                 raise AcaSandboxError("configured ACA CLI binary must not be group- or world-writable")
 
