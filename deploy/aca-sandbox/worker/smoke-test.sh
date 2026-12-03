@@ -19,7 +19,8 @@ done
 
 # File capabilities are scoped to three private helper binaries and are not
 # ambient/effective in the long-running supervisor process.
-getcap "$SUPERVISOR_SETPRIV" | grep -q 'cap_setuid'\ngetcap "$SUPERVISOR_SETPRIV" | grep -q 'cap_setgid'
+getcap "$SUPERVISOR_SETPRIV" | grep -q 'cap_setuid'
+getcap "$SUPERVISOR_SETPRIV" | grep -q 'cap_setgid'
 getcap "$SUPERVISOR_PKILL" | grep -q 'cap_kill=ep'
 getcap "$SUPERVISOR_CHOWN" | grep -q 'cap_chown=ep'
 grep -q '^CapEff:[[:space:]]*0\+$' /proc/self/status
