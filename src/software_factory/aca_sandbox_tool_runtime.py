@@ -171,6 +171,7 @@ class AcaSandboxToolRuntime:
         self.assert_qualified()
         self._assert_lease(self.attempt_id, self.worker_id, self.lease_token, self.fencing_token)
         self._load_dispatch_contract()
+        self._assert_lease_or_close()
         assert self.workspace is not None
         verify_workspace_artifact(self.artifact_store, self.workspace)
         archive = self.artifact_store.get_bytes(self.workspace["artifact_digest"])
