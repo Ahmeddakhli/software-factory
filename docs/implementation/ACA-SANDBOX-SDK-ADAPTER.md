@@ -57,3 +57,18 @@ This adapter is **not** proof that the current Azure environment is qualified. I
 The current Codespaces environment previously failed the required namespace/isolation probes. Do not execute untrusted project code there or disable the qualification gate to force a run.
 
 The adapter's default egress policy remains deny-all. Dependency installation and arbitrary network access require a separately designed and qualified egress broker; this SDK adapter intentionally does not enable them.
+
+
+## Build the trusted Worker disk image
+
+Build from the repository root so the Dockerfile can install the exact Factory source:
+
+    docker build -f deploy/aca-sandbox/worker/Dockerfile -t YOUR_ACR.azurecr.io/software-factory-worker:VERSION .
+
+The image includes Python 3.12, PHP CLI/extensions, Composer, Node.js/npm, Git, and the Factory runtime package. It creates a dedicated \`sfproject\` user (UID/GID 10001), keeps the SDK/control helpers under root, removes all setuid/setgid bits, installs no sudo, and verifies \`setpriv\` can launch the project user without capabilities or privilege escalation.
+
+The adapter checks that it is running as root, verifies the dedicated project account and its private home, and launches every project command as UID/GID 10001 with \`no_new_privs\`, empty capability sets, a clean environment, and a bounded timeout. Workspace ownership is transferred to that account after safe extraction. Trusted helper artifacts are created under the root user's private home, not in a shared world-writable temporary directory.
+
+Build and push the image only to an already-existing registry that you control. This repository does not create an ACR, registry credentials, or Azure resources. The image digest must be immutable and attested before it can be referenced by an \`AcaSandboxSpec\`.
+
+**Network limitation:** the sandbox remains deny-all egress. Composer/npm/pip can use preinstalled tools and local caches, but they cannot fetch missing dependencies until a separate allowlisted network broker is designed, deployed, and qualified. The Dockerfile does not embed registry credentials or secrets.
