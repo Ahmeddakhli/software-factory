@@ -95,6 +95,7 @@ def _client(runner):
             resource_group="rg",
             sandbox_group="grp",
             region="uaenorth",
+            executable="/usr/local/bin/aca",
         ),
         runner=runner,
         sleep=lambda _: None,
@@ -256,3 +257,14 @@ def test_cli_provider_drives_runtime_lifecycle_without_host_project_execution(tm
     assert any(call[0][1:3] == ["sandbox", "apply"] for call in runner.calls)
     assert any("safe_extract_workspace_archive" in " ".join(call[0]) for call in runner.calls)
     assert any(call[0][1:3] == ["sandbox", "delete"] for call in runner.calls)
+
+
+def test_cli_config_rejects_relative_executable_path():
+    with pytest.raises(ValueError, match="absolute, traversal-free"):
+        AcaCliConfig(
+            subscription_id=SUBSCRIPTION,
+            resource_group="rg",
+            sandbox_group="grp",
+            region="uaenorth",
+            executable="aca",
+        )
