@@ -34,7 +34,7 @@ No readiness percentage is published: counting modules or passing unit tests wou
 | Sandbox / Worker execution (G-A) | **Not qualified; disabled** | Codespaces user/mount, network and PID namespace probes fail; no effective isolation proof | Pass filesystem, process, CPU/memory/time, network egress, secret, policy/verifier integrity and cleanup proofs on the actual target host |
 | Tool/runtime integration (G-B) | **Not qualified / not activated** | Tool Gateway contracts exist, but end-to-end runtime integration is not proven | Demonstrate that every tool call is lease-bound, policy-authorized, scoped, replay-resistant and impossible outside the qualified runtime |
 | Staging / production deployment | Static/SPA broker implemented; live deployment disabled | Cloudflare Pages Direct Upload, exact approval, persistent run ledger, same-artifact promotion gates, health checks and rollback orchestration are implemented and tested with fake transport; ACA runtime now verifies and stores bounded static build archives against manifest/source provenance, and `sf artifact materialize-build` safely extracts a stored descriptor into a new local Pages input directory; the concrete provider collection adapter and automated runtime-to-deploy orchestration remain absent; no provider account/token or live drill | Qualify isolated build runtime, configure owner-controlled Pages projects/token, run disposable Preview → Staging → Production and forced rollback drill |
-| Backup, restore and operations | Encrypted full-instance backup/restore implemented; operational proof pending | AES-256-GCM, v2 bounded uncompressed archive (v1 restore compatible), owner-managed external key, SQLite online snapshot, content-addressed artifact verification, fresh-directory restore; CLI round-trip CI test exists, no host recovery drill yet | Verify offline recovery-key copy, run a disposable host-specific restore drill, measure RPO/RTO, and approve retention/access-control policy |
+| Backup, restore and operations | Encrypted full-instance backup/restore implemented; operational proof pending | AES-256-GCM, v2 bounded uncompressed archive (v1 restore compatible), owner-managed external key, SQLite online snapshot, content-addressed artifact verification, fresh-directory restore, and a non-destructive `sf backup drill` command; CI round-trip test exists, no host recovery drill yet | Verify offline recovery-key copy, run a disposable host-specific restore drill, measure RPO/RTO, and approve retention/access-control policy |
 
 ## What the current CI proves
 
@@ -58,7 +58,7 @@ Use a disposable, non-sensitive sample project. Do not use TransitX production a
 7. **Execution gate:** verify that the current Codespaces environment remains `not_qualified` and Worker execution remains false. The test must prove denial, not try to bypass it.
 8. **Verification:** run fixture-only verification and confirm it cannot mark evidence trusted or release downstream work. A trusted-completion test is blocked until an independently qualified verifier exists.
 9. **Delivery:** prepare and inspect an immutable handoff package; verify that no repository push, merge, or deployment occurs without the exact approval and enabled delivery adapter.
-10. **Recovery:** test encrypted database/artifact backup and fresh-directory restore, interrupted migration rollback, expired leases, stale fencing tokens, and cleanup. Automated backup/restore implementation and round-trip/negative tests exist; the host-specific restore drill, offline recovery-key verification, and RPO/RTO measurements remain open.
+10. **Recovery:** test encrypted database/artifact backup and fresh-directory restore, interrupted migration rollback, expired leases, stale fencing tokens, and cleanup. Automated backup/restore implementation, round-trip/negative tests, and `sf backup drill` exist; the host-specific drill has not yet been run, offline recovery-key verification and RPO/RTO measurements remain open.
 
 ### Required result record
 
@@ -147,7 +147,7 @@ This is intentionally a conservative evidence vocabulary, not a readiness percen
 
 ### Backup/restore and deployment gates in schema v5
 
-The read-only report includes `backup_restore` and `deployment` gates. Backup implementation is available, but the gate remains blocked until the operator records a disposable restore drill, verifies an offline recovery-key copy, and measures RPO/RTO on the intended host. Deployment infrastructure code is available, but the gate remains blocked until the isolated build runtime and build-output handoff are qualified, a trusted owner identity provider and Cloudflare Pages projects/least-privilege token are configured, and a disposable promotion/rollback drill passes. The readiness command never reads backup keys, provider credentials, or performs live operations.
+The read-only report includes `backup_restore` and `deployment` gates. Backup implementation and a non-destructive local drill command are available, but the gate remains blocked until the operator runs the drill on the intended host, verifies an offline recovery-key copy, and measures RPO/RTO. Deployment infrastructure code is available, but the gate remains blocked until the isolated build runtime and build-output handoff are qualified, a trusted owner identity provider and Cloudflare Pages projects/least-privilege token are configured, and a disposable promotion/rollback drill passes. The readiness command never reads backup keys, provider credentials, or performs live operations.
 
 
 ## Deployment ledger inspection
@@ -159,3 +159,12 @@ The persistent deployment control plane can be inspected without provider calls:
 - `sf deployment show --deployment-id UUID` — inspect one run and its current state.
 
 These commands are read-only. A `Healthy` run requires provider deployment success and a passing HTTPS health check; a failed rollback or missing previous release is recorded as `RecoveryRequired`. The commands do not provision a provider account or enable deployment.
+
+
+### Run a local backup/restore drill
+
+Use the existing owner-managed key; this command does not generate or replace it:
+
+    sf --db PATH_TO_FACTORY_DB backup drill --artifact-store PATH_TO_ARTIFACT_STORE --key-file PATH_TO_OFFLINE_BACKUP_KEY
+
+The drill creates an encrypted backup in a temporary directory, restores it into another temporary directory, verifies the database digest/schema and every restored content-addressed artifact, reports backup/restore durations, then removes both temporary outputs. It does not modify the active Factory database or artifact store and does not upload anything. The result explicitly leaves offline-key-copy verification and RPO measurement unproven; those remain operator responsibilities.
