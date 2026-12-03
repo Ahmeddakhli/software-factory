@@ -1,6 +1,6 @@
 # Software Factory — Readiness and End-to-End Acceptance Plan
 
-**Snapshot commit:** `f277dd2128af8d2353ac8135986fe9e9b786f37a` (2026-12-03)  
+**Snapshot:** schema v5 readiness model on the deployment-ledger branch (2026-12-03)  
 **Product status:** substantial local-first foundation; not yet an end-to-end autonomous software factory  
 **Execution policy:** no untrusted project code, paid cloud provisioning, production data, or deployment during this acceptance phase.
 
@@ -33,8 +33,8 @@ No readiness percentage is published: counting modules or passing unit tests wou
 | Delivery handoff | Prepared / approval-gated | Immutable artifacts and Draft PR handoff package foundations exist; project-repository push/merge/deploy are not enabled by this proof | Review an immutable handoff, approve exact digest, then test delivery against a disposable repository |
 | Sandbox / Worker execution (G-A) | **Not qualified; disabled** | Codespaces user/mount, network and PID namespace probes fail; no effective isolation proof | Pass filesystem, process, CPU/memory/time, network egress, secret, policy/verifier integrity and cleanup proofs on the actual target host |
 | Tool/runtime integration (G-B) | **Not qualified / not activated** | Tool Gateway contracts exist, but end-to-end runtime integration is not proven | Demonstrate that every tool call is lease-bound, policy-authorized, scoped, replay-resistant and impossible outside the qualified runtime |
-| Staging / production deployment | Architecture only / not operationally proven | Progressive deployment and rollback are design goals; no production deploy is authorized or evidenced | Health checks, stop-on-failure, rollback, secrets, observability, backup/restore and spend controls proven in a separately approved environment |
-| Backup, restore and operations | Encrypted full-instance backup/restore implemented; operational proof pending | AES-256-GCM, owner-managed external key, SQLite online snapshot, content-addressed artifact verification, fresh-directory restore; no host recovery drill yet | Verify offline recovery-key copy, run a disposable host-specific restore drill, measure RPO/RTO, and approve retention/access-control policy |
+| Staging / production deployment | Static/SPA broker implemented; live deployment disabled | Cloudflare Pages Direct Upload, exact approval, persistent run ledger, same-artifact promotion gates, health checks and rollback orchestration are implemented and tested with fake transport; no provider account/token or live drill | Qualify isolated build runtime, configure owner-controlled Pages projects/token, run disposable Preview → Staging → Production and forced rollback drill |
+| Backup, restore and operations | Encrypted full-instance backup/restore implemented; operational proof pending | AES-256-GCM, v2 bounded uncompressed archive (v1 restore compatible), owner-managed external key, SQLite online snapshot, content-addressed artifact verification, fresh-directory restore; CLI round-trip CI test exists, no host recovery drill yet | Verify offline recovery-key copy, run a disposable host-specific restore drill, measure RPO/RTO, and approve retention/access-control policy |
 
 ## What the current CI proves
 
@@ -120,7 +120,7 @@ The command emits a JSON snapshot of the control-plane foundations and the runti
 
 ## Readiness report evidence semantics (schema v4)
 
-The JSON report includes source-specific `gate_assessments` and `evidence_boundaries`. Each gate reports:
+The JSON report (schema v5) includes source-specific `gate_assessments`, the persistent deployment ledger/broker subsystem, and `evidence_boundaries`. Each gate reports:
 
 - `source`: the exact subsystem field used to derive the gate.
 - `source_status`: the observed value from that subsystem, kept distinct from the derived gate `status`.
@@ -137,13 +137,24 @@ The schema deliberately distinguishes these implementation states:
 - Remote model invocation has adapter contracts, but provider invocation remains disabled pending qualification and policy approval.
 - GitHub Draft PR creation currently has a payload contract only; the credential broker and protected push boundary are not integrated.
 - Merge remains disabled by MVP policy.
-- Deployment is explicitly classified as `not_implemented`; no deployment broker or provider adapter exists.
+- Static/SPA deployment has a Cloudflare Pages provider adapter, persistent approval-bound broker, append-only run lifecycle, exact Preview → Staging → Production promotion guard, health-check and rollback handling. The deployment gate remains blocked because no isolated build runtime is qualified, no owner provider credentials/projects are configured, and no live operational drill has passed.
 
 `automated_tests` remains `not_inspected_by_this_read_only_command`; CI must be checked separately against the exact commit SHA. `live_operational_proof` remains `not_proven` and `production_readiness` remains `not_established`. The report does not promote implementation or passing unit tests into operational claims.
 
 This is intentionally a conservative evidence vocabulary, not a readiness percentage or a mechanism for enabling gates.
 
 
-### Backup/restore gate added in schema v4
+### Backup/restore and deployment gates in schema v5
 
-The read-only report now includes a `backup` subsystem and a `backup_restore` gate. The code path is implemented, but the gate remains blocked until the operator records a disposable restore drill, verifies an offline recovery-key copy, and measures RPO/RTO on the intended host. The readiness command never reads the key or performs backup/restore I/O.
+The read-only report includes `backup_restore` and `deployment` gates. Backup remains blocked until the operator records a disposable restore drill, verifies an offline recovery-key copy, and measures RPO/RTO on the intended host. Deployment remains blocked until the isolated build runtime is qualified, the owner configures Cloudflare Pages projects and a least-privilege token, and a disposable promotion/rollback drill passes. The readiness command never reads backup keys, provider credentials, or performs live operations.
+
+
+## Deployment ledger inspection
+
+The persistent deployment control plane can be inspected without provider calls:
+
+- `sf deployment status` — ledger, broker, promotion-order and live-enable status.
+- `sf deployment list --project-id PROJECT_ID [--environment preview|staging|production]` — list persisted runs.
+- `sf deployment show --deployment-id UUID` — inspect one run and its current state.
+
+These commands are read-only. A `Healthy` run requires provider deployment success and a passing HTTPS health check; a failed rollback or missing previous release is recorded as `RecoveryRequired`. The commands do not provision a provider account or enable deployment.
