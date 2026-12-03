@@ -61,17 +61,26 @@ def create_backup_key(path: str | Path) -> dict[str, Any]:
 
 def _load_key(path: str | Path) -> bytes:
     target = Path(path).expanduser()
-    if target.is_symlink() or not target.is_file():
-        raise BackupError("backup key must be a regular, non-symlink file")
-    metadata = target.stat()
-    if os.name == "posix" and stat.S_IMODE(metadata.st_mode) & 0o077:
-        raise BackupError("backup key permissions must be owner-only (0600)")
-    if metadata.st_size != _KEY_BYTES:
-        raise BackupError("backup key must contain exactly 32 bytes")
-    key = target.read_bytes()
-    if len(key) != _KEY_BYTES:
-        raise BackupError("backup key changed while being read")
-    return key
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        descriptor = os.open(target, flags)
+    except OSError as error:
+        raise BackupError("backup key must be a regular, non-symlink file") from error
+    try:
+        metadata = os.fstat(descriptor)
+        if not stat.S_ISREG(metadata.st_mode):
+            raise BackupError("backup key must be a regular, non-symlink file")
+        if os.name == "posix" and stat.S_IMODE(metadata.st_mode) & 0o077:
+            raise BackupError("backup key permissions must be owner-only (0600)")
+        if metadata.st_size != _KEY_BYTES:
+            raise BackupError("backup key must contain exactly 32 bytes")
+        with os.fdopen(descriptor, "rb", closefd=False) as stream:
+            key = stream.read(_KEY_BYTES + 1)
+        if len(key) != _KEY_BYTES:
+            raise BackupError("backup key changed while being read")
+        return key
+    finally:
+        os.close(descriptor)
 
 
 def _require_crypto() -> Any:
@@ -87,7 +96,7 @@ def _sha256(data: bytes) -> str:
 def _sqlite_snapshot(source: Path, destination: Path) -> int:
     if source.is_symlink() or not source.is_file():
         raise BackupError("Factory database must be a regular, non-symlink file")
-    source_connection = sqlite3.connect(f"file:{source}?mode=ro", uri=True, timeout=10)
+    source_connection = sqlite3.connect(source.as_uri() + "?mode=ro", uri=True, timeout=10)
     target_connection = sqlite3.connect(destination)
     try:
         source_connection.backup(target_connection)
@@ -137,7 +146,7 @@ def _collect_artifacts(root: Path) -> list[tuple[str, bytes]]:
             if item.stat().st_size > _MAX_ARTIFACT_BYTES:
                 raise BackupError("artifact exceeds the configured per-artifact backup limit")
             data = item.read_bytes()
-            if _sha256(data) != digest:
+            if not data or _sha256(data) != digest:
                 raise BackupError("artifact content does not match its content-addressed path")
             total += len(data)
             if total > _MAX_BACKUP_BYTES or len(artifacts) >= _MAX_ARTIFACTS:
@@ -162,6 +171,8 @@ def create_backup(
         raise BackupError("backup destination must be a new file")
     if output == database or output == key_file or output.is_relative_to(artifact_dir):
         raise BackupError("backup destination overlaps a protected source path")
+    if key_file == database or key_file.is_relative_to(artifact_dir):
+        raise BackupError("backup key must be separate from the database and artifact store")
     key = _load_key(key_file)
     output.parent.mkdir(parents=True, exist_ok=True)
 
@@ -275,6 +286,7 @@ def restore_backup(
             path = PurePosixPath(member.name)
             if (
                 not member.isfile() or path.is_absolute()
+                or path.as_posix() != member.name
                 or any(part in {"", ".", ".."} for part in path.parts)
                 or member.name in payloads or member.size < 0
             ):
@@ -305,8 +317,16 @@ def restore_backup(
     manifest_bytes = payloads.pop("manifest.json", None)
     if manifest_bytes is None or "database.sqlite3" not in payloads:
         raise BackupError("backup archive is missing required entries")
+    def unique_pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        result: dict[str, Any] = {}
+        for key, value in pairs:
+            if key in result:
+                raise BackupError("backup manifest contains duplicate JSON keys")
+            result[key] = value
+        return result
+
     try:
-        manifest = json.loads(manifest_bytes)
+        manifest = json.loads(manifest_bytes, object_pairs_hook=unique_pairs)
     except (UnicodeDecodeError, json.JSONDecodeError) as error:
         raise BackupError("backup manifest is invalid") from error
     if not isinstance(manifest, dict) or set(manifest) != {
