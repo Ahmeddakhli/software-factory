@@ -109,3 +109,26 @@ def test_backup_cli_drill_verifies_real_local_round_trip_without_overwriting_fac
         ).fetchone() == ("Backup drill fixture",)
     finally:
         connection.close()
+
+
+def test_backup_cli_drill_supports_empty_artifact_store(tmp_path, capsys):
+    database = tmp_path / "factory.sqlite3"
+    service.initialize(database)
+    artifact_root = tmp_path / "empty-artifacts"
+    artifact_root.mkdir()
+    key_file = tmp_path / "offline-key.bin"
+
+    assert main(["backup", "keygen", "--key-file", str(key_file)]) == 0
+    capsys.readouterr()
+
+    assert main([
+        "--db", str(database),
+        "backup", "drill",
+        "--artifact-store", str(artifact_root),
+        "--key-file", str(key_file),
+    ]) == 0
+
+    result = json.loads(capsys.readouterr().out)
+    assert result["drill_passed"] is True
+    assert result["artifact_count"] == 0
+    assert result["artifact_bytes_verified"] == 0
