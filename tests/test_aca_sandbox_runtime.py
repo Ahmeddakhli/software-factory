@@ -74,8 +74,8 @@ class FakeClient:
             source_revision=descriptor["source_revision"],
         )
 
-    def execute_argv(self, sandbox_id, argv, *, timeout_seconds, cpu_seconds, max_output_bytes):
-        self.calls.append(("execute_argv", sandbox_id, argv, timeout_seconds, cpu_seconds, max_output_bytes))
+    def execute(self, sandbox_id, command, *, timeout_seconds):
+        self.calls.append(("execute", sandbox_id, command, timeout_seconds))
         return ExecutionResult(0, "probe-ok", "")
 
     def collect_build_output(self, sandbox_id, output_directory, *, source_repository, source_revision):
@@ -156,14 +156,14 @@ def test_aca_sandbox_runtime_transfers_verified_workspace_then_executes_and_dele
     runtime, client, contract, spec = make_runtime(tmp_path)
     result = runtime.execute(contract)
     assert result == ExecutionResult(0, "probe-ok", "")
-    assert [call[0] for call in client.calls] == ["image", "create", "state", "policy", "transfer", "execute_argv", "delete"]
+    assert [call[0] for call in client.calls] == ["image", "create", "state", "policy", "transfer", "execute", "delete"]
     assert client.calls[1][1]["egress_policy"] == spec.expected_egress_policy
     assert client.calls[1][1]["vnet_connection_name"] is None
     assert client.calls[1][1]["inbound_ports"] == []
     assert client.calls[1][1]["managed_identity"] is None
     assert client.calls[1][1]["volumes"] == []
     assert client.calls[1][1]["auto_suspend_seconds"] is None
-    assert client.calls[5][3] == 115
+    assert client.calls[5][3] == 120
 
 
 def test_aca_sandbox_runtime_rejects_transfer_digest_mismatch_and_deletes(tmp_path):
@@ -211,7 +211,7 @@ def test_aca_sandbox_runtime_persists_only_manifest_verified_static_build_output
     result = runtime.execute(contract)
 
     assert [call[0] for call in client.calls] == [
-        "image", "create", "state", "policy", "transfer", "execute_argv",
+        "image", "create", "state", "policy", "transfer", "execute",
         "collect_build_output", "delete",
     ]
     assert len(result.artifacts) == 1
