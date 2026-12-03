@@ -191,7 +191,7 @@ def test_sdk_client_transfers_only_verified_workspace_files_without_execution(tm
     assert sandbox.commands[2] == "mkdir -p -- /workspace /workspace/__software_factory__"
     assert sandbox.commands[3] == "/opt/software-factory/supervisor/chown -R 10001:10002 /workspace"
     assert sandbox.commands[4] == "chmod 2770 -- /workspace /workspace/__software_factory__"
-    assert sandbox.commands[5] == "chmod 0660 -- /workspace/app.php"
+    assert sandbox.commands[5] == "chmod 0660 -- /workspace/__software_factory__/manifest.json /workspace/app.php"
     assert sandbox.commands[6] == "chmod 0770 -- /workspace/build.sh"
 
 
