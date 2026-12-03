@@ -83,6 +83,27 @@ def prepare_deployment_run(
             project_id=work_item["project_id"],
             work_item_id=approval["work_item_id"],
         )
+        binding = connection.execute(
+            """
+            SELECT decision_version, decision_status, action, subject_digest,
+                   issuer, subject_id, roles_json, assertion_id
+            FROM approval_principal_bindings
+            WHERE approval_id = ? AND decision_version = ?
+            """,
+            (approval_id, approval["version"]),
+        ).fetchone()
+        if (
+            binding is None
+            or binding["decision_status"] != "Approved"
+            or binding["action"] != approval["action"]
+            or binding["subject_digest"] != approval["subject_digest"]
+            or binding["issuer"] != "software-factory-local-owner"
+            or "approver" not in json.loads(binding["roles_json"])
+        ):
+            raise DeploymentLedgerError(
+                "deployment approval requires an exact passphrase-protected local owner attestation"
+            )
+
         if action != approval["action"]:
             raise DeploymentLedgerError("deployment approval action mismatch")
         if subject_digest != approval["subject_digest"]:
@@ -404,13 +425,13 @@ def deployment_ledger_status() -> dict[str, Any]:
         "deployment_broker": "available",
         "cloudflare_pages_adapter": "available",
         "approval_bound": True,
-        "trusted_owner_identity": "not_configured",
+        "trusted_owner_identity": "local_owner_attestation_required",
         "promotion_order": "preview_to_staging_to_production",
         "same_artifact_and_commit_required": True,
         "live_deployment_enabled": False,
         "reason": (
             "The broker and provider adapter are implemented, but live enablement still requires "
-            "a qualified isolated build runtime, a trusted owner identity provider, "
+            "a qualified isolated build runtime, a passphrase-protected owner identity and signed decision binding, "
             "owner-configured Pages projects and credentials, and a disposable promotion/rollback drill."
         ),
     }
@@ -419,14 +440,8 @@ def deployment_ledger_status() -> dict[str, Any]:
 class DeploymentRunAuthorizer:
     """Adapter used by a provider client to consume approval and create a durable run."""
 
-    def __init__(
-        self,
-        database_path: str | Path,
-        *,
-        identity_check: Any | None = None,
-    ):
+    def __init__(self, database_path: str | Path):
         self.database_path = Path(database_path)
-        self.identity_check = identity_check or (lambda: False)
 
     def consume(
         self,
@@ -436,10 +451,6 @@ class DeploymentRunAuthorizer:
         subject_digest: str,
         scope: dict[str, str],
     ) -> dict[str, Any]:
-        if not self.identity_check():
-            raise DeploymentLedgerError(
-                "deployment blocked: trusted owner approval identity provider is not configured"
-            )
         run = prepare_deployment_run(
             self.database_path,
             approval_id=approval_id,
