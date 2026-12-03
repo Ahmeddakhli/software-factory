@@ -68,15 +68,15 @@ def _normalize_egress_policy(policy: Any) -> dict[str, Any]:
         "http": {
             "default_action": _enum_text(_get(http, "default_action", default="")),
             "traffic_inspection": _enum_text(_get(http, "traffic_inspection", default="")),
-            "rules": list(_get(http, "rules", default=[]) or []),
+            "rules": ["present"] if list(_get(http, "rules", default=[]) or []) else [],
         },
         "tds": {
             "default_action": _enum_text(_get(tds, "default_action", default="")),
-            "rules": list(_get(tds, "rules", default=[]) or []),
+            "rules": ["present"] if list(_get(tds, "rules", default=[]) or []) else [],
         },
         "transport": {
             "default_action": _enum_text(_get(transport, "default_action", default="")),
-            "rules": list(_get(transport, "rules", default=[]) or []),
+            "rules": ["present"] if list(_get(transport, "rules", default=[]) or []) else [],
         },
     }
 
@@ -114,9 +114,15 @@ relative = args["directory"]
 repository = args["source_repository"]
 revision = args["source_revision"]
 workspace = "/workspace"
-root = os.path.realpath(os.path.join(workspace, relative))
-if os.path.commonpath([workspace, root]) != workspace or root == workspace:
+candidate = os.path.abspath(os.path.join(workspace, relative))
+if os.path.commonpath([workspace, candidate]) != workspace or candidate == workspace:
     raise SystemExit("unsafe build output root")
+current = workspace
+for component in PurePosixPath(relative).parts:
+    current = os.path.join(current, component)
+    if os.path.islink(current):
+        raise SystemExit("build output path contains a symlink component")
+root = candidate
 if not os.path.isdir(root) or os.path.islink(root):
     raise SystemExit("build output root must be a regular directory")
 
@@ -153,7 +159,10 @@ for current, dirs, names in os.walk(root, topdown=True, followlinks=False):
         rel = os.path.relpath(path, root).replace(os.sep, "/")
         posix = PurePosixPath(rel)
         parts = [part.lower() for part in posix.parts]
-        if posix.is_absolute() or posix.as_posix() != rel or any(p in ("", ".", "..") for p in posix.parts):
+        if (posix.is_absolute() or posix.as_posix() != rel or "\\" in rel
+            or ":" in posix.parts[0] or any(ord(ch) < 32 or ord(ch) == 127 for ch in rel)
+            or any(p in ("", ".", "..") for p in posix.parts)
+            or "__software_factory__" in [p.lower() for p in posix.parts]):
             raise SystemExit("build output contains an unsafe path")
         if any(p in blocked_parts or p.startswith(".env") for p in parts):
             raise SystemExit("build output contains a protected path")
@@ -342,6 +351,7 @@ class AcaSandboxSdkClient:
                 raise AcaSandboxError("ACA SDK must expose mkdir and write_file for workspace transfer")
             mkdir("/workspace")
             directories: set[str] = set()
+            files: list[tuple[str, Path]] = []
             for item in sorted(extracted.rglob("*")):
                 if item.is_symlink():
                     raise AcaSandboxError("verified workspace unexpectedly contains a symlink")
@@ -355,9 +365,11 @@ class AcaSandboxSdkClient:
                 for parent in remote.parents:
                     if parent.as_posix() != "/workspace":
                         directories.add(parent.as_posix())
-                write_file(remote.as_posix(), item.read_bytes())
+                files.append((remote.as_posix(), item))
             for directory in sorted(directories, key=lambda value: (value.count("/"), value)):
                 mkdir(directory)
+            for remote_path, local_path in files:
+                write_file(remote_path, local_path.read_bytes())
         return WorkspaceTransferResult(
             archive_digest=digest,
             manifest_digest=result.manifest_digest,
