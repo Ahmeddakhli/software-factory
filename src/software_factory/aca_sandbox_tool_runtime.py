@@ -68,6 +68,8 @@ class AcaSandboxToolRuntime:
         self.workspace: dict[str, Any] | None = None
         self._deadline: datetime | None = None
         self.cpu_seconds: int | None = None
+        self.max_output_bytes: int | None = None
+        self._output_bytes_used = 0
         self._opened = False
 
     def assert_qualified(self) -> None:
@@ -159,6 +161,7 @@ class AcaSandboxToolRuntime:
         )
         self._deadline = min(contract_expires_at, wall_deadline, cpu_budget_wall_bound)
         self.cpu_seconds = limits["cpu_seconds"]
+        self.max_output_bytes = limits["max_output_bytes"]
         workspace = contract.get("workspace")
         if not isinstance(workspace, dict):
             raise ToolGatewayError("dispatch contract has no immutable workspace descriptor")
@@ -247,12 +250,25 @@ class AcaSandboxToolRuntime:
         self._assert_lease_or_close()
         if type(max_output_bytes) is not int or not 1 <= max_output_bytes <= 1024 * 1024:
             raise ValueError("max_output_bytes is invalid")
+        if self.max_output_bytes is None:
+            raise AcaSandboxError("dispatch output budget is not initialized")
+        remaining_output = self.max_output_bytes - self._output_bytes_used
+        effective_output_limit = min(max_output_bytes, remaining_output)
+        if effective_output_limit < 1:
+            self.close()
+            raise AcaSandboxError("dispatch output budget is exhausted")
 
         if operation == "filesystem.read":
-            data = self.client.read_workspace_file(self.sandbox_id, resource)
+            data = self.client.read_workspace_file(
+                self.sandbox_id,
+                resource,
+                max_bytes=min(effective_output_limit, 512 * 1024),
+            )
             self._assert_lease_or_close()
-            if len(data) > max_output_bytes:
-                raise AcaSandboxError("filesystem read exceeds the authorized output limit")
+            if len(data) > effective_output_limit:
+                self.close()
+                raise AcaSandboxError("filesystem read exceeds the remaining dispatch output budget")
+            self._output_bytes_used += len(data)
             return ToolExecutionResult(
                 operation=operation,
                 resource=resource,
@@ -306,8 +322,11 @@ class AcaSandboxToolRuntime:
             self._assert_lease_or_close()
             stdout = result.stdout.encode("utf-8")
             stderr = result.stderr.encode("utf-8")
-            if len(stdout) + len(stderr) > max_output_bytes:
-                raise AcaSandboxError("process output exceeds the authorized output limit")
+            output_size = len(stdout) + len(stderr)
+            if output_size > effective_output_limit:
+                self.close()
+                raise AcaSandboxError("process output exceeds the remaining dispatch output budget")
+            self._output_bytes_used += output_size
             return ToolExecutionResult(
                 operation=operation,
                 resource=resource,
