@@ -637,7 +637,6 @@ class AcaSandboxSdkClient:
         metadata = self._run_file_helper(sandbox, {
             "operation": "read",
             "path": resource,
-            "workspace_root": "/workspace",
             "max_bytes": max_bytes,
         })
         if (
@@ -676,7 +675,6 @@ class AcaSandboxSdkClient:
             metadata = self._run_file_helper(sandbox, {
                 "operation": "write",
                 "path": resource,
-                "workspace_root": "/workspace",
                 "temp_path": temp_path,
                 "sha256": digest,
                 "max_bytes": _MAX_TOOL_WRITE_BYTES,
