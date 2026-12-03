@@ -313,7 +313,7 @@ def test_healthy_deployment_can_only_be_marked_rolled_back_after_verified_rollba
 
 def test_schema_version_18_contains_persistent_deployment_runs(tmp_path):
     database, _ = _fixture(tmp_path)
-    assert SCHEMA_VERSION == 18
+    assert SCHEMA_VERSION == 19
     connection = connect(database)
     try:
         columns = {
@@ -324,6 +324,11 @@ def test_schema_version_18_contains_persistent_deployment_runs(tmp_path):
             "deployment_id", "approval_id", "artifact_digest", "plan_digest",
             "environment", "status", "version",
         }.issubset(columns)
+        binding_columns = {
+            row["name"]
+            for row in connection.execute("PRAGMA table_info(approval_principal_bindings)").fetchall()
+        }
+        assert {"approval_id", "decision_version", "assertion_id", "session_binding_digest"}.issubset(binding_columns)
     finally:
         connection.close()
 
