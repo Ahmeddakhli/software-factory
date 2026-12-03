@@ -374,3 +374,34 @@ def verify_owner_approval_assertion(
         "session_binding_digest": expected_binding_digest,
         "manifest": manifest,
     }
+
+
+
+def owner_identity_status(
+    *,
+    owner_id: str,
+    private_key_path: str | Path,
+    trust_store_path: str | Path,
+) -> dict[str, Any]:
+    signer_id = _signer_id(owner_id)
+    private_path = Path(private_key_path).expanduser()
+    if private_path.is_symlink() or not private_path.is_file():
+        raise OwnerApprovalIdentityError("owner private key is missing or unsafe")
+    metadata = private_path.stat()
+    if hasattr(os, "geteuid") and metadata.st_uid != os.geteuid():
+        raise OwnerApprovalIdentityError("owner private key must be owned by the current user")
+    if stat.S_IMODE(metadata.st_mode) & 0o077:
+        raise OwnerApprovalIdentityError("owner private key must be mode 0600")
+    trust = load_principal_trust_store(trust_store_path)
+    public = trust.public_key_for(signer_id)
+    if public is None:
+        raise OwnerApprovalIdentityError("owner trust store has no active key for this owner")
+    return {
+        "owner_id": owner_id,
+        "signer_id": signer_id,
+        "private_key_present": True,
+        "private_key_mode": oct(stat.S_IMODE(metadata.st_mode)),
+        "trust_store": "valid",
+        "public_key_fingerprint": hashlib.sha256(public).hexdigest(),
+        "passphrase_verification": "not_checked",
+    }
