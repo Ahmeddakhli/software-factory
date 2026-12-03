@@ -910,6 +910,139 @@ finally:
             stderr=stderr_bytes.decode("utf-8", errors="surrogateescape"),
         )
 
+    def collect_build_output(
+        self,
+        sandbox_id: str,
+        output_directory: str,
+        *,
+        source_repository: str,
+        source_revision: str,
+    ) -> BuildArtifactTransferResult:
+        sandbox = self._sandbox(sandbox_id)
+        read_file = getattr(sandbox, "read_file", None)
+        if not callable(read_file):
+            raise AcaSandboxError("ACA SDK must expose read_file for build artifact collection")
+        self._assert_unprivileged_execution_available(sandbox)
+        script = _manifest_script()
+        script_encoded = base64.b64encode(script.encode("utf-8")).decode("ascii")
+        payload = base64.b64encode(json.dumps({
+            "directory": output_directory,
+            "source_repository": source_repository,
+            "source_revision": source_revision,
+        }, sort_keys=True, separators=(",", ":")).encode("utf-8")).decode("ascii")
+        inner_command = (
+            "python3 -c "
+            + shlex.quote("import base64,sys;exec(base64.b64decode(sys.argv[1]))")
+            + " "
+            + shlex.quote(script_encoded)
+            + " "
+            + shlex.quote(payload)
+        )
+        command = (
+            f"timeout --signal=TERM --kill-after=5s {min(120, self.spec.max_runtime_seconds)}s "
+            f"/bin/bash -lc {shlex.quote(inner_command)}"
+        )
+        result = sandbox.exec(command)
+        exit_code = _get(result, "exit_code", default=_get(result, "returncode", default=None))
+        stdout = _get(result, "stdout", default="")
+        if type(exit_code) is not int or exit_code != 0 or not isinstance(stdout, str):
+            raise AcaSandboxError("sandbox build-output collector failed")
+        if len(stdout.encode("utf-8")) > _MAX_COMMAND_OUTPUT_BYTES:
+            raise AcaSandboxError("sandbox build-output collector response exceeds its limit")
+        try:
+            metadata = json.loads(stdout)
+        except json.JSONDecodeError as error:
+            raise AcaSandboxError("sandbox build-output collector returned invalid JSON") from error
+        if (
+            not isinstance(metadata, dict)
+            or set(metadata) != {"manifest_digest", "file_count", "archive_size_bytes"}
+            or type(metadata.get("file_count")) is not int
+            or not 1 <= metadata["file_count"] <= 20_000
+            or type(metadata.get("archive_size_bytes")) is not int
+            or not 1 <= metadata["archive_size_bytes"] <= _MAX_BUILD_ARCHIVE_BYTES
+            or not isinstance(metadata.get("manifest_digest"), str)
+            or len(metadata["manifest_digest"]) != 64
+            or any(char not in "0123456789abcdef" for char in metadata["manifest_digest"])
+        ):
+            raise AcaSandboxError("sandbox build-output collector metadata is invalid")
+        archive = read_file("/tmp/software-factory-build-output.tar.gz")
+        if not isinstance(archive, bytes) or len(archive) != metadata["archive_size_bytes"]:
+            raise AcaSandboxError("sandbox build-output archive size does not match its metadata")
+        return BuildArtifactTransferResult(
+            archive_bytes=archive,
+            manifest_digest=metadata["manifest_digest"],
+            file_count=metadata["file_count"],
+            source_repository=source_repository,
+            source_revision=source_revision,
+        )
+
+
+    def _run_file_helper(self, sandbox: Any, payload: dict[str, Any]) -> dict[str, Any]:
+        encoded_script = base64.b64encode(_workspace_file_script().encode("utf-8")).decode("ascii")
+        encoded_payload = base64.b64encode(
+            json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        ).decode("ascii")
+        inner = (
+            "python3 -c "
+            + shlex.quote("import base64,sys;exec(base64.b64decode(sys.argv[1]))")
+            + " "
+            + shlex.quote(encoded_script)
+            + " "
+            + shlex.quote(encoded_payload)
+        )
+        command = f"timeout --signal=TERM --kill-after=3s 15s /bin/bash -lc {shlex.quote(inner)}"
+        result = sandbox.exec(command)
+        exit_code = _get(result, "exit_code", default=_get(result, "returncode", default=None))
+        stdout = _get(result, "stdout", default="")
+        if type(exit_code) is not int or exit_code != 0 or not isinstance(stdout, str):
+            raise AcaSandboxError("safe workspace file operation failed inside the sandbox")
+        if len(stdout.encode("utf-8")) > _MAX_FILE_HELPER_OUTPUT_BYTES:
+            raise AcaSandboxError("safe workspace file operation output exceeds its limit")
+        try:
+            metadata = json.loads(stdout)
+        except json.JSONDecodeError as error:
+            raise AcaSandboxError("safe workspace file operation returned invalid JSON") from error
+        if not isinstance(metadata, dict):
+            raise AcaSandboxError("safe workspace file operation metadata is invalid")
+        return metadata
+
+    def read_workspace_file(
+        self,
+        sandbox_id: str,
+        resource: str,
+        *,
+        max_bytes: int = _MAX_TOOL_READ_BYTES,
+    ) -> bytes:
+        if type(max_bytes) is not int or not 1 <= max_bytes <= _MAX_TOOL_READ_BYTES:
+            raise ValueError("workspace read limit must be between 1 byte and 512 KiB")
+        sandbox = self._sandbox(sandbox_id)
+        self._assert_unprivileged_execution_available(sandbox)
+        metadata = self._run_file_helper(sandbox, {
+            "operation": "read",
+            "path": resource,
+            "max_bytes": max_bytes,
+        })
+        if (
+            set(metadata) != {"operation", "size_bytes", "sha256", "content_base64"}
+            or metadata.get("operation") != "read"
+            or type(metadata.get("size_bytes")) is not int
+            or not 0 <= metadata["size_bytes"] <= max_bytes
+            or not isinstance(metadata.get("sha256"), str)
+            or len(metadata["sha256"]) != 64
+            or not isinstance(metadata.get("content_base64"), str)
+        ):
+            raise AcaSandboxError("safe workspace read metadata is invalid")
+        try:
+            data = base64.b64decode(metadata["content_base64"], validate=True)
+        except ValueError as error:
+            raise AcaSandboxError("safe workspace read returned invalid base64") from error
+        if (
+            len(data) != metadata["size_bytes"]
+            or hashlib.sha256(data).hexdigest() != metadata["sha256"]
+        ):
+            raise AcaSandboxError("safe workspace read digest or size mismatch")
+        return data
+
     def _run_file_helper(self, sandbox: Any, payload: dict[str, Any]) -> dict[str, Any]:
         encoded_script = base64.b64encode(_workspace_file_script().encode("utf-8")).decode("ascii")
         encoded_payload = base64.b64encode(
