@@ -62,6 +62,7 @@ from software_factory.azure_sessions import AzureCodeInterpreterClient, AzureSes
 from software_factory.azure_canary import run_azure_code_interpreter_canary
 from software_factory.azure_arm_pool_policy import AzureArmPoolPolicyVerifier, AzureCliTokenProvider
 from software_factory.artifacts import ArtifactStore
+from software_factory.build_artifacts import materialize_static_build_artifact
 from software_factory.backup import create_backup, create_backup_key, restore_backup
 from software_factory.cloudflare_pages import CloudflarePagesError
 from software_factory.workspace import WorkspaceSnapshotBuilder
@@ -439,6 +440,12 @@ def build_parser() -> argparse.ArgumentParser:
     artifact_verify = artifact_commands.add_parser("verify", help="Verify an artifact digest")
     artifact_verify.add_argument("--digest", required=True)
     artifact_verify.add_argument("--root", type=Path, default=Path.home() / ".software-factory" / "artifacts")
+    artifact_materialize = artifact_commands.add_parser(
+        "materialize-build", help="Verify and extract a stored static build artifact into a new directory"
+    )
+    artifact_materialize.add_argument("--descriptor-digest", required=True)
+    artifact_materialize.add_argument("--destination", type=Path, required=True)
+    artifact_materialize.add_argument("--root", type=Path, default=Path.home() / ".software-factory" / "artifacts")
 
     delivery = commands.add_parser("delivery", help="Prepare and authorize final delivery")
     delivery_commands = delivery.add_subparsers(dest="delivery_command", required=True)
@@ -1100,6 +1107,14 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.command == "artifact" and args.artifact_command == "verify":
             result = ArtifactStore(args.root).verify(args.digest)
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+            return 0
+
+        if args.command == "artifact" and args.artifact_command == "materialize-build":
+            destination = _resolve_cli_file_path(args.destination)
+            result = materialize_static_build_artifact(
+                ArtifactStore(args.root), args.descriptor_digest, destination
+            )
             print(json.dumps(result, ensure_ascii=False, indent=2))
             return 0
 
