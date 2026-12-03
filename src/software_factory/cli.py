@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import argparse
+from getpass import getpass
 import json
 import os
 import sys
+from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
@@ -64,6 +66,12 @@ from software_factory.azure_arm_pool_policy import AzureArmPoolPolicyVerifier, A
 from software_factory.artifacts import ArtifactStore
 from software_factory.backup import create_backup, create_backup_key, restore_backup
 from software_factory.cloudflare_pages import CloudflarePagesError
+from software_factory.owner_approval_identity import (
+    OwnerApprovalIdentityError,
+    create_owner_identity,
+    owner_identity_status,
+    sign_approval_decision,
+)
 from software_factory.workspace import WorkspaceSnapshotBuilder
 from software_factory.github_source import GitHubAppInstallationTokenProvider, GitHubRepositorySourceProvider
 from software_factory.project_source import ProjectSourceResolver
@@ -236,6 +244,17 @@ def build_parser() -> argparse.ArgumentParser:
     backup_restore.add_argument("--input", type=Path, required=True)
     backup_restore.add_argument("--key-file", type=Path, required=True)
     backup_restore.add_argument("--destination", type=Path, required=True)
+
+    owner_identity = commands.add_parser("owner-identity", help="Manage passphrase-protected owner approval identity")
+    owner_identity_commands = owner_identity.add_subparsers(dest="owner_identity_command", required=True)
+    owner_identity_init = owner_identity_commands.add_parser("init", help="Create a local owner signing key and trust store")
+    owner_identity_init.add_argument("--owner-id", required=True)
+    owner_identity_init.add_argument("--private-key", type=Path, default=Path.home() / ".config/software-factory/owner-key.enc")
+    owner_identity_init.add_argument("--trust-store", type=Path, default=Path.home() / ".config/software-factory/owner-trust.json")
+    owner_identity_status_parser = owner_identity_commands.add_parser("status", help="Check local owner identity files")
+    owner_identity_status_parser.add_argument("--owner-id", default=os.environ.get("SF_OWNER_ID"))
+    owner_identity_status_parser.add_argument("--private-key", type=Path, default=Path(os.environ.get("SF_OWNER_KEY_FILE", str(Path.home() / ".config/software-factory/owner-key.enc"))))
+    owner_identity_status_parser.add_argument("--trust-store", type=Path, default=Path(os.environ.get("SF_OWNER_TRUST_STORE", str(Path.home() / ".config/software-factory/owner-trust.json"))))
 
     deployment = commands.add_parser("deployment", help="Inspect persistent deployment runs")
     deployment_commands = deployment.add_subparsers(dest="deployment_command", required=True)
@@ -676,6 +695,32 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     try:
+        if args.command == "owner-identity" and args.owner_identity_command == "init":
+            first = getpass("Create owner identity passphrase (12+ characters): ")
+            second = getpass("Confirm owner identity passphrase: ")
+            if first != second:
+                raise ValueError("owner identity passphrases do not match")
+            result = create_owner_identity(
+                owner_id=args.owner_id,
+                private_key_path=args.private_key,
+                trust_store_path=args.trust_store,
+                passphrase=first,
+            )
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+            print("Set SF_OWNER_ID, SF_OWNER_KEY_FILE, and SF_OWNER_TRUST_STORE in the trusted operator shell.")
+            return 0
+
+        if args.command == "owner-identity" and args.owner_identity_command == "status":
+            if not args.owner_id:
+                raise ValueError("SF_OWNER_ID or --owner-id is required")
+            result = owner_identity_status(
+                owner_id=args.owner_id,
+                private_key_path=args.private_key,
+                trust_store_path=args.trust_store,
+            )
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+            return 0
+
         if args.command == "backup" and args.backup_command == "keygen":
             result = create_backup_key(args.key_file)
             print(json.dumps(result, ensure_ascii=False, indent=2))
@@ -885,11 +930,47 @@ def main(argv: list[str] | None = None) -> int:
                 "revoke": "Revoked",
             }[args.approval_command]
             _confirm_approval_decision(args.id, status)
+            approval_record = service.get_approval(args.db, approval_id=args.id)
+            approver_args = {}
+            expired = datetime.fromisoformat(
+                approval_record["expires_at"].replace("Z", "+00:00")
+            ) <= datetime.now(timezone.utc)
+            if approval_record["action"].startswith("deploy.") and not expired:
+                owner_id = os.environ.get("SF_OWNER_ID")
+                private_key_path = Path(os.environ.get(
+                    "SF_OWNER_KEY_FILE",
+                    str(Path.home() / ".config/software-factory/owner-key.enc"),
+                ))
+                trust_store_path = Path(os.environ.get(
+                    "SF_OWNER_TRUST_STORE",
+                    str(Path.home() / ".config/software-factory/owner-trust.json"),
+                ))
+                if not owner_id:
+                    raise ValueError("SF_OWNER_ID is required for deployment approval decisions")
+                passphrase = getpass("Owner identity passphrase: ")
+                assertion = sign_approval_decision(
+                    owner_id=owner_id,
+                    private_key_path=private_key_path,
+                    trust_store_path=trust_store_path,
+                    passphrase=passphrase,
+                    approval_id=args.id,
+                    action=approval_record["action"],
+                    subject_digest=approval_record["subject_digest"],
+                    scope=approval_record["scope"],
+                    decision=status,
+                    expected_version=args.expected_version,
+                )
+                approver_args = {
+                    "approver_id": owner_id,
+                    "approver_attestation": assertion,
+                    "approver_trust_store_path": trust_store_path,
+                }
             result = service.decide_approval(
                 args.db,
                 approval_id=args.id,
                 decision=status,
                 expected_version=args.expected_version,
+                **approver_args,
             )
             print(f"Approval {result['approval_id']}: {result['status']} (version {result['version']})")
             return 0
@@ -1706,7 +1787,7 @@ def main(argv: list[str] | None = None) -> int:
             return 1 if result["status"] == "Failed" else 0
 
         parser.error("Unsupported command")
-    except (ValueError, OSError, CloudflarePagesError) as error:
+    except (ValueError, OSError, CloudflarePagesError, OwnerApprovalIdentityError) as error:
         print(f"Error: {error}", file=sys.stderr)
         return 2
 
