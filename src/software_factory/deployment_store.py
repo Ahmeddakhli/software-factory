@@ -47,6 +47,7 @@ def prepare_deployment_run(
     action: str,
     subject_digest: str,
     scope: dict[str, Any],
+    owner_trust_store_path: str | Path | None = None,
 ) -> dict[str, Any]:
     """Consume an exact deployment approval and create its run in one transaction."""
     approval_id = _required(approval_id, "approval_id")
@@ -86,7 +87,9 @@ def prepare_deployment_run(
         binding = connection.execute(
             """
             SELECT decision_version, decision_status, action, subject_digest,
-                   issuer, subject_id, roles_json, assertion_id
+                   issuer, subject_id, roles_json, assertion_id, signer_id,
+                   assurance_level, audience, session_binding_digest,
+                   claims_digest, attestation_json, created_at
             FROM approval_principal_bindings
             WHERE approval_id = ? AND decision_version = ?
             """,
@@ -105,6 +108,10 @@ def prepare_deployment_run(
         ):
             raise DeploymentLedgerError(
                 "deployment approval requires an exact passphrase-protected local owner attestation"
+            )
+        if owner_trust_store_path is None:
+            raise DeploymentLedgerError(
+                "deployment requires the active local owner trust store to verify key status"
             )
 
         if action != approval["action"]:
@@ -125,6 +132,33 @@ def prepare_deployment_run(
         plan_digest = _required(details.get("plan_digest"), "plan_digest")
         previous_value = _required(details.get("previous_deployment_id"), "previous_deployment_id")
         previous_deployment_id = None if previous_value == "none" else previous_value
+
+        try:
+            binding_digest = approval_decision_binding_digest(
+                approval_id=approval_id,
+                action=approval["action"],
+                subject_digest=approval["subject_digest"],
+                scope=details,
+                decision=binding["decision_status"],
+                expected_version=binding["decision_version"] - 1,
+            )
+            verified_owner = verify_owner_approval_assertion(
+                json.loads(binding["attestation_json"]),
+                owner_id=binding["subject_id"],
+                trust_store_path=owner_trust_store_path,
+                expected_binding_digest=binding_digest,
+                now=datetime.fromisoformat(binding["created_at"]),
+            )
+        except (OwnerApprovalIdentityError, OSError, ValueError, TypeError) as error:
+            raise DeploymentLedgerError(
+                "deployment owner attestation is no longer trusted or cannot be verified"
+            ) from error
+        if (
+            verified_owner["claims_digest"] != binding["claims_digest"]
+            or verified_owner["signer_id"] != binding["signer_id"]
+            or verified_owner["subject_id"] != binding["subject_id"]
+        ):
+            raise DeploymentLedgerError("deployment owner attestation claims do not match the stored binding")
 
         existing = connection.execute(
             "SELECT * FROM deployment_runs WHERE approval_id = ?", (approval_id,)
@@ -443,8 +477,16 @@ def deployment_ledger_status() -> dict[str, Any]:
 class DeploymentRunAuthorizer:
     """Adapter used by a provider client to consume approval and create a durable run."""
 
-    def __init__(self, database_path: str | Path):
+    def __init__(
+        self,
+        database_path: str | Path,
+        *,
+        owner_trust_store_path: str | Path | None = None,
+    ):
         self.database_path = Path(database_path)
+        self.owner_trust_store_path = (
+            Path(owner_trust_store_path) if owner_trust_store_path is not None else None
+        )
 
     def consume(
         self,
@@ -460,6 +502,7 @@ class DeploymentRunAuthorizer:
             action=action,
             subject_digest=subject_digest,
             scope=scope,
+            owner_trust_store_path=self.owner_trust_store_path,
         )
         return {
             "consumed": True,
