@@ -11,6 +11,7 @@ import pytest
 
 from software_factory import dispatch_store, service
 from software_factory.aca_sandbox_runtime import (
+    AcaSandboxError,
     AcaSandboxSpec,
     WorkspaceTransferResult,
 )
@@ -96,7 +97,7 @@ class FakeToolClient:
         return True
 
 
-def make_tool_runtime(tmp_path, *, gate=None, client=None):
+def make_tool_runtime(tmp_path, *, gate=None, client=None, output_limit=1048576):
     database = tmp_path / "factory.sqlite3"
     service.initialize(database)
     service.register_project(
@@ -182,7 +183,7 @@ def make_tool_runtime(tmp_path, *, gate=None, client=None):
             "wall_seconds": 600,
             "cpu_seconds": 300,
             "memory_mb": 2048,
-            "max_output_bytes": 1048576,
+            "max_output_bytes": output_limit,
         },
         "workspace": workspace,
     }
@@ -370,5 +371,36 @@ def test_tool_runtime_closes_sandbox_if_independent_qualification_is_withdrawn(t
             fencing_token=lease["fencing_token"],
             operation="process.exec",
             resource=resource_for_argv(argv),
+        )
+    assert client.deleted is True
+
+
+
+def test_tool_runtime_enforces_cumulative_dispatch_output_budget(tmp_path):
+    database, runtime, client, attempt_id, lease = make_tool_runtime(
+        tmp_path,
+        output_limit=8,
+    )
+    runtime.open()
+    issued = issue_capability(
+        database,
+        attempt_id=attempt_id,
+        worker_id="implementer-01",
+        lease_token=lease["lease_token"],
+        fencing_token=lease["fencing_token"],
+        operation="filesystem.read",
+        resource="src/app.php",
+    )
+    with pytest.raises(AcaSandboxError, match="remaining dispatch output budget"):
+        execute_tool_call(
+            database,
+            runtime=runtime,
+            capability_token=issued["capability_token"],
+            attempt_id=attempt_id,
+            worker_id="implementer-01",
+            lease_token=lease["lease_token"],
+            fencing_token=lease["fencing_token"],
+            operation="filesystem.read",
+            resource="src/app.php",
         )
     assert client.deleted is True
