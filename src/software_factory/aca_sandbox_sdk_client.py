@@ -624,6 +624,7 @@ class AcaSandboxSdkClient:
         *,
         timeout_seconds: int,
         cpu_seconds: int | None = None,
+        max_output_bytes: int = _MAX_COMMAND_OUTPUT_BYTES,
     ) -> ExecutionResult:
         sandbox = self._sandbox(sandbox_id)
         if type(timeout_seconds) is not int or not 1 <= timeout_seconds <= self.spec.max_runtime_seconds:
@@ -632,6 +633,8 @@ class AcaSandboxSdkClient:
             type(cpu_seconds) is not int or not 1 <= cpu_seconds <= self.spec.max_runtime_seconds
         ):
             raise ValueError("runtime CPU limit exceeds the immutable sandbox limit")
+        if type(max_output_bytes) is not int or not 1 <= max_output_bytes <= _MAX_COMMAND_OUTPUT_BYTES:
+            raise ValueError("command output limit must be between 1 and 64 KiB")
         self._assert_unprivileged_execution_available(sandbox)
         inner = (
             "cd /workspace && export HOME=/tmp/sf-nobody-home USER=nobody LOGNAME=nobody && "
@@ -655,8 +658,8 @@ class AcaSandboxSdkClient:
         exit_code = _get(result, "exit_code", default=_get(result, "returncode", default=None))
         if not isinstance(stdout, str) or not isinstance(stderr, str):
             raise AcaSandboxError("ACA SDK returned non-text command output")
-        if len(stdout.encode("utf-8")) > _MAX_COMMAND_OUTPUT_BYTES or len(stderr.encode("utf-8")) > _MAX_COMMAND_OUTPUT_BYTES:
-            raise AcaSandboxError("ACA SDK command output exceeds the 64 KiB bound")
+        if len(stdout.encode("utf-8")) + len(stderr.encode("utf-8")) > max_output_bytes:
+            raise AcaSandboxError("ACA SDK command output exceeds the authorized output bound")
         if type(exit_code) is not int:
             raise AcaSandboxError("ACA SDK command result has no integer exit code")
         return ExecutionResult(exit_code, stdout, stderr)
@@ -759,20 +762,28 @@ class AcaSandboxSdkClient:
             raise AcaSandboxError("safe workspace file operation metadata is invalid")
         return metadata
 
-    def read_workspace_file(self, sandbox_id: str, resource: str) -> bytes:
+    def read_workspace_file(
+        self,
+        sandbox_id: str,
+        resource: str,
+        *,
+        max_bytes: int = _MAX_TOOL_READ_BYTES,
+    ) -> bytes:
+        if type(max_bytes) is not int or not 1 <= max_bytes <= _MAX_TOOL_READ_BYTES:
+            raise ValueError("workspace read limit must be between 1 byte and 512 KiB")
         sandbox = self._sandbox(sandbox_id)
         self._assert_unprivileged_execution_available(sandbox)
         metadata = self._run_file_helper(sandbox, {
             "operation": "read",
             "path": resource,
             "workspace_root": "/workspace",
-            "max_bytes": _MAX_TOOL_READ_BYTES,
+            "max_bytes": max_bytes,
         })
         if (
             set(metadata) != {"operation", "size_bytes", "sha256", "content_base64"}
             or metadata.get("operation") != "read"
             or type(metadata.get("size_bytes")) is not int
-            or not 0 <= metadata["size_bytes"] <= _MAX_TOOL_READ_BYTES
+            or not 0 <= metadata["size_bytes"] <= max_bytes
             or not isinstance(metadata.get("sha256"), str)
             or len(metadata["sha256"]) != 64
             or not isinstance(metadata.get("content_base64"), str)
