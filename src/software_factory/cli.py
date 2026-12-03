@@ -85,6 +85,7 @@ from software_factory.review import (
     review_gate,
     reviewer_status,
 )
+from software_factory.readiness import readiness_status
 from software_factory.dispatch_store import (
     cancel_dispatch_attempt,
     create_dispatch_attempt,
@@ -198,6 +199,7 @@ def build_parser() -> argparse.ArgumentParser:
     commands = parser.add_subparsers(dest="command", required=True)
 
     commands.add_parser("init", help="Initialize the local Factory database")
+    commands.add_parser("readiness", help="Show unified read-only Factory readiness and blocking gates")
 
     project = commands.add_parser("project", help="Manage registered projects")
     project_commands = project.add_subparsers(dest="project_command", required=True)
@@ -609,6 +611,10 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     try:
+        if args.command == "readiness":
+            print(json.dumps(readiness_status(), ensure_ascii=False, indent=2))
+            return 0
+
         if args.command == "workforce" and args.workforce_command == "roles":
             print(json.dumps(list_roles(), ensure_ascii=False, indent=2))
             return 0
