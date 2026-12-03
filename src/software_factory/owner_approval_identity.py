@@ -392,8 +392,11 @@ def owner_identity_status(
         raise OwnerApprovalIdentityError("owner private key must be owned by the current user")
     if stat.S_IMODE(metadata.st_mode) & 0o077:
         raise OwnerApprovalIdentityError("owner private key must be mode 0600")
-    trust = load_principal_trust_store(trust_store_path)
-    public = trust.public_key_for(signer_id)
+    try:
+        trust = load_principal_trust_store(trust_store_path)
+        public = trust.public_key_for(signer_id)
+    except (OSError, TypeError, ValueError, SandboxProofError) as error:
+        raise OwnerApprovalIdentityError("owner trust store is invalid or unavailable") from error
     if public is None:
         raise OwnerApprovalIdentityError("owner trust store has no active key for this owner")
     return {
