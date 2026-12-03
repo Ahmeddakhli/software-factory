@@ -251,3 +251,58 @@ def test_host_boundary_rejects_legacy_unbound_assertion(tmp_path):
             {},
             actor_role="product_owner",
         )
+
+
+def test_host_boundary_authorizes_only_one_exact_owner_deployment_plan(tmp_path):
+    digest = "d" * 64
+    action = "deploy.preview"
+    binding = {
+        "audience": f"software-factory:deployment:{action}:{digest}",
+        "session_binding_digest": "a" * 64,
+    }
+    gate, assertion = _identity(
+        tmp_path, subject="deployment-owner", role="owner", session_binding=binding,
+    )
+    source = _RequestPrincipal(assertion, binding)
+    host = TrustedHostIdentity(assertion_source=source, gate=gate)
+
+    assert host.authorize_deployment(action=action, subject_digest=digest) is True
+    with pytest.raises(ValueError, match="already been consumed"):
+        host.authorize_deployment(action=action, subject_digest=digest)
+    assert source.calls == 1
+
+
+def test_host_boundary_rejects_deployment_identity_not_bound_to_exact_plan(tmp_path):
+    digest = "e" * 64
+    binding = {
+        "audience": "software-factory:deployment:deploy.preview:" + "f" * 64,
+        "session_binding_digest": "b" * 64,
+    }
+    gate, assertion = _identity(
+        tmp_path, subject="wrong-plan-owner", role="owner", session_binding=binding,
+    )
+    host = TrustedHostIdentity(
+        assertion_source=_RequestPrincipal(assertion, binding),
+        gate=gate,
+    )
+
+    with pytest.raises(ValueError, match="does not bind the exact action and plan digest"):
+        host.authorize_deployment(action="deploy.preview", subject_digest=digest)
+
+
+def test_host_boundary_requires_owner_role_for_deployment(tmp_path):
+    digest = "1" * 64
+    binding = {
+        "audience": f"software-factory:deployment:deploy.production:{digest}",
+        "session_binding_digest": "c" * 64,
+    }
+    gate, assertion = _identity(
+        tmp_path, subject="not-an-owner", role="reviewer", session_binding=binding,
+    )
+    host = TrustedHostIdentity(
+        assertion_source=_RequestPrincipal(assertion, binding),
+        gate=gate,
+    )
+
+    with pytest.raises(ValueError, match="required reviewer role missing"):
+        host.authorize_deployment(action="deploy.production", subject_digest=digest)
