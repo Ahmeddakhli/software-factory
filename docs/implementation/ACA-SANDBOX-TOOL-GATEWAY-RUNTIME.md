@@ -36,7 +36,7 @@ The runtime computes a session deadline as the earlier of the dispatch contract 
 
 - `process.exec` requires an exact argv array authorized by the dispatch contract; argv is shell-quoted before execution.
 - The command runs as UID/GID 65534; `setpriv --no-new-privs` clears inheritable and ambient capabilities before project code starts, while an outer wall-clock timeout and `prlimit` enforce execution limits.
-- The adapter requires `su`, `prlimit`, `timeout`, and `pkill` in the pinned worker image.
+- The adapter requires `su`, `prlimit`, `timeout`, `pkill`, and `setpriv` in the pinned worker image.
 - After each command, it terminates any leftover `nobody` processes. If the lease is lost during execution, the whole sandbox is deleted.
 - Command output is bounded to 64 KiB total per call and then checked against the remaining cumulative dispatch output budget.
 
