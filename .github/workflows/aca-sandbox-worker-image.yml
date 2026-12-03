@@ -6,7 +6,6 @@ on:
       - main
     paths:
       - "deploy/aca-sandbox/worker/**"
-      - "requirements/worker-build.lock"
       - "pyproject.toml"
       - "src/software_factory/**"
       - ".github/workflows/aca-sandbox-worker-image.yml"
