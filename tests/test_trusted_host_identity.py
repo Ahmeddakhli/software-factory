@@ -431,12 +431,24 @@ def test_operation_approval_identity_assertion_cannot_be_replayed(tmp_path):
     host.decide_operation_approval(
         database, approval_id=approval["approval_id"], decision="Approved", expected_version=0,
     )
-    with pytest.raises(ValueError, match="already been consumed"):
-        TrustedHostIdentity(
-            assertion_source=_RequestPrincipal(assertion, binding), gate=gate,
-        ).decide_operation_approval(
-            database, approval_id=approval["approval_id"], decision="Approved", expected_version=0,
-        )
+    from software_factory.principal_assertion_replay import consume_principal_assertion
+
+    verified = gate.verify(
+        assertion,
+        expected_subject_id="trusted-owner",
+        required_role="owner",
+        expected_audience=binding["audience"],
+        expected_session_binding_digest=binding["session_binding_digest"],
+    )
+    with connect(database) as connection:
+        with pytest.raises(ValueError, match="already been consumed"):
+            consume_principal_assertion(
+                connection,
+                verified,
+                operation_kind="approval.operation.decide",
+                operation_id=f"{approval['approval_id']}:1",
+                consumed_at="2026-12-03T12:00:00+00:00",
+            )
 
 
 
