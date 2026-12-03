@@ -3,7 +3,7 @@ from __future__ import annotations
 import pytest
 
 from software_factory.trusted_host_identity import TrustedHostIdentity
-from software_factory.sdd_revision_registry import get_sdd_revision
+from software_factory.sdd_revision_registry import get_sdd_revision, register_sdd_revision
 from software_factory import service
 from test_sdd_revision_author_identity import _artifact, _identity, _setup
 
@@ -57,7 +57,7 @@ def test_host_boundary_requires_signed_reviewer_role_and_derives_reviewer(tmp_pa
     author_gate, author_assertion = _identity(
         tmp_path, subject="host-author", role="product_owner",
     )
-    revision = service.register_sdd_revision(
+    revision = register_sdd_revision(
         database,
         _artifact(work_item_id),
         actor_id="host-author",
