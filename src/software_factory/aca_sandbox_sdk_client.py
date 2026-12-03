@@ -296,6 +296,161 @@ print(json.dumps({
 '''
 
 
+def _workspace_file_script() -> str:
+    """Fixed root helper using descriptor-relative no-follow file operations."""
+    return r'''
+import base64, hashlib, json, os, stat, sys
+
+args = json.loads(base64.b64decode(sys.argv[1]).decode("utf-8"))
+operation = args.get("operation")
+path = args.get("path")
+workspace = "/workspace"
+if not isinstance(workspace, str) or not os.path.isabs(workspace) or os.path.islink(workspace):
+    raise SystemExit("unsafe workspace root")
+if not isinstance(path, str) or not path or path.startswith("/") or "\\" in path or len(path) > 2048:
+    raise SystemExit("unsafe workspace path")
+parts = path.split("/")
+if any(part in ("", ".", "..") for part in parts):
+    raise SystemExit("unsafe workspace path")
+if ":" in parts[0] or any(ord(ch) < 32 or ord(ch) == 127 for ch in path):
+    raise SystemExit("unsafe workspace path")
+blocked_parts = {".git", ".ssh", ".aws", ".azure", ".kube", ".gnupg", ".docker", ".terraform", "secrets"}
+blocked_names = {
+    ".env", ".envrc", ".npmrc", ".pypirc", ".netrc", "id_rsa", "id_ed25519",
+    "credentials", "credentials.json", "secrets.json", "service-account.json",
+    ".git-credentials", "auth.json", "local.settings.json"
+}
+blocked_suffixes = {".pem", ".key", ".p12", ".pfx", ".keystore", ".jks", ".tfstate", ".secret", ".env"}
+if any(part.lower() in blocked_parts or part.lower().startswith(".env") for part in parts):
+    raise SystemExit("protected workspace path")
+if (parts[-1].lower() in blocked_names or parts[-1].lower().startswith("credentials.")
+        or parts[-1].lower().startswith("secret.") or parts[-1].lower().startswith("service-account")
+        or os.path.splitext(parts[-1])[1].lower() in blocked_suffixes):
+    raise SystemExit("protected workspace file")
+
+flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
+root_fd = os.open(workspace, flags)
+parent_fd = root_fd
+owned_fds = []
+try:
+    for component in parts[:-1]:
+        try:
+            next_fd = os.open(component, flags, dir_fd=parent_fd)
+        except FileNotFoundError:
+            if operation != "write":
+                raise
+            os.mkdir(component, 0o755, dir_fd=parent_fd)
+            next_fd = os.open(component, flags, dir_fd=parent_fd)
+            os.fchown(next_fd, int(args.get("owner_uid", 65534)), int(args.get("owner_gid", 65534)))
+        info = os.fstat(next_fd)
+        if not stat.S_ISDIR(info.st_mode):
+            raise SystemExit("workspace parent is not a directory")
+        owned_fds.append(next_fd)
+        parent_fd = next_fd
+
+    name = parts[-1]
+    if operation == "read":
+        limit = int(args.get("max_bytes", 0))
+        if not 1 <= limit <= 524288:
+            raise SystemExit("invalid read size limit")
+        fd = os.open(name, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0), dir_fd=parent_fd)
+        try:
+            before = os.fstat(fd)
+            if not stat.S_ISREG(before.st_mode) or before.st_nlink != 1 or before.st_size > limit:
+                raise SystemExit("workspace file is not a bounded regular file")
+            chunks = []
+            remaining = limit + 1
+            while remaining:
+                chunk = os.read(fd, min(65536, remaining))
+                if not chunk:
+                    break
+                chunks.append(chunk)
+                remaining -= len(chunk)
+            data = b"".join(chunks)
+            after = os.fstat(fd)
+            if (len(data) != before.st_size or len(data) > limit
+                    or (before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns, before.st_ctime_ns)
+                    != (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns, after.st_ctime_ns)):
+                raise SystemExit("workspace file changed while being read")
+        finally:
+            os.close(fd)
+        print(json.dumps({
+            "operation": "read",
+            "size_bytes": len(data),
+            "sha256": hashlib.sha256(data).hexdigest(),
+            "content_base64": base64.b64encode(data).decode("ascii"),
+        }, sort_keys=True, separators=(",", ":")))
+    elif operation == "write":
+        temp_path = args.get("temp_path")
+        expected_digest = args.get("sha256")
+        limit = int(args.get("max_bytes", 0))
+        if (not isinstance(temp_path, str) or not temp_path.startswith("/tmp/.sf-tool-write-")
+                or os.path.islink(temp_path) or not isinstance(expected_digest, str)
+                or len(expected_digest) != 64 or not 1 <= limit <= 1048576):
+            raise SystemExit("invalid write payload")
+        source_fd = os.open(temp_path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+        try:
+            source_info = os.fstat(source_fd)
+            if (not stat.S_ISREG(source_info.st_mode) or source_info.st_nlink != 1
+                    or source_info.st_size > limit
+                    or source_info.st_uid != int(args.get("temp_owner_uid", 0))):
+                raise SystemExit("write payload is not a bounded regular file")
+            chunks = []
+            remaining = limit + 1
+            while remaining:
+                chunk = os.read(source_fd, min(65536, remaining))
+                if not chunk:
+                    break
+                chunks.append(chunk)
+                remaining -= len(chunk)
+            data = b"".join(chunks)
+            if len(data) != source_info.st_size or len(data) > limit:
+                raise SystemExit("write payload changed while being read")
+        finally:
+            os.close(source_fd)
+        digest = hashlib.sha256(data).hexdigest()
+        if digest != expected_digest:
+            raise SystemExit("write payload digest mismatch")
+        try:
+            target_fd = os.open(name, os.O_WRONLY | getattr(os, "O_NOFOLLOW", 0), dir_fd=parent_fd)
+        except FileNotFoundError:
+            target_fd = os.open(
+                name,
+                os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0),
+                0o644,
+                dir_fd=parent_fd,
+            )
+        try:
+            target_info = os.fstat(target_fd)
+            if not stat.S_ISREG(target_info.st_mode) or target_info.st_nlink != 1:
+                raise SystemExit("write target is not a single-link regular file")
+            os.ftruncate(target_fd, 0)
+            view = memoryview(data)
+            while view:
+                written = os.write(target_fd, view)
+                view = view[written:]
+            os.fchown(target_fd, int(args.get("owner_uid", 65534)), int(args.get("owner_gid", 65534)))
+            os.fchmod(target_fd, 0o644)
+            os.fsync(target_fd)
+        finally:
+            os.close(target_fd)
+        os.unlink(temp_path)
+        print(json.dumps({
+            "operation": "write",
+            "size_bytes": len(data),
+            "sha256": digest,
+        }, sort_keys=True, separators=(",", ":")))
+    else:
+        raise SystemExit("unsupported file operation")
+finally:
+    for descriptor in reversed(owned_fds):
+        os.close(descriptor)
+    os.close(root_fd)
+'''
+
+
+
+
 class AcaSandboxSdkClient:
     """Adapter over an authenticated ACA SandboxGroupClient SDK object.
 
