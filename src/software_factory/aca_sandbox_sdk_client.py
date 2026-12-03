@@ -1,0 +1,463 @@
+"""Optional Azure Container Apps Sandboxes SDK adapter for the Factory runtime.
+
+The adapter accepts an already-authenticated SDK data-plane client. It imports no
+Azure SDK modules, so the Python 3.12 Factory core remains dependency-free; callers
+may construct the SDK client in the separately pinned Python 3.13+ environment.
+All project source remains inert until AcaSandboxRuntime has verified the exact
+image, effective deny-all egress policy, and immutable workspace provenance.
+"""
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+import shlex
+import tempfile
+import uuid
+from pathlib import Path, PurePosixPath
+from typing import Any, Mapping
+
+from software_factory.aca_sandbox_runtime import (
+    AcaSandboxCleanupError,
+    AcaSandboxError,
+    AcaSandboxSpec,
+    BuildArtifactTransferResult,
+    ExecutionResult,
+    WorkspaceTransferResult,
+)
+from software_factory.workspace_extract import safe_extract_workspace_archive
+
+
+_MAX_COMMAND_OUTPUT_BYTES = 64 * 1024
+_MAX_BUILD_ARCHIVE_BYTES = 25 * 1024 * 1024
+
+
+def _get(value: Any, *path: str, default: Any = None) -> Any:
+    current = value
+    for part in path:
+        if isinstance(current, Mapping):
+            current = current.get(part, default)
+        else:
+            current = getattr(current, part, default)
+        if current is default:
+            return default
+    return current
+
+
+def _set(value: Any, name: str, field_value: Any) -> None:
+    if isinstance(value, dict):
+        value[name] = field_value
+        return
+    try:
+        setattr(value, name, field_value)
+    except (AttributeError, TypeError) as error:
+        raise AcaSandboxError(f"ACA SDK egress policy field {name!r} is not mutable") from error
+
+
+def _enum_text(value: Any) -> str:
+    return str(value).split(".")[-1]
+
+
+def _normalize_egress_policy(policy: Any) -> dict[str, Any]:
+    http = _get(policy, "http")
+    tds = _get(policy, "tds")
+    transport = _get(policy, "transport_rules")
+    if http is None or tds is None or transport is None:
+        raise AcaSandboxError("ACA SDK did not expose HTTP, TDS, and transport egress policies")
+    return {
+        "http": {
+            "default_action": _enum_text(_get(http, "default_action", default="")),
+            "traffic_inspection": _enum_text(_get(http, "traffic_inspection", default="")),
+            "rules": list(_get(http, "rules", default=[]) or []),
+        },
+        "tds": {
+            "default_action": _enum_text(_get(tds, "default_action", default="")),
+            "rules": list(_get(tds, "rules", default=[]) or []),
+        },
+        "transport": {
+            "default_action": _enum_text(_get(transport, "default_action", default="")),
+            "rules": list(_get(transport, "rules", default=[]) or []),
+        },
+    }
+
+
+def _set_deny_all_egress(sandbox: Any) -> None:
+    policy = sandbox.get_egress_policy()
+    http = _get(policy, "http")
+    tds = _get(policy, "tds")
+    transport = _get(policy, "transport_rules")
+    if http is None or tds is None or transport is None:
+        raise AcaSandboxError("ACA SDK lacks a complete HTTP/TDS/transport egress policy")
+    _set(http, "default_action", "Deny")
+    _set(http, "traffic_inspection", "Full")
+    _set(http, "rules", [])
+    _set(tds, "default_action", "Deny")
+    _set(tds, "rules", [])
+    _set(transport, "default_action", "Deny")
+    _set(transport, "rules", [])
+    sandbox.set_egress_policy(policy)
+
+
+def _state(sandbox: Any) -> str:
+    raw = _get(sandbox, "status", "state", default=_get(sandbox, "state", default=""))
+    return _enum_text(raw)
+
+
+def _manifest_script() -> str:
+    """Return a fixed sandbox-side collector; it never executes project files."""
+    return r'''
+import hashlib, json, os, stat, sys, tarfile
+from pathlib import PurePosixPath
+
+args = json.loads(__import__("base64").b64decode(sys.argv[1]).decode("utf-8"))
+relative = args["directory"]
+repository = args["source_repository"]
+revision = args["source_revision"]
+workspace = "/workspace"
+root = os.path.realpath(os.path.join(workspace, relative))
+if os.path.commonpath([workspace, root]) != workspace or root == workspace:
+    raise SystemExit("unsafe build output root")
+if not os.path.isdir(root) or os.path.islink(root):
+    raise SystemExit("build output root must be a regular directory")
+
+blocked_parts = {
+    ".git", ".ssh", ".aws", ".azure", ".kube", ".gnupg", ".docker",
+    ".config", ".terraform", "secrets"
+}
+blocked_names = {
+    ".ds_store", "id_rsa", "id_ed25519", "credentials", "credentials.json",
+    "secrets.json", "service-account.json", ".npmrc", ".pypirc", ".netrc",
+    ".git-credentials", ".envrc", "auth.json", "local.settings.json"
+}
+blocked_suffixes = {
+    ".pem", ".key", ".p12", ".pfx", ".keystore", ".jks", ".tfstate",
+    ".secret", ".env", ".sqlite", ".sqlite3", ".db", ".log"
+}
+files = []
+total = 0
+for current, dirs, names in os.walk(root, topdown=True, followlinks=False):
+    dirs.sort()
+    names.sort()
+    for name in list(dirs):
+        path = os.path.join(current, name)
+        info = os.lstat(path)
+        if stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode):
+            raise SystemExit("build output contains a symlink or special directory")
+        if name.lower() in blocked_parts or name.lower().startswith(".env"):
+            raise SystemExit("build output contains a protected directory")
+    for name in names:
+        path = os.path.join(current, name)
+        info = os.lstat(path)
+        if not stat.S_ISREG(info.st_mode) or stat.S_ISLNK(info.st_mode) or info.st_nlink != 1:
+            raise SystemExit("build output contains a symlink, hardlink, or special file")
+        rel = os.path.relpath(path, root).replace(os.sep, "/")
+        posix = PurePosixPath(rel)
+        parts = [part.lower() for part in posix.parts]
+        if posix.is_absolute() or posix.as_posix() != rel or any(p in ("", ".", "..") for p in posix.parts):
+            raise SystemExit("build output contains an unsafe path")
+        if any(p in blocked_parts or p.startswith(".env") for p in parts):
+            raise SystemExit("build output contains a protected path")
+        if name.lower() in blocked_names or os.path.splitext(name)[1].lower() in blocked_suffixes:
+            raise SystemExit("build output contains a protected file")
+        if info.st_size > 10 * 1024 * 1024:
+            raise SystemExit("build output file exceeds 10 MiB")
+        with open(path, "rb") as stream:
+            data = stream.read(10 * 1024 * 1024 + 1)
+        if len(data) != info.st_size or len(data) > 10 * 1024 * 1024:
+            raise SystemExit("build output file changed while being read")
+        total += len(data)
+        if total > 100 * 1024 * 1024 or len(files) >= 20000:
+            raise SystemExit("build output exceeds file-count or total-size limit")
+        files.append({
+            "path": rel,
+            "sha256": hashlib.sha256(data).hexdigest(),
+            "size_bytes": len(data),
+            "mode": 0o755 if info.st_mode & 0o111 else 0o644,
+            "data": data,
+        })
+
+files.sort(key=lambda item: item["path"])
+if not files:
+    raise SystemExit("build output is empty")
+manifest = {
+    "schema_version": 1,
+    "format": "software-factory-workspace",
+    "files": [
+        {key: item[key] for key in ("path", "sha256", "size_bytes", "mode")}
+        for item in files
+    ],
+    "file_count": len(files),
+    "uncompressed_size_bytes": total,
+    "excluded_count": 0,
+    "excluded_reason_counts": {},
+    "source_repository": repository,
+    "source_revision": revision,
+}
+manifest_bytes = json.dumps(manifest, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
+manifest_digest = hashlib.sha256(manifest_bytes).hexdigest()
+archive_path = "/tmp/software-factory-build-output.tar.gz"
+with tarfile.open(archive_path, "w:gz") as archive:
+    for item in files:
+        info = tarfile.TarInfo(item["path"])
+        info.size = len(item["data"])
+        info.mode = item["mode"]
+        info.uid = info.gid = 0
+        info.uname = info.gname = ""
+        info.mtime = 0
+        archive.addfile(info, __import__("io").BytesIO(item["data"]))
+    info = tarfile.TarInfo("__software_factory__/manifest.json")
+    info.size = len(manifest_bytes)
+    info.mode = 0o600
+    info.uid = info.gid = 0
+    info.uname = info.gname = ""
+    info.mtime = 0
+    archive.addfile(info, __import__("io").BytesIO(manifest_bytes))
+size = os.path.getsize(archive_path)
+if size > 25 * 1024 * 1024:
+    os.unlink(archive_path)
+    raise SystemExit("compressed build archive exceeds 25 MiB")
+print(json.dumps({
+    "manifest_digest": manifest_digest,
+    "file_count": len(files),
+    "archive_size_bytes": size
+}, sort_keys=True, separators=(",", ":")))
+'''
+
+
+class AcaSandboxSdkClient:
+    """Adapter over an authenticated ACA SandboxGroupClient SDK object.
+
+    The SDK is injected so the Python 3.12 Factory core has no Azure SDK
+    dependency. It never creates a sandbox group, role assignment, image,
+    or Azure credential.
+    """
+
+    def __init__(self, group_client: Any, *, spec: AcaSandboxSpec) -> None:
+        if group_client is None:
+            raise TypeError("an authenticated ACA SandboxGroupClient is required")
+        self.group_client = group_client
+        self.spec = spec
+        self._sandboxes: dict[str, Any] = {}
+
+    def _sandbox(self, sandbox_id: str) -> Any:
+        if sandbox_id in self._sandboxes:
+            return self._sandboxes[sandbox_id]
+        getter = getattr(self.group_client, "get_sandbox_client", None)
+        if not callable(getter):
+            raise AcaSandboxError("ACA SDK does not expose get_sandbox_client")
+        sandbox = getter(sandbox_id)
+        self._sandboxes[sandbox_id] = sandbox
+        return sandbox
+
+    def verify_disk_image(self, disk_image_id: str, expected_digest: str) -> bool:
+        getter = getattr(self.group_client, "get_disk_image", None)
+        if not callable(getter):
+            raise AcaSandboxError("ACA SDK does not expose get_disk_image")
+        image = getter(disk_image_id)
+        state = _enum_text(_get(image, "status", "state", default=""))
+        base = _get(image, "image", "base", default="")
+        return (
+            state.casefold() == "ready"
+            and isinstance(base, str)
+            and base.endswith("@sha256:" + expected_digest)
+        )
+
+    def create_sandbox(self, create_request: dict[str, Any]) -> str:
+        if create_request != self.spec.create_request:
+            raise AcaSandboxError("sandbox create request differs from the immutable approved spec")
+        creator = getattr(self.group_client, "begin_create_sandbox", None)
+        if not callable(creator):
+            raise AcaSandboxError("ACA SDK does not expose begin_create_sandbox")
+        sandbox = creator(
+            disk_id=self.spec.disk_image_id,
+            cpu=f"{self.spec.cpu_millicores}m",
+            memory=f"{self.spec.memory_mib}Mi",
+            labels={"factory-attempt": uuid.uuid4().hex},
+            entrypoint=["python3", "-c"],
+            cmd=["import time; time.sleep(600)"],
+            ports=[],
+            auto_suspend_seconds=None,
+        ).result(timeout=300)
+        sandbox_id = _get(sandbox, "id")
+        if not isinstance(sandbox_id, str) or not sandbox_id:
+            try:
+                sandbox.delete()
+            except Exception as error:
+                raise AcaSandboxCleanupError("ACA returned no sandbox ID and cleanup could not be confirmed") from error
+            raise AcaSandboxError("ACA SDK did not return a sandbox ID")
+        self._sandboxes[sandbox_id] = sandbox
+        try:
+            _set_deny_all_egress(sandbox)
+        except Exception:
+            try:
+                sandbox.delete()
+                remaining = list(self.group_client.list_sandboxes())
+                if any(_get(item, "id") == sandbox_id for item in remaining):
+                    raise AcaSandboxCleanupError("sandbox remains after egress setup failure")
+                self._sandboxes.pop(sandbox_id, None)
+            except AcaSandboxCleanupError:
+                raise
+            except Exception as cleanup_error:
+                raise AcaSandboxCleanupError("sandbox cleanup failed after egress setup failure") from cleanup_error
+            raise
+        return sandbox_id
+
+    def get_sandbox_state(self, sandbox_id: str) -> str:
+        sandbox = self._sandbox(sandbox_id)
+        state = _state(sandbox)
+        if not state:
+            for candidate in self.group_client.list_sandboxes():
+                if _get(candidate, "id") == sandbox_id:
+                    state = _state(candidate)
+                    break
+        return state
+
+    def get_effective_egress_policy(self, sandbox_id: str) -> Mapping[str, Any]:
+        sandbox = self._sandbox(sandbox_id)
+        return _normalize_egress_policy(sandbox.get_egress_policy())
+
+    def transfer_workspace(
+        self,
+        sandbox_id: str,
+        archive: bytes,
+        descriptor: dict[str, Any],
+    ) -> WorkspaceTransferResult:
+        sandbox = self._sandbox(sandbox_id)
+        digest = hashlib.sha256(archive).hexdigest()
+        with tempfile.TemporaryDirectory(prefix="sf-aca-workspace-") as temporary:
+            extracted = Path(temporary) / "workspace"
+            result = safe_extract_workspace_archive(
+                archive,
+                extracted,
+                expected_archive_digest=digest,
+                expected_manifest_digest=descriptor["manifest_digest"],
+                expected_source_repository=descriptor["source_repository"],
+                expected_source_revision=descriptor["source_revision"],
+            )
+            if result.file_count != descriptor["file_count"]:
+                raise AcaSandboxError("workspace extraction file count differs from the dispatch descriptor")
+            mkdir = getattr(sandbox, "mkdir", None)
+            write_file = getattr(sandbox, "write_file", None)
+            if not callable(mkdir) or not callable(write_file):
+                raise AcaSandboxError("ACA SDK must expose mkdir and write_file for workspace transfer")
+            mkdir("/workspace")
+            directories: set[str] = set()
+            for item in sorted(extracted.rglob("*")):
+                if item.is_symlink():
+                    raise AcaSandboxError("verified workspace unexpectedly contains a symlink")
+                relative = item.relative_to(extracted).as_posix()
+                remote = PurePosixPath("/workspace") / PurePosixPath(relative)
+                if item.is_dir():
+                    directories.add(remote.as_posix())
+                    continue
+                if not item.is_file():
+                    raise AcaSandboxError("verified workspace contains a non-regular entry")
+                for parent in remote.parents:
+                    if parent.as_posix() != "/workspace":
+                        directories.add(parent.as_posix())
+                write_file(remote.as_posix(), item.read_bytes())
+            for directory in sorted(directories, key=lambda value: (value.count("/"), value)):
+                mkdir(directory)
+        return WorkspaceTransferResult(
+            archive_digest=digest,
+            manifest_digest=result.manifest_digest,
+            file_count=result.file_count,
+            source_repository=descriptor["source_repository"],
+            source_revision=descriptor["source_revision"],
+        )
+
+    def execute(
+        self,
+        sandbox_id: str,
+        command: str,
+        *,
+        timeout_seconds: int,
+    ) -> ExecutionResult:
+        sandbox = self._sandbox(sandbox_id)
+        if type(timeout_seconds) is not int or not 1 <= timeout_seconds <= self.spec.max_runtime_seconds:
+            raise ValueError("runtime timeout exceeds the immutable sandbox limit")
+        wrapped = (
+            f"timeout --signal=TERM --kill-after=5s {timeout_seconds}s "
+            f"/bin/bash -lc {shlex.quote(command)}"
+        )
+        result = sandbox.exec(wrapped)
+        stdout = _get(result, "stdout", default="")
+        stderr = _get(result, "stderr", default="")
+        exit_code = _get(result, "exit_code", default=_get(result, "returncode", default=None))
+        if not isinstance(stdout, str) or not isinstance(stderr, str):
+            raise AcaSandboxError("ACA SDK returned non-text command output")
+        if len(stdout.encode("utf-8")) > _MAX_COMMAND_OUTPUT_BYTES or len(stderr.encode("utf-8")) > _MAX_COMMAND_OUTPUT_BYTES:
+            raise AcaSandboxError("ACA SDK command output exceeds the 64 KiB bound")
+        if type(exit_code) is not int:
+            raise AcaSandboxError("ACA SDK command result has no integer exit code")
+        return ExecutionResult(exit_code, stdout, stderr)
+
+    def collect_build_output(
+        self,
+        sandbox_id: str,
+        output_directory: str,
+        *,
+        source_repository: str,
+        source_revision: str,
+    ) -> BuildArtifactTransferResult:
+        sandbox = self._sandbox(sandbox_id)
+        read_file = getattr(sandbox, "read_file", None)
+        if not callable(read_file):
+            raise AcaSandboxError("ACA SDK must expose read_file for build artifact collection")
+        script = _manifest_script()
+        script_encoded = base64.b64encode(script.encode("utf-8")).decode("ascii")
+        payload = base64.b64encode(json.dumps({
+            "directory": output_directory,
+            "source_repository": source_repository,
+            "source_revision": source_revision,
+        }, sort_keys=True, separators=(",", ":")).encode("utf-8")).decode("ascii")
+        command = (
+            "python3 -c "
+            + shlex.quote("import base64,sys;exec(base64.b64decode(sys.argv[1]))")
+            + " "
+            + shlex.quote(script_encoded)
+            + " "
+            + shlex.quote(payload)
+        )
+        result = sandbox.exec(command)
+        exit_code = _get(result, "exit_code", default=_get(result, "returncode", default=None))
+        stdout = _get(result, "stdout", default="")
+        if type(exit_code) is not int or exit_code != 0 or not isinstance(stdout, str):
+            raise AcaSandboxError("sandbox build-output collector failed")
+        if len(stdout.encode("utf-8")) > _MAX_COMMAND_OUTPUT_BYTES:
+            raise AcaSandboxError("sandbox build-output collector response exceeds its limit")
+        try:
+            metadata = json.loads(stdout)
+        except json.JSONDecodeError as error:
+            raise AcaSandboxError("sandbox build-output collector returned invalid JSON") from error
+        if (
+            not isinstance(metadata, dict)
+            or set(metadata) != {"manifest_digest", "file_count", "archive_size_bytes"}
+            or type(metadata.get("file_count")) is not int
+            or not 1 <= metadata["file_count"] <= 20_000
+            or type(metadata.get("archive_size_bytes")) is not int
+            or not 1 <= metadata["archive_size_bytes"] <= _MAX_BUILD_ARCHIVE_BYTES
+            or not isinstance(metadata.get("manifest_digest"), str)
+            or len(metadata["manifest_digest"]) != 64
+            or any(char not in "0123456789abcdef" for char in metadata["manifest_digest"])
+        ):
+            raise AcaSandboxError("sandbox build-output collector metadata is invalid")
+        archive = read_file("/tmp/software-factory-build-output.tar.gz")
+        if not isinstance(archive, bytes) or len(archive) != metadata["archive_size_bytes"]:
+            raise AcaSandboxError("sandbox build-output archive size does not match its metadata")
+        return BuildArtifactTransferResult(
+            archive_bytes=archive,
+            manifest_digest=metadata["manifest_digest"],
+            file_count=metadata["file_count"],
+            source_repository=source_repository,
+            source_revision=source_revision,
+        )
+
+    def delete_sandbox(self, sandbox_id: str) -> bool:
+        sandbox = self._sandbox(sandbox_id)
+        sandbox.delete()
+        remaining = list(self.group_client.list_sandboxes())
+        absent = not any(_get(item, "id") == sandbox_id for item in remaining)
+        if absent:
+            self._sandboxes.pop(sandbox_id, None)
+        return absent
