@@ -17,7 +17,7 @@ import urllib.request
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
-from typing import Any, Protocol
+from typing import Any, Callable, Protocol
 from urllib.parse import urlsplit
 
 _API_BASE = "https://api.cloudflare.com/client/v4"
@@ -212,10 +212,19 @@ class CloudflarePagesClient:
         *,
         transport: HttpTransport | None = None,
         authorizer: DeploymentAuthorizer | None = None,
+        qualification_check: Callable[[], bool] | None = None,
     ):
         self.config = config
         self.transport = transport or UrllibTransport()
         self.authorizer = authorizer
+        if qualification_check is None:
+            from software_factory.sandbox import sandbox_status
+
+            self.qualification_check = lambda: (
+                sandbox_status().get("qualification_status") == "qualified"
+            )
+        else:
+            self.qualification_check = qualification_check
 
     def _api(
         self,
@@ -372,6 +381,10 @@ class CloudflarePagesClient:
             work_item_id=work_item_id,
             previous_deployment_id=previous_deployment_id,
         )
+        if not self.qualification_check():
+            raise CloudflarePagesError(
+                "deployment blocked: the current sandbox environment is not qualified"
+            )
         if self.authorizer is None:
             raise CloudflarePagesError("deployment is disabled without an approval authorizer")
         if not isinstance(approval_id, str) or not re.fullmatch(
