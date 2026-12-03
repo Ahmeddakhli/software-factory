@@ -748,12 +748,16 @@ def test_runtime_exception_message_is_not_persisted_in_tool_audit(tmp_path):
 
 
 
-def test_expired_capability_never_reaches_qualified_runtime(tmp_path, monkeypatch):
+def test_expired_capability_never_reaches_qualified_runtime(tmp_path):
     database = tmp_path / "factory.sqlite3"
     _item, attempt, lease = make_running_attempt(database, lease_seconds=60)
     issued = _issue_for_execution(database, attempt, lease, "filesystem.read", "src/routes.py")
-    expired_at = datetime.fromisoformat(issued["expires_at"]) + timedelta(seconds=1)
-    monkeypatch.setattr(gateway_module, "_now", lambda: expired_at.isoformat())
+    expired_at = (datetime.now(timezone.utc) - timedelta(seconds=1)).isoformat()
+    with session(database) as connection:
+        connection.execute(
+            "UPDATE capability_tokens SET expires_at = ? WHERE token_id = ?",
+            (expired_at, issued["token_id"]),
+        )
     runtime = FakeQualifiedToolRuntime(
         result=ToolExecutionResult(
             operation="filesystem.read",
