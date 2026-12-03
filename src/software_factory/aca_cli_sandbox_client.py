@@ -12,7 +12,6 @@ import hashlib
 import json
 import os
 import re
-import shlex
 import subprocess
 import tempfile
 import time
@@ -40,7 +39,11 @@ _SANDBOX_ID = re.compile(r"^[A-Za-z0-9-]{8,128}$")
 _MAX_ARCHIVE_BYTES = 25 * 1024 * 1024
 _MAX_COMMAND_CHARS = 32_768
 _RUNNER_COMMAND = re.compile(
-    r"^PYTHONPATH=/tmp/sf-lib python -m software_factory\.sandbox_command_runner "
+    r"^PYTHONPATH=/tmp/sf-lib python -m software_factory\\.sandbox_command_runner "
+    r"--payload-base64 [A-Za-z0-9_-]+={0,2}$"
+)
+_EXTRACTOR_COMMAND = re.compile(
+    r"^PYTHONPATH=/tmp/sf-lib python -m software_factory\\.sandbox_workspace_extractor "
     r"--payload-base64 [A-Za-z0-9_-]+={0,2}$"
 )
 
@@ -544,6 +547,7 @@ class AcaCliSandboxClient:
                 "workspace_archive.py",
                 "workspace_extract.py",
                 "sandbox_command_runner.py",
+                "sandbox_workspace_extractor.py",
             ):
                 source = package_dir / module_name
                 if not source.is_file() or source.is_symlink():
@@ -558,22 +562,15 @@ class AcaCliSandboxClient:
                 "source_repository": descriptor["source_repository"],
                 "source_revision": descriptor["source_revision"],
             }
-            payload = json.dumps(parameters, sort_keys=True, separators=(",", ":"))
-            script = (
-                "import json,pathlib,sys;"
-                f"sys.path.insert(0,{remote_root!r});"
-                "from software_factory.workspace_extract import safe_extract_workspace_archive;"
-                f"p=json.loads({payload!r});"
-                "r=safe_extract_workspace_archive(pathlib.Path(p['archive']).read_bytes(),"
-                "p['destination'],expected_archive_digest=p['archive_digest'],"
-                "expected_manifest_digest=p['manifest_digest'],"
-                "expected_source_revision=p['source_revision'],"
-                "expected_source_repository=p['source_repository']);"
-                "print(json.dumps({'manifest_digest':r.manifest_digest,'file_count':r.file_count,"
-                "'source_repository':r.source_repository,'source_revision':r.source_revision},"
-                "sort_keys=True,separators=(',',':')))"
+            encoded_payload = base64.urlsafe_b64encode(
+                json.dumps(parameters, sort_keys=True, separators=(",", ":")).encode("utf-8")
+            ).decode("ascii")
+            command = (
+                "PYTHONPATH=/tmp/sf-lib python -m software_factory.sandbox_workspace_extractor "
+                "--payload-base64 " + encoded_payload
             )
-            command = "python -c " + shlex.quote(script)
+            if not _EXTRACTOR_COMMAND.fullmatch(command):
+                raise AcaSandboxError("trusted workspace extractor command did not match its fixed form")
             response = self._run_json(
                 ["sandbox", "exec", "--id", sandbox_id, "-c", command],
                 timeout=65,
