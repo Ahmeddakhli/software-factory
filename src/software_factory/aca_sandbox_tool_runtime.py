@@ -304,6 +304,7 @@ class AcaSandboxToolRuntime:
                         command,
                         timeout_seconds=min(60, self.spec.max_runtime_seconds),
                         cpu_seconds=self.cpu_seconds,
+                        max_output_bytes=min(effective_output_limit, 64 * 1024),
                     )))
                 except BaseException as error:
                     result_queue.put((False, error))
