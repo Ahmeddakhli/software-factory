@@ -412,6 +412,27 @@ class AcaSandboxSDKClient:
             raise AcaSandboxError("trusted sandbox helper response must be a JSON object")
         return value
 
+    def _create_private_tempdir(self, sandbox: Any, *, prefix: str) -> str:
+        if prefix not in {"sf-workspace-", "sf-build-"}:
+            raise ValueError("unsupported Factory temporary directory prefix")
+        script = chr(10).join([
+            "import json, os, stat, tempfile",
+            f"path=tempfile.mkdtemp(prefix={prefix!r}, dir='/tmp')",
+            "mode=stat.S_IMODE(os.stat(path, follow_symlinks=False).st_mode)",
+            "print(json.dumps({'path': path, 'mode': mode}, sort_keys=True))",
+        ])
+        result = self._python_json(sandbox, script, timeout_seconds=15)
+        path = result.get("path")
+        expected_prefix = f"/tmp/{prefix}"
+        if (
+            not isinstance(path, str)
+            or not path.startswith(expected_prefix)
+            or "/" in path[len(expected_prefix):]
+            or result.get("mode") != 0o700
+        ):
+            raise AcaSandboxError("sandbox failed to create a private temporary directory")
+        return path
+
     def transfer_workspace(
         self,
         sandbox_id: str,
@@ -433,11 +454,9 @@ class AcaSandboxSDKClient:
         ):
             raise AcaSandboxError("workspace transfer descriptor is invalid")
 
-        token = uuid.uuid4().hex
-        workdir = f"/tmp/sf-workspace-{token}"
+        workdir = self._create_private_tempdir(sandbox, prefix="sf-workspace-")
         archive_path = f"{workdir}/workspace.tar.gz"
-        sandbox.mkdir(workdir)
-        sandbox.write_file(archive_path, archive, create_dirs=True)
+        sandbox.write_file(archive_path, archive)
         config = {
             "archive_path": archive_path,
             "destination": "/workspace/project",
@@ -502,10 +521,8 @@ class AcaSandboxSDKClient:
         ):
             raise ValueError("source_revision must be a lowercase Git commit SHA")
 
-        token = uuid.uuid4().hex
-        workdir = f"/tmp/sf-build-{token}"
+        workdir = self._create_private_tempdir(sandbox, prefix="sf-build-")
         archive_path = f"{workdir}/output.tar.gz"
-        sandbox.mkdir(workdir)
         config = {
             "workspace_root": "/workspace/project",
             "output_directory": output_directory,
