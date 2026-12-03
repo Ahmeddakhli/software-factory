@@ -15,7 +15,10 @@ from software_factory.workspace_extract import safe_extract_workspace_archive
 _DIGEST = re.compile(r"^[0-9a-f]{64}$")
 _REPOSITORY = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 _REVISION = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
-_BLOCKED_PARTS = {".git", ".ssh", ".aws", ".azure", "secrets"}
+_BLOCKED_PARTS = {
+    ".git", ".ssh", ".aws", ".azure", ".kube", ".gnupg", ".docker",
+    ".config", ".terraform", "secrets",
+}
 _BLOCKED_NAMES = {
     ".ds_store", "id_rsa", "id_ed25519", "credentials", "credentials.json",
     "secrets.json", "service-account.json", ".npmrc", ".pypirc", ".netrc",
