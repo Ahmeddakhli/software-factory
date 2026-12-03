@@ -410,7 +410,7 @@ def deployment_ledger_status() -> dict[str, Any]:
         "approval_bound": True,
         "trusted_owner_identity": "not_configured",
         "sandbox_provider_client": "not_configured",
-        "build_artifact_handoff": "contract_present_provider_collection_not_configured",
+        "build_artifact_handoff": "runtime_contract_and_materializer_present_provider_collection_not_configured",
         "promotion_order": "preview_to_staging_to_production",
         "same_artifact_and_commit_required": True,
         "live_deployment_enabled": False,
