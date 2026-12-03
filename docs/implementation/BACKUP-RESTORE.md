@@ -52,3 +52,18 @@ Restore refuses an existing destination. It authenticates the ciphertext before 
 ## Format hardening
 
 New backups use uncompressed tar payloads inside the AES-256-GCM envelope (format v2), so the configured archive-size limit applies to the actual payload and cannot be bypassed with a gzip expansion bomb. Restore remains backward-compatible with existing authenticated v1 gzip backups. The format version is recorded in the backup command result.
+
+
+## Verify a recovery copy without changing the active Factory
+
+After copying a backup and its recovery key from their separate storage locations, verify the copied pair before relying on it:
+
+```bash
+sf backup verify \
+  --input /path/to/recovered-media/factory-2026-12-03.sfb \
+  --key-file /path/to/recovered-media/backup-key.bin
+```
+
+This authenticates the AES-GCM envelope, restores into a disposable temporary directory, verifies SQLite integrity and foreign keys, rechecks each artifact's content-addressed digest, and removes the temporary restore. It does not overwrite the active database or leave a persistent restore directory.
+
+The result deliberately reports `offline_media_attested: false` and `offline_recovery_key_verified: false`. The command proves only that the supplied key decrypts this supplied backup on the machine where the command ran; it cannot prove the key was stored offline, that the media is physically separate, or that recovery works on a different host. Those remain operator-controlled operational checks and must not be inferred from a passing local test.
