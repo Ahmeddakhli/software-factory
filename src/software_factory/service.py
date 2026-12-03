@@ -491,6 +491,12 @@ def decide_approval(
         value is not None for value in reviewer_values
     ):
         raise ValueError("reviewer_id, reviewer_attestation, and reviewer_gate must be supplied together")
+    reviewer_session_values = (reviewer_expected_audience, reviewer_session_binding_digest)
+    if any(value is not None for value in reviewer_session_values) and (
+        not all(value is not None for value in reviewer_session_values)
+        or not all(value is not None for value in reviewer_values)
+    ):
+        raise ValueError("reviewer session binding requires reviewer identity verification")
 
     with session(database_path) as connection:
         connection.execute("BEGIN IMMEDIATE")
