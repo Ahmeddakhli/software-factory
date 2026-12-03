@@ -10,6 +10,7 @@ import hashlib
 import json
 import re
 import uuid
+from datetime import datetime, timezone
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -439,9 +440,21 @@ def get_sdd_revision_review_status(
         or revision.get("evidence_binding_kind") == "explicit_revision_link"
     )
     approvals = []
+    now = datetime.now(timezone.utc)
     for row in rows:
         item = dict(row)
-        if item["reviewer_identity_kind"] is None and item["status"] in {
+        effective_status = item["status"]
+        if effective_status == "Pending":
+            try:
+                expires_at = datetime.fromisoformat(item["expires_at"].replace("Z", "+00:00"))
+            except (TypeError, ValueError) as error:
+                raise SDDRevisionError("stored approval expiry timestamp is invalid") from error
+            if expires_at.tzinfo is None:
+                raise SDDRevisionError("stored approval expiry timestamp must include a timezone")
+            if expires_at.astimezone(timezone.utc) <= now:
+                effective_status = "Expired"
+        item["effective_status"] = effective_status
+        if item["reviewer_identity_kind"] is None and effective_status in {
             "Approved", "Denied", "Revoked",
         }:
             item["reviewer_identity_kind"] = "caller_asserted"
@@ -451,13 +464,13 @@ def get_sdd_revision_review_status(
     latest = approvals[-1] if approvals else None
     if latest is None:
         review_state = "unreviewed"
-    elif latest["status"] == "Pending":
+    elif latest["effective_status"] == "Pending":
         review_state = "pending"
-    elif latest["status"] == "Approved":
+    elif latest["effective_status"] == "Approved":
         review_state = "trusted_reviewed" if latest["trusted_review"] else "approved_untrusted"
-    elif latest["status"] == "Denied":
+    elif latest["effective_status"] == "Denied":
         review_state = "denied"
-    elif latest["status"] == "Revoked":
+    elif latest["effective_status"] == "Revoked":
         review_state = "revoked"
     else:
         review_state = "expired"
