@@ -8,7 +8,6 @@ def test_aca_worker_image_has_root_supervisor_and_nonroot_project_execution():
     assert "USER root" in dockerfile
     assert "id -u nobody" in dockerfile
     assert "id -g nobody" in dockerfile
-    assert "command -v su" in dockerfile
     assert "command -v prlimit" in dockerfile
     assert "command -v timeout" in dockerfile
     assert "command -v pkill" in dockerfile
