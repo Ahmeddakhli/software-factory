@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta, timezone
+import time
 import sqlite3
 import json
 import uuid
@@ -464,7 +465,7 @@ class FakeQualifiedToolRuntime:
         return self.result
 
 
-def _issue_for_execution(database, attempt, lease, operation, resource):
+def _issue_for_execution(database, attempt, lease, operation, resource, *, ttl_seconds=60):
     return issue_capability(
         database,
         attempt_id=attempt["attempt_id"],
@@ -473,6 +474,7 @@ def _issue_for_execution(database, attempt, lease, operation, resource):
         fencing_token=lease["fencing_token"],
         operation=operation,
         resource=resource,
+        ttl_seconds=ttl_seconds,
     )
 
 
@@ -751,13 +753,10 @@ def test_runtime_exception_message_is_not_persisted_in_tool_audit(tmp_path):
 def test_expired_capability_never_reaches_qualified_runtime(tmp_path):
     database = tmp_path / "factory.sqlite3"
     _item, attempt, lease = make_running_attempt(database, lease_seconds=60)
-    issued = _issue_for_execution(database, attempt, lease, "filesystem.read", "src/routes.py")
-    expired_at = (datetime.now(timezone.utc) - timedelta(seconds=1)).isoformat()
-    with session(database) as connection:
-        connection.execute(
-            "UPDATE capability_tokens SET expires_at = ? WHERE token_id = ?",
-            (expired_at, issued["token_id"]),
-        )
+    issued = _issue_for_execution(
+        database, attempt, lease, "filesystem.read", "src/routes.py", ttl_seconds=1
+    )
+    time.sleep(1.1)
     runtime = FakeQualifiedToolRuntime(
         result=ToolExecutionResult(
             operation="filesystem.read",
