@@ -13,7 +13,7 @@ from types import SimpleNamespace
 import pytest
 
 from software_factory.aca_sandbox_runtime import AcaSandboxError, AcaSandboxSpec
-from software_factory.aca_sandbox_sdk_client import AcaSandboxSdkClient, _argv_runner_script, _manifest_script, _workspace_file_script
+from software_factory.aca_sandbox_sdk_client import AcaSandboxSdkClient, _manifest_script, _workspace_file_script
 from software_factory.artifacts import ArtifactStore
 from software_factory.workspace import WorkspaceSnapshotBuilder
 
@@ -57,15 +57,6 @@ class FakeSandbox:
 
     def exec(self, command):
         self.commands.append(command)
-        if "SF_ARGV_RUNNER_V1" in command:
-            output = json.dumps({
-                "exit_code": 0,
-                "timed_out": False,
-                "output_exceeded": False,
-                "stdout_base64": base64.b64encode(b"argv-ok").decode("ascii"),
-                "stderr_base64": "",
-            })
-            return SimpleNamespace(exit_code=0, stdout=output, stderr="")
         if command == "id -u; id -u nobody; id -g nobody; command -v su; command -v prlimit; command -v timeout; command -v pkill":
             return SimpleNamespace(exit_code=0, stdout="0\n65534\n65534\n/usr/bin/su\n/usr/bin/prlimit\n/usr/bin/timeout\n/usr/bin/pkill\n", stderr="")
         if "base64.b64decode" in command:
@@ -198,10 +189,9 @@ def test_sdk_client_executes_only_inside_sandbox_with_bounded_timeout():
     result = client.execute(sandbox.sandbox_id, "phpunit --testsuite Unit", timeout_seconds=60, cpu_seconds=30)
 
     assert result.exit_code == 0
-    assert result.stdout == "argv-ok"
+    assert result.stdout == "command-output"
     assert sandbox.commands[0] == "id -u; id -u nobody; id -g nobody; command -v su; command -v prlimit; command -v timeout; command -v pkill"
-    assert "SF_ARGV_RUNNER_V1" in sandbox.commands[1]
-    assert "prlimit --cpu=30:30" in sandbox.commands[1]
+    assert sandbox.commands[1].startswith("timeout --signal=TERM --kill-after=5s 60s prlimit --cpu=30:30 -- su -s /bin/bash nobody -c ")
     with pytest.raises(ValueError, match="immutable sandbox limit"):
         client.execute(sandbox.sandbox_id, "echo unsafe", timeout_seconds=121)
 
@@ -360,67 +350,3 @@ def test_workspace_file_helper_uses_no_follow_and_descriptor_relative_paths(tmp_
     assert rejected_write.returncode != 0
     assert outside.read_text(encoding="utf-8") == "must-not-change"
     replacement_file.unlink(missing_ok=True)
-
-
-
-def test_shell_free_argv_runner_bounds_execution_time_and_output(tmp_path):
-    script_path = tmp_path / "argv-runner.py"
-    script_source = _argv_runner_script().replace('cwd="/workspace"', f"cwd={str(tmp_path)!r}")
-    script_path.write_text(script_source, encoding="utf-8")
-
-    def invoke(argv, *, timeout_seconds=5, max_output_bytes=1024):
-        payload = base64.b64encode(json.dumps({
-            "argv": argv,
-            "timeout_seconds": timeout_seconds,
-            "max_output_bytes": max_output_bytes,
-        }).encode("utf-8")).decode("ascii")
-        return subprocess.run(
-            [sys.executable, str(script_path), payload, "SF_ARGV_RUNNER_V1"],
-            check=False,
-            capture_output=True,
-            text=True,
-            timeout=10,
-        )
-
-    safe = invoke([sys.executable, "-c", "print('safe-output')"])
-    assert safe.returncode == 0, safe.stderr
-    safe_metadata = json.loads(safe.stdout)
-    assert base64.b64decode(safe_metadata["stdout_base64"]) == b"safe-output\n"
-    assert safe_metadata["exit_code"] == 0
-    assert safe_metadata["timed_out"] is False
-    assert safe_metadata["output_exceeded"] is False
-
-    overflow = invoke(
-        [sys.executable, "-c", "print('x' * 5000)"],
-        max_output_bytes=100,
-    )
-    overflow_metadata = json.loads(overflow.stdout)
-    assert overflow_metadata["output_exceeded"] is True
-    assert len(base64.b64decode(overflow_metadata["stdout_base64"])) <= 100
-
-    timed_out = invoke(
-        [sys.executable, "-c", "import time; time.sleep(2)"],
-        timeout_seconds=1,
-    )
-    timeout_metadata = json.loads(timed_out.stdout)
-    assert timeout_metadata["timed_out"] is True
-    assert timeout_metadata["exit_code"] == 124
-
-
-
-def test_sdk_client_uses_shell_free_argv_runner_with_cpu_and_output_bounds():
-    sandbox = FakeSandbox()
-    client, _group = make_client(sandbox)
-    result = client.execute_argv(
-        sandbox.sandbox_id,
-        ["python", "-m", "pytest"],
-        timeout_seconds=60,
-        cpu_seconds=30,
-        max_output_bytes=1024,
-    )
-    assert result.exit_code == 0
-    assert result.stdout == "argv-ok"
-    assert any(
-        "SF_ARGV_RUNNER_V1" in command and "prlimit --cpu=30:30" in command
-        for command in sandbox.commands
-    )
