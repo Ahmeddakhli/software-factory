@@ -308,3 +308,56 @@ def test_backup_restore_drill_round_trips_live_state_without_overwriting_it(tmp_
         after_projects = connection.execute("SELECT COUNT(*) FROM projects").fetchone()[0]
     assert after_projects == before_projects
     assert ArtifactStore(artifact_root).get_bytes(digest) == original_artifact
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX directory ownership and mode checks")
+def test_backup_key_creation_rejects_group_or_world_writable_parent(tmp_path):
+    unsafe_parent = tmp_path / "shared"
+    unsafe_parent.mkdir()
+    unsafe_parent.chmod(0o770)
+
+    with pytest.raises(BackupError, match="group/world writable"):
+        create_backup_key(unsafe_parent / "backup-key.bin")
+    assert not (unsafe_parent / "backup-key.bin").exists()
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX directory ownership and mode checks")
+def test_backup_key_loading_rejects_parent_that_becomes_group_or_world_writable(tmp_path):
+    from software_factory.backup import _load_key
+
+    key_parent = tmp_path / "private"
+    key_parent.mkdir()
+    key_path = key_parent / "backup-key.bin"
+    create_backup_key(key_path)
+    key_parent.chmod(0o770)
+
+    with pytest.raises(BackupError, match="group/world writable"):
+        _load_key(key_path)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX file mode checks")
+def test_backup_key_remains_readable_in_current_user_private_directory(tmp_path):
+    from software_factory.backup import _load_key
+
+    key_parent = tmp_path / "private-owner"
+    key_parent.mkdir()
+    key_path = key_parent / "backup-key.bin"
+    create_backup_key(key_path)
+    key_parent.chmod(0o700)
+
+    # Keep this test deterministic without changing ownership: it proves the
+    # key remains readable in an owner-only directory after creation.
+    assert len(_load_key(key_path)) == 32
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX hard-link ownership checks")
+def test_backup_rejects_hardlinked_recovery_key(tmp_path):
+    from software_factory.backup import _load_key
+
+    key = tmp_path / "backup-key.bin"
+    create_backup_key(key)
+    second_link = tmp_path / "linked-key.bin"
+    os.link(key, second_link)
+
+    with pytest.raises(BackupError, match="additional hard links"):
+        _load_key(key)

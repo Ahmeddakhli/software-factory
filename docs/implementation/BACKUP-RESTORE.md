@@ -16,7 +16,7 @@ Create a dedicated key file outside the artifact store and backup directory:
 sf backup keygen --key-file ~/.software-factory/backup-key.bin
 ```
 
-The key contains 32 random bytes and is created without overwriting an existing file. On POSIX systems its mode is 0600. Copy it to a separate offline location controlled by the Factory owner. Never put the key in the project workspace, repository, backup archive, or the same storage device as the only backup copy. If all key copies are lost, the backup cannot be recovered.
+The key contains 32 random bytes and is created without overwriting an existing file. On POSIX systems its mode is 0600. The key directory must exist, be owned by the current user, and must not be group- or world-writable; the Factory validates the directory both when creating and when reading the key. The key file itself must be owned by the current user, have exactly one hard link, and remain owner-only. Use a private directory such as `~/.software-factory/` (mode 0700) rather than a shared temporary directory. Copy it to a separate offline location controlled by the Factory owner. Never put the key in the project workspace, repository, backup archive, or the same storage device as the only backup copy. If all key copies are lost, the backup cannot be recovered.
 
 ## Create an encrypted backup
 
