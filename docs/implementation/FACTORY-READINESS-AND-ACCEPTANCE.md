@@ -1,6 +1,6 @@
 # Software Factory — Readiness and End-to-End Acceptance Plan
 
-**Snapshot commit:** `18d6430327e71561b180db7d8657cbf0d8be0bcb` (2026-12-03)  
+**Snapshot commit:** `f277dd2128af8d2353ac8135986fe9e9b786f37a` (2026-12-03)  
 **Product status:** substantial local-first foundation; not yet an end-to-end autonomous software factory  
 **Execution policy:** no untrusted project code, paid cloud provisioning, production data, or deployment during this acceptance phase.
 
@@ -118,13 +118,27 @@ sf readiness
 The command emits a JSON snapshot of the control-plane foundations and the runtime, sandbox, Workforce, Coordinator, model, Tool Gateway, verification, review, and delivery gates. It does not initialize or open the Factory database, probe the host, make network requests, start processes, or execute project code. It is a configuration/status summary, not a substitute for the host-specific `sf sandbox inspect` proof suite or exact-commit CI checks. A disabled gate is reported as blocked; the command never enables it.
 
 
-## Readiness report evidence semantics (schema v2)
+## Readiness report evidence semantics (schema v3)
 
-The JSON report now includes `gate_assessments` and `evidence_boundaries`:
+The JSON report includes source-specific `gate_assessments` and `evidence_boundaries`. Each gate reports:
 
-- Each gate has a current `status`, an explicit environment-qualification state, an operational-proof state, and a conservative reason.
-- Worker and Tool execution remain `not_qualified` until host-specific isolation evidence is independently accepted.
-- `automated_tests` is reported as `not_inspected_by_this_read_only_command`; CI must be checked separately against the exact commit SHA.
-- `live_operational_proof` remains `not_proven` and `production_readiness` remains `not_established`. The report does not promote implementation or passing unit tests into operational claims.
+- `source`: the exact subsystem field used to derive the gate.
+- `source_status`: the observed value from that subsystem, kept distinct from the derived gate `status`.
+- `implementation`: whether the path is implemented, fixture-only, payload-only, disabled by policy, or not implemented.
+- `environment_qualification`: whether the relevant host/provider environment has been qualified.
+- `reason`: the current subsystem-specific blocker or limitation.
+- `operational_proof`: whether a real operational proof exists; currently `not_proven`.
+
+The schema deliberately distinguishes these implementation states:
+
+- Worker and Tool execution are implemented fail-closed paths, but remain `not_qualified` until host-specific isolation evidence is independently accepted.
+- Agent invocation is implemented fail-closed but disabled pending a trusted executor registry, model qualification, provider attestation, and any required remote approval.
+- Trusted verification and review remain fixture-only and unqualified; fixture evidence cannot become trusted operational evidence.
+- Remote model invocation has adapter contracts, but provider invocation remains disabled pending qualification and policy approval.
+- GitHub Draft PR creation currently has a payload contract only; the credential broker and protected push boundary are not integrated.
+- Merge remains disabled by MVP policy.
+- Deployment is explicitly classified as `not_implemented`; no deployment broker or provider adapter exists.
+
+`automated_tests` remains `not_inspected_by_this_read_only_command`; CI must be checked separately against the exact commit SHA. `live_operational_proof` remains `not_proven` and `production_readiness` remains `not_established`. The report does not promote implementation or passing unit tests into operational claims.
 
 This is intentionally a conservative evidence vocabulary, not a readiness percentage or a mechanism for enabling gates.
