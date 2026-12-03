@@ -1,9 +1,18 @@
 from datetime import date
 from pathlib import Path
 
+import io
+import json
+import sys
+
 import pytest
 
 from software_factory.cli import build_parser, main
+
+
+class _TTYInput(io.StringIO):
+    def isatty(self):
+        return True
 
 
 def test_init_creates_factory_database(tmp_path, capsys):
@@ -161,8 +170,6 @@ def test_project_diagnose_prints_json_report_for_transitx(tmp_path, capsys):
     )
 
     assert main(["project", "diagnose", "--file", str(manifest)]) == 0
-    import json
-
     report = json.loads(capsys.readouterr().out)
     assert report["status"] == "needs_discovery"
     assert report["execution_performed"] is False
@@ -202,7 +209,7 @@ def test_work_item_transition_cli(tmp_path, capsys):
 
 
 
-def test_approval_cli_request_approve_and_consume(tmp_path, capsys):
+def test_approval_cli_request_approve_and_consume(tmp_path, monkeypatch, capsys):
     database = tmp_path / "factory.sqlite3"
     main(["--db", str(database), "init"])
     main([
@@ -233,6 +240,7 @@ def test_approval_cli_request_approve_and_consume(tmp_path, capsys):
     approval_output = capsys.readouterr().out
     approval_id = approval_output.split("Approval requested: ", 1)[1].split()[0]
 
+    monkeypatch.setattr(sys, "stdin", _TTYInput(f"{approval_id}\n"))
     assert main([
         "--db", str(database), "approval", "approve",
         "--id", approval_id,
@@ -253,7 +261,7 @@ def test_approval_cli_request_approve_and_consume(tmp_path, capsys):
 
 
 
-def test_approval_revoke_cli(tmp_path, capsys):
+def test_approval_revoke_cli(tmp_path, monkeypatch, capsys):
     database = tmp_path / "factory.sqlite3"
     main(["--db", str(database), "init"])
     main([
@@ -281,12 +289,14 @@ def test_approval_revoke_cli(tmp_path, capsys):
     ])
     approval_id = capsys.readouterr().out.split("Approval requested: ", 1)[1].split()[0]
 
+    monkeypatch.setattr(sys, "stdin", _TTYInput(f"{approval_id}\n"))
     main([
         "--db", str(database), "approval", "approve",
         "--id", approval_id, "--expected-version", "0",
     ])
     capsys.readouterr()
 
+    monkeypatch.setattr(sys, "stdin", _TTYInput(f"{approval_id}\n"))
     assert main([
         "--db", str(database), "approval", "revoke",
         "--id", approval_id, "--expected-version", "1",

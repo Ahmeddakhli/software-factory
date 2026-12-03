@@ -194,6 +194,22 @@ def _write_new_json_file(path: Path, value: dict) -> None:
         stream.write("\n")
 
 
+def _confirm_approval_decision(approval_id: str, decision: str) -> None:
+    """Require an interactive operator to confirm the exact approval identifier."""
+    if not sys.stdin.isatty():
+        raise ValueError(
+            "approval decisions require an interactive terminal; "
+            "non-interactive caller-asserted decisions are refused"
+        )
+    print(
+        f"You are about to {decision.lower()} approval {approval_id}. "
+        "This changes an authorization record."
+    )
+    confirmation = input("Type the complete approval ID to continue: ").strip()
+    if confirmation != approval_id:
+        raise ValueError("approval decision confirmation did not match the exact approval ID")
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="sf", description="Software Factory CLI")
     parser.add_argument("--db", type=Path, default=_default_database(), help="Factory SQLite database")
@@ -833,6 +849,7 @@ def main(argv: list[str] | None = None) -> int:
                 "deny": "Denied",
                 "revoke": "Revoked",
             }[args.approval_command]
+            _confirm_approval_decision(args.id, status)
             result = service.decide_approval(
                 args.db,
                 approval_id=args.id,

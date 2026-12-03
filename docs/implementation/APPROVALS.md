@@ -70,3 +70,10 @@ This is an experimental persistence and matching mechanism, **not yet a complete
 - The approval ledger must be integrated with the Tool Gateway and capability-token broker before it is treated as an enforcement boundary.
 
 No Worker execution, remote model invocation, Git push/merge, or deployment is enabled by this feature.
+
+
+## Interactive operator confirmation
+
+The CLI requires an interactive terminal before `approve`, `deny`, or `revoke` can change an approval. The operator must type the complete approval ID shown in the prompt. This blocks accidental or non-interactive automation from making caller-asserted decisions through the CLI.
+
+This is an explicit human-confirmation safeguard, **not strong user authentication**. Generic local approval decisions remain caller-asserted until a production host identity provider is configured. Do not treat this prompt as proof of a separately authenticated reviewer. Trusted SDD review still requires the independent, session-bound host identity path.
