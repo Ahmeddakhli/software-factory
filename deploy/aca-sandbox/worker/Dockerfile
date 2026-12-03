@@ -74,5 +74,8 @@ RUN python -m pip install --only-binary=:all: --no-cache-dir --no-deps /wheels/s
 USER sfproject
 WORKDIR /workspace
 
+RUN setpriv --no-new-privs -- /usr/local/bin/python3 -I -c \
+    "import os; s=open('/proc/self/status').read().splitlines(); c={x.split()[0]:int(x.split()[1],16) for x in s if x.startswith(('CapEff:','CapPrm:'))}; n=next(x.split()[1] for x in s if x.startswith('NoNewPrivs:')); assert os.geteuid()==10001 and os.getegid()==10001 and c.get('CapEff:')==0 and c.get('CapPrm:')==0 and n=='1'"
+
 # SandboxGroupClient supplies its own idle entrypoint/cmd at sandbox creation.
 CMD ["python3", "-c", "import time; time.sleep(600)"]
