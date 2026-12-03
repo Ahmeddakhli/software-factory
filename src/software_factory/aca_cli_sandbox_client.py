@@ -81,7 +81,7 @@ class AcaCliConfig:
     resource_group: str
     sandbox_group: str
     region: str
-    executable: str = "aca"
+    executable: str
     expected_version: str = ACA_CLI_EXPECTED_VERSION
     command_timeout_seconds: int = 30
     delete_timeout_seconds: int = 15
@@ -99,8 +99,13 @@ class AcaCliConfig:
             raise ValueError("subscription_id must be a UUID") from error
         if self.expected_version != ACA_CLI_EXPECTED_VERSION:
             raise ValueError("only the pinned ACA CLI preview.5 release is supported")
-        if not isinstance(self.executable, str) or not self.executable:
-            raise ValueError("executable must be a non-empty path or command name")
+        if (
+            not isinstance(self.executable, str)
+            or not self.executable
+            or not Path(self.executable).is_absolute()
+            or ".." in Path(self.executable).parts
+        ):
+            raise ValueError("executable must be an absolute, traversal-free ACA CLI path")
         if type(self.command_timeout_seconds) is not int or not 1 <= self.command_timeout_seconds <= 120:
             raise ValueError("command_timeout_seconds must be between 1 and 120")
         if type(self.delete_timeout_seconds) is not int or not 1 <= self.delete_timeout_seconds <= 60:
@@ -127,6 +132,12 @@ class AcaCliSandboxClient:
         self.sleep = sleep
         self._version_verified = False
         self._verified_images: dict[str, str] = {}
+        if self.runner is _default_runner:
+            executable = Path(self.config.executable)
+            if not executable.is_file() or executable.is_symlink():
+                raise AcaSandboxError("configured ACA CLI path must be an existing regular non-symlink file")
+            if executable.stat().st_mode & 0o022:
+                raise AcaSandboxError("configured ACA CLI binary must not be group- or world-writable")
 
     def _environment(self) -> dict[str, str]:
         allowed = (
