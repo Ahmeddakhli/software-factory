@@ -148,6 +148,10 @@ def make_tool_runtime(tmp_path, *, gate=None, client=None, output_limit=1048576)
             "dispatch_id": dispatch_id,
             "attempt_id": attempt_id,
             "policy_digest": policy_digest,
+            "workspace_artifact_digest": workspace["artifact_digest"],
+            "workspace_manifest_digest": workspace["manifest_digest"],
+            "workspace_source_revision": workspace["source_revision"],
+            "workspace_source_repository": workspace["source_repository"],
         },
     )
     service.decide_approval(
