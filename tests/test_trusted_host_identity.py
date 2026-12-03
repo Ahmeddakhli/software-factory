@@ -358,6 +358,11 @@ def test_operation_approval_decision_uses_session_bound_owner_identity(tmp_path)
         ).fetchone()
     assert principal["decision_status"] == "Approved"
     assert principal["subject_id"] == "trusted-owner"
+    listed = service.list_approvals(database, work_item_id=item["work_item_id"])[0]
+    assert listed["decision_identity_kind"] == "externally_attested"
+    assert listed["decision_subject_id"] == "trusted-owner"
+    assert listed["decision_signer_id"] == "idp"
+    assert len(listed["decision_claims_digest"]) == 64
     assert consumption["operation_kind"] == "approval.operation.decide"
     assert consumption["operation_id"] == f"{approval['approval_id']}:1"
 
@@ -432,3 +437,43 @@ def test_operation_approval_identity_assertion_cannot_be_replayed(tmp_path):
         ).decide_operation_approval(
             database, approval_id=approval["approval_id"], decision="Approved", expected_version=0,
         )
+
+
+
+def test_operation_approval_identity_history_is_append_only(tmp_path):
+    from software_factory.db import connect
+
+    database = tmp_path / "factory.sqlite3"
+    service.initialize(database)
+    service.register_project(database, project_id="p", name="Project", repository="owner/project")
+    item = service.create_work_item(
+        database, project_id="p", title="Run", description="Append-only history",
+        acceptance_criteria=["Identity history cannot be rewritten"],
+    )
+    approval = service.request_approval(
+        database, work_item_id=item["work_item_id"], action="worker.execute",
+        subject_digest="9" * 64,
+        scope={"project_id": "p", "work_item_id": item["work_item_id"], "attempt_id": "attempt-9"},
+    )
+    binding = {
+        "audience": f"software-factory:approval:{approval['approval_id']}:Approved:1",
+        "session_binding_digest": "9" * 64,
+    }
+    gate, assertion = _identity(tmp_path, subject="trusted-owner", role="owner", session_binding=binding)
+    TrustedHostIdentity(
+        assertion_source=_RequestPrincipal(assertion, binding), gate=gate,
+    ).decide_operation_approval(
+        database, approval_id=approval["approval_id"], decision="Approved", expected_version=0,
+    )
+
+    with connect(database) as connection:
+        with pytest.raises(Exception, match="append-only"):
+            connection.execute(
+                "UPDATE approval_decision_principal_bindings SET subject_id = 'forged' WHERE approval_id = ?",
+                (approval["approval_id"],),
+            )
+        with pytest.raises(Exception, match="append-only"):
+            connection.execute(
+                "DELETE FROM approval_decision_principal_bindings WHERE approval_id = ?",
+                (approval["approval_id"],),
+            )
