@@ -12,6 +12,8 @@ import base64
 import hashlib
 import json
 import shlex
+import sys
+from importlib.metadata import PackageNotFoundError, version as package_version
 import tempfile
 import uuid
 from pathlib import Path, PurePosixPath
@@ -166,14 +168,34 @@ for current, dirs, names in os.walk(root, topdown=True, followlinks=False):
             raise SystemExit("build output contains an unsafe path")
         if any(p in blocked_parts or p.startswith(".env") for p in parts):
             raise SystemExit("build output contains a protected path")
-        if name.lower() in blocked_names or os.path.splitext(name)[1].lower() in blocked_suffixes:
+        if (name.lower() in blocked_names or name.lower().startswith("credentials.")
+                or name.lower().startswith("secret.") or name.lower().startswith("service-account")
+                or os.path.splitext(name)[1].lower() in blocked_suffixes):
             raise SystemExit("build output contains a protected file")
         if info.st_size > 10 * 1024 * 1024:
             raise SystemExit("build output file exceeds 10 MiB")
-        with open(path, "rb") as stream:
-            data = stream.read(10 * 1024 * 1024 + 1)
-        if len(data) != info.st_size or len(data) > 10 * 1024 * 1024:
-            raise SystemExit("build output file changed while being read")
+        descriptor = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+        try:
+            before = os.fstat(descriptor)
+            if (not stat.S_ISREG(before.st_mode) or before.st_nlink != 1
+                    or (before.st_dev, before.st_ino) != (info.st_dev, info.st_ino)):
+                raise SystemExit("build output file changed during collection")
+            chunks = []
+            remaining = 10 * 1024 * 1024 + 1
+            while remaining:
+                chunk = os.read(descriptor, min(65536, remaining))
+                if not chunk:
+                    break
+                chunks.append(chunk)
+                remaining -= len(chunk)
+            data = b"".join(chunks)
+            after = os.fstat(descriptor)
+            if (len(data) != info.st_size or len(data) > 10 * 1024 * 1024
+                    or (before.st_size, before.st_mtime_ns, before.st_ctime_ns)
+                    != (after.st_size, after.st_mtime_ns, after.st_ctime_ns)):
+                raise SystemExit("build output file changed while being read")
+        finally:
+            os.close(descriptor)
         total += len(data)
         if total > 100 * 1024 * 1024 or len(files) >= 20000:
             raise SystemExit("build output exceeds file-count or total-size limit")
@@ -423,13 +445,17 @@ class AcaSandboxSdkClient:
             "source_repository": source_repository,
             "source_revision": source_revision,
         }, sort_keys=True, separators=(",", ":")).encode("utf-8")).decode("ascii")
-        command = (
+        inner_command = (
             "python3 -c "
             + shlex.quote("import base64,sys;exec(base64.b64decode(sys.argv[1]))")
             + " "
             + shlex.quote(script_encoded)
             + " "
             + shlex.quote(payload)
+        )
+        command = (
+            f"timeout --signal=TERM --kill-after=5s {min(120, self.spec.max_runtime_seconds)}s "
+            f"/bin/bash -lc {shlex.quote(inner_command)}"
         )
         result = sandbox.exec(command)
         exit_code = _get(result, "exit_code", default=_get(result, "returncode", default=None))
@@ -473,3 +499,41 @@ class AcaSandboxSdkClient:
         if absent:
             self._sandboxes.pop(sandbox_id, None)
         return absent
+
+
+def create_aca_sandbox_sdk_client(
+    *,
+    region: str,
+    credential: Any,
+    subscription_id: str,
+    resource_group: str,
+    sandbox_group: str,
+    spec: AcaSandboxSpec,
+) -> AcaSandboxSdkClient:
+    """Create a data-plane adapter from the pinned ACA SDK without provisioning resources."""
+    if sys.version_info < (3, 13):
+        raise AcaSandboxError("ACA Sandbox SDK requires a separate Python 3.13+ environment")
+    try:
+        installed = package_version("azure-containerapps-sandbox")
+    except PackageNotFoundError as error:
+        raise AcaSandboxError("ACA Sandbox SDK is not installed") from error
+    if installed != "1.0.0b1":
+        raise AcaSandboxError(f"unsupported ACA Sandbox SDK version {installed!r}; expected 1.0.0b1")
+    if region != spec.region:
+        raise ValueError("SDK region must match the immutable AcaSandboxSpec")
+    if not all(isinstance(value, str) and value.strip() for value in (
+        subscription_id, resource_group, sandbox_group,
+    )) or credential is None:
+        raise ValueError("credential, subscription, resource group, and sandbox group are required")
+    try:
+        from azure.containerapps.sandbox import SandboxGroupClient, endpoint_for_region
+    except ImportError as error:
+        raise AcaSandboxError("ACA Sandbox SDK imports are unavailable in this environment") from error
+    group_client = SandboxGroupClient(
+        endpoint_for_region(region),
+        credential,
+        subscription_id=subscription_id,
+        resource_group=resource_group,
+        sandbox_group=sandbox_group,
+    )
+    return AcaSandboxSdkClient(group_client, spec=spec)
