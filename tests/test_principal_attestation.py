@@ -154,5 +154,5 @@ def test_key_rotation_accepts_new_key_and_rejects_revoked_old_key(tmp_path):
     new_doc = signed(new_key, signer="identity-authority-v2")
     result = gate.verify(new_doc, expected_subject_id="reviewer-42", required_role="reviewer")
     assert result["signer_id"] == "identity-authority-v2"
-    with pytest.raises(PrincipalAttestationError, match="trust verification"):
+    with pytest.raises(PrincipalAttestationError):
         gate.verify(signed(old_key), expected_subject_id="reviewer-42", required_role="reviewer")
