@@ -130,102 +130,118 @@ args = json.loads(__import__("base64").b64decode(sys.argv[1]).decode("utf-8"))
 relative = args["directory"]
 repository = args["source_repository"]
 revision = args["source_revision"]
-workspace = args.get("workspace_root", "/workspace")
-archive_path = args.get("archive_path", "/tmp/software-factory-build-output.tar.gz")
-if (not isinstance(workspace, str) or not os.path.isabs(workspace)
-        or not isinstance(archive_path, str) or not os.path.isabs(archive_path)
-        or os.path.islink(workspace) or os.path.islink(archive_path)):
-    raise SystemExit("workspace or archive path is unsafe")
-candidate = os.path.abspath(os.path.join(workspace, relative))
-if os.path.commonpath([workspace, candidate]) != workspace or candidate == workspace:
-    raise SystemExit("unsafe build output root")
-current = workspace
-for component in PurePosixPath(relative).parts:
-    current = os.path.join(current, component)
-    if os.path.islink(current):
-        raise SystemExit("build output path contains a symlink component")
-root = candidate
-if not os.path.isdir(root) or os.path.islink(root):
-    raise SystemExit("build output root must be a regular directory")
+workspace = "/workspace"
+archive_path = "/tmp/software-factory-build-output.tar.gz"
 
+if (not isinstance(relative, str) or not relative or relative.startswith("/")
+        or "\\" in relative or len(relative) > 2048
+        or any(ord(ch) < 32 or ord(ch) == 127 for ch in relative)):
+    raise SystemExit("unsafe build output directory")
+root_parts = relative.split("/")
 blocked_parts = {
     ".git", ".ssh", ".aws", ".azure", ".kube", ".gnupg", ".docker",
     ".config", ".terraform", "secrets"
 }
-blocked_names = {
-    ".ds_store", "id_rsa", "id_ed25519", "credentials", "credentials.json",
-    "secrets.json", "service-account.json", ".npmrc", ".pypirc", ".netrc",
-    ".git-credentials", ".envrc", "auth.json", "local.settings.json"
-}
-blocked_suffixes = {
-    ".pem", ".key", ".p12", ".pfx", ".keystore", ".jks", ".tfstate",
-    ".secret", ".env", ".sqlite", ".sqlite3", ".db", ".log"
-}
-files = []
-total = 0
-for current, dirs, names in os.walk(root, topdown=True, followlinks=False):
-    dirs.sort()
-    names.sort()
-    for name in list(dirs):
-        path = os.path.join(current, name)
-        info = os.lstat(path)
-        if stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode):
-            raise SystemExit("build output contains a symlink or special directory")
-        if name.lower() in blocked_parts or name.lower().startswith(".env"):
-            raise SystemExit("build output contains a protected directory")
-    for name in names:
-        path = os.path.join(current, name)
-        info = os.lstat(path)
-        if not stat.S_ISREG(info.st_mode) or stat.S_ISLNK(info.st_mode) or info.st_nlink != 1:
-            raise SystemExit("build output contains a symlink, hardlink, or special file")
-        rel = os.path.relpath(path, root).replace(os.sep, "/")
-        posix = PurePosixPath(rel)
-        parts = [part.lower() for part in posix.parts]
-        if (posix.is_absolute() or posix.as_posix() != rel or "\\" in rel
-            or ":" in posix.parts[0] or any(ord(ch) < 32 or ord(ch) == 127 for ch in rel)
-            or any(p in ("", ".", "..") for p in posix.parts)
-            or "__software_factory__" in [p.lower() for p in posix.parts]):
-            raise SystemExit("build output contains an unsafe path")
-        if any(p in blocked_parts or p.startswith(".env") for p in parts):
-            raise SystemExit("build output contains a protected path")
-        if (name.lower() in blocked_names or name.lower().startswith("credentials.")
-                or name.lower().startswith("secret.") or name.lower().startswith("service-account")
-                or os.path.splitext(name)[1].lower() in blocked_suffixes):
-            raise SystemExit("build output contains a protected file")
-        if info.st_size > 10 * 1024 * 1024:
-            raise SystemExit("build output file exceeds 10 MiB")
-        descriptor = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
-        try:
-            before = os.fstat(descriptor)
-            if (not stat.S_ISREG(before.st_mode) or before.st_nlink != 1
-                    or (before.st_dev, before.st_ino) != (info.st_dev, info.st_ino)):
-                raise SystemExit("build output file changed during collection")
-            chunks = []
-            remaining = 10 * 1024 * 1024 + 1
-            while remaining:
-                chunk = os.read(descriptor, min(65536, remaining))
-                if not chunk:
-                    break
-                chunks.append(chunk)
-                remaining -= len(chunk)
-            data = b"".join(chunks)
-            after = os.fstat(descriptor)
-            if (len(data) != info.st_size or len(data) > 10 * 1024 * 1024
-                    or (before.st_size, before.st_mtime_ns, before.st_ctime_ns)
-                    != (after.st_size, after.st_mtime_ns, after.st_ctime_ns)):
-                raise SystemExit("build output file changed while being read")
-        finally:
-            os.close(descriptor)
-        total += len(data)
-        if total > 100 * 1024 * 1024 or len(files) >= 20000:
-            raise SystemExit("build output exceeds file-count or total-size limit")
-        files.append({
-            "path": rel,
-            "sha256": hashlib.sha256(data).hexdigest(),
-            "size_bytes": len(data),
-            "mode": 0o755 if info.st_mode & 0o111 else 0o644,
-            "data": data,
-        })
+if (any(part in ("", ".", "..") for part in root_parts)
+        or any(part.lower() in blocked_parts or part.lower().startswith(".env") for part in root_parts)
+        or ":" in root_parts[0]):
+    raise SystemExit("unsafe build output directory")
+
+dir_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
+root_fd = os.open(workspace, dir_flags)
+output_fd = os.dup(root_fd)
+try:
+    for component in root_parts:
+        next_fd = os.open(component, dir_flags, dir_fd=output_fd)
+        info = os.fstat(next_fd)
+        if not stat.S_ISDIR(info.st_mode):
+            raise SystemExit("build output path contains a non-directory")
+        os.close(output_fd)
+        output_fd = next_fd
+
+    blocked_names = {
+        ".ds_store", "id_rsa", "id_ed25519", "credentials", "credentials.json",
+        "secrets.json", "service-account.json", ".npmrc", ".pypirc", ".netrc",
+        ".git-credentials", "auth.json", "local.settings.json"
+    }
+    blocked_suffixes = {
+        ".pem", ".key", ".p12", ".pfx", ".keystore", ".jks", ".tfstate",
+        ".secret", ".env", ".sqlite", ".sqlite3", ".db", ".log"
+    }
+    files = []
+    total = 0
+
+    def walk(directory_fd, prefix="", depth=0):
+        global total
+        if depth > 64:
+            raise SystemExit("build output directory depth exceeds its limit")
+        names = sorted(os.listdir(directory_fd))
+        for name in names:
+            if (not name or name in (".", "..") or "/" in name or "\\" in name
+                    or any(ord(ch) < 32 or ord(ch) == 127 for ch in name)):
+                raise SystemExit("build output contains an unsafe name")
+            relative_name = name if not prefix else prefix + "/" + name
+            parts = relative_name.split("/")
+            if (":" in parts[0] or "__software_factory__" in [part.lower() for part in parts]
+                    or any(part.lower() in blocked_parts or part.lower().startswith(".env") for part in parts)):
+                raise SystemExit("build output contains a protected path")
+            info = os.stat(name, dir_fd=directory_fd, follow_symlinks=False)
+            if stat.S_ISDIR(info.st_mode):
+                child_fd = os.open(name, dir_flags, dir_fd=directory_fd)
+                try:
+                    child_info = os.fstat(child_fd)
+                    if (not stat.S_ISDIR(child_info.st_mode)
+                            or (child_info.st_dev, child_info.st_ino) != (info.st_dev, info.st_ino)):
+                        raise SystemExit("build output directory changed during collection")
+                    walk(child_fd, relative_name, depth + 1)
+                finally:
+                    os.close(child_fd)
+                continue
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                raise SystemExit("build output contains a symlink, hardlink, or special file")
+            if (name.lower() in blocked_names or name.lower().startswith("credentials.")
+                    or name.lower().startswith("secret.") or name.lower().startswith("service-account")
+                    or os.path.splitext(name)[1].lower() in blocked_suffixes):
+                raise SystemExit("build output contains a protected file")
+            if info.st_size > 10 * 1024 * 1024:
+                raise SystemExit("build output file exceeds 10 MiB")
+            file_fd = os.open(name, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0), dir_fd=directory_fd)
+            try:
+                before = os.fstat(file_fd)
+                if (not stat.S_ISREG(before.st_mode) or before.st_nlink != 1
+                        or (before.st_dev, before.st_ino) != (info.st_dev, info.st_ino)):
+                    raise SystemExit("build output file changed during collection")
+                chunks = []
+                remaining = 10 * 1024 * 1024 + 1
+                while remaining:
+                    chunk = os.read(file_fd, min(65536, remaining))
+                    if not chunk:
+                        break
+                    chunks.append(chunk)
+                    remaining -= len(chunk)
+                data = b"".join(chunks)
+                after = os.fstat(file_fd)
+                if (len(data) != info.st_size or len(data) > 10 * 1024 * 1024
+                        or (before.st_size, before.st_mtime_ns, before.st_ctime_ns)
+                        != (after.st_size, after.st_mtime_ns, after.st_ctime_ns)):
+                    raise SystemExit("build output file changed while being read")
+            finally:
+                os.close(file_fd)
+            total += len(data)
+            if total > 100 * 1024 * 1024 or len(files) >= 20000:
+                raise SystemExit("build output exceeds file-count or total-size limit")
+            files.append({
+                "path": relative_name,
+                "sha256": hashlib.sha256(data).hexdigest(),
+                "size_bytes": len(data),
+                "mode": 0o755 if info.st_mode & 0o111 else 0o644,
+                "data": data,
+            })
+
+    walk(output_fd)
+finally:
+    os.close(output_fd)
+    os.close(root_fd)
 
 files.sort(key=lambda item: item["path"])
 if not files:
@@ -277,159 +293,6 @@ print(json.dumps({
     "file_count": len(files),
     "archive_size_bytes": size
 }, sort_keys=True, separators=(",", ":")))
-'''
-
-
-def _workspace_file_script() -> str:
-    """Fixed root helper using descriptor-relative no-follow file operations."""
-    return r'''
-import base64, hashlib, json, os, stat, sys
-
-args = json.loads(base64.b64decode(sys.argv[1]).decode("utf-8"))
-operation = args.get("operation")
-path = args.get("path")
-workspace = args.get("workspace_root", "/workspace")
-if not isinstance(workspace, str) or not os.path.isabs(workspace) or os.path.islink(workspace):
-    raise SystemExit("unsafe workspace root")
-if not isinstance(path, str) or not path or path.startswith("/") or "\\" in path or len(path) > 2048:
-    raise SystemExit("unsafe workspace path")
-parts = path.split("/")
-if any(part in ("", ".", "..") for part in parts):
-    raise SystemExit("unsafe workspace path")
-if ":" in parts[0] or any(ord(ch) < 32 or ord(ch) == 127 for ch in path):
-    raise SystemExit("unsafe workspace path")
-blocked_parts = {".git", ".ssh", ".aws", ".azure", ".kube", ".gnupg", ".docker", ".terraform", "secrets"}
-blocked_names = {
-    ".env", ".envrc", ".npmrc", ".pypirc", ".netrc", "id_rsa", "id_ed25519",
-    "credentials", "credentials.json", "secrets.json", "service-account.json",
-    ".git-credentials", "auth.json", "local.settings.json"
-}
-blocked_suffixes = {".pem", ".key", ".p12", ".pfx", ".keystore", ".jks", ".tfstate", ".secret", ".env"}
-if any(part.lower() in blocked_parts or part.lower().startswith(".env") for part in parts):
-    raise SystemExit("protected workspace path")
-if (parts[-1].lower() in blocked_names or parts[-1].lower().startswith("credentials.")
-        or parts[-1].lower().startswith("secret.") or parts[-1].lower().startswith("service-account")
-        or os.path.splitext(parts[-1])[1].lower() in blocked_suffixes):
-    raise SystemExit("protected workspace file")
-
-flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
-root_fd = os.open(workspace, flags)
-parent_fd = root_fd
-owned_fds = []
-try:
-    for component in parts[:-1]:
-        try:
-            next_fd = os.open(component, flags, dir_fd=parent_fd)
-        except FileNotFoundError:
-            if operation != "write":
-                raise
-            os.mkdir(component, 0o755, dir_fd=parent_fd)
-            next_fd = os.open(component, flags, dir_fd=parent_fd)
-            os.fchown(next_fd, int(args.get("owner_uid", 65534)), int(args.get("owner_gid", 65534)))
-        info = os.fstat(next_fd)
-        if not stat.S_ISDIR(info.st_mode):
-            raise SystemExit("workspace parent is not a directory")
-        owned_fds.append(next_fd)
-        parent_fd = next_fd
-
-    name = parts[-1]
-    if operation == "read":
-        limit = int(args.get("max_bytes", 0))
-        if not 1 <= limit <= 524288:
-            raise SystemExit("invalid read size limit")
-        fd = os.open(name, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0), dir_fd=parent_fd)
-        try:
-            before = os.fstat(fd)
-            if not stat.S_ISREG(before.st_mode) or before.st_nlink != 1 or before.st_size > limit:
-                raise SystemExit("workspace file is not a bounded regular file")
-            chunks = []
-            remaining = limit + 1
-            while remaining:
-                chunk = os.read(fd, min(65536, remaining))
-                if not chunk:
-                    break
-                chunks.append(chunk)
-                remaining -= len(chunk)
-            data = b"".join(chunks)
-            after = os.fstat(fd)
-            if (len(data) != before.st_size or len(data) > limit
-                    or (before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns, before.st_ctime_ns)
-                    != (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns, after.st_ctime_ns)):
-                raise SystemExit("workspace file changed while being read")
-        finally:
-            os.close(fd)
-        print(json.dumps({
-            "operation": "read",
-            "size_bytes": len(data),
-            "sha256": hashlib.sha256(data).hexdigest(),
-            "content_base64": base64.b64encode(data).decode("ascii"),
-        }, sort_keys=True, separators=(",", ":")))
-    elif operation == "write":
-        temp_path = args.get("temp_path")
-        expected_digest = args.get("sha256")
-        limit = int(args.get("max_bytes", 0))
-        if (not isinstance(temp_path, str) or not temp_path.startswith("/tmp/.sf-tool-write-")
-                or os.path.islink(temp_path) or not isinstance(expected_digest, str)
-                or len(expected_digest) != 64 or not 1 <= limit <= 1048576):
-            raise SystemExit("invalid write payload")
-        source_fd = os.open(temp_path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
-        try:
-            source_info = os.fstat(source_fd)
-            if (not stat.S_ISREG(source_info.st_mode) or source_info.st_nlink != 1
-                    or source_info.st_size > limit
-                    or source_info.st_uid != int(args.get("temp_owner_uid", 0))):
-                raise SystemExit("write payload is not a bounded regular file")
-            chunks = []
-            remaining = limit + 1
-            while remaining:
-                chunk = os.read(source_fd, min(65536, remaining))
-                if not chunk:
-                    break
-                chunks.append(chunk)
-                remaining -= len(chunk)
-            data = b"".join(chunks)
-            if len(data) != source_info.st_size or len(data) > limit:
-                raise SystemExit("write payload changed while being read")
-        finally:
-            os.close(source_fd)
-        digest = hashlib.sha256(data).hexdigest()
-        if digest != expected_digest:
-            raise SystemExit("write payload digest mismatch")
-        try:
-            target_fd = os.open(name, os.O_WRONLY | getattr(os, "O_NOFOLLOW", 0), dir_fd=parent_fd)
-        except FileNotFoundError:
-            target_fd = os.open(
-                name,
-                os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0),
-                0o644,
-                dir_fd=parent_fd,
-            )
-        try:
-            target_info = os.fstat(target_fd)
-            if not stat.S_ISREG(target_info.st_mode) or target_info.st_nlink != 1:
-                raise SystemExit("write target is not a single-link regular file")
-            os.ftruncate(target_fd, 0)
-            view = memoryview(data)
-            while view:
-                written = os.write(target_fd, view)
-                view = view[written:]
-            os.fchown(target_fd, int(args.get("owner_uid", 65534)), int(args.get("owner_gid", 65534)))
-            os.fchmod(target_fd, 0o644)
-            os.fsync(target_fd)
-        finally:
-            os.close(target_fd)
-        os.unlink(temp_path)
-        print(json.dumps({
-            "operation": "write",
-            "size_bytes": len(data),
-            "sha256": digest,
-        }, sort_keys=True, separators=(",", ":")))
-    else:
-        raise SystemExit("unsupported file operation")
-finally:
-    for descriptor in reversed(owned_fds):
-        os.close(descriptor)
-    os.close(root_fd)
 '''
 
 
@@ -683,8 +546,6 @@ class AcaSandboxSdkClient:
             "directory": output_directory,
             "source_repository": source_repository,
             "source_revision": source_revision,
-            "workspace_root": "/workspace",
-            "archive_path": "/tmp/software-factory-build-output.tar.gz",
         }, sort_keys=True, separators=(",", ":")).encode("utf-8")).decode("ascii")
         inner_command = (
             "python3 -c "
