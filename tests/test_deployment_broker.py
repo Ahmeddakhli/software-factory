@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import pytest
 
@@ -13,6 +14,7 @@ from software_factory.cloudflare_pages import (
 )
 from software_factory.deployment_broker import CloudflarePagesDeploymentBroker
 from software_factory.deployment_store import get_deployment_run, list_deployment_runs
+from software_factory.owner_approval_identity import create_owner_identity, sign_approval_decision
 
 
 ACCOUNT = "a" * 32
@@ -78,6 +80,20 @@ def _fixture(tmp_path):
     return database, item["work_item_id"]
 
 
+def _owner_identity(database):
+    root = Path(database).parent / "owner-identity"
+    private_key = root / "owner-key.enc"
+    trust_store = root / "owner-trust.json"
+    if not private_key.exists():
+        create_owner_identity(
+            owner_id="owner-test",
+            private_key_path=private_key,
+            trust_store_path=trust_store,
+            passphrase="test-owner-passphrase-long",
+        )
+    return private_key, trust_store
+
+
 def _approve(database, broker, output, work_item_id, environment, *, commit="a" * 40, previous=None):
     plan = broker.plan_static(
         output,
@@ -95,11 +111,27 @@ def _approve(database, broker, output, work_item_id, environment, *, commit="a" 
         subject_digest=plan["subject_digest"],
         scope=plan["scope"],
     )
+    private_key, trust_store = _owner_identity(database)
+    assertion = sign_approval_decision(
+        owner_id="owner-test",
+        private_key_path=private_key,
+        trust_store_path=trust_store,
+        passphrase="test-owner-passphrase-long",
+        approval_id=request["approval_id"],
+        action=plan["action"],
+        subject_digest=plan["subject_digest"],
+        scope=plan["scope"],
+        decision="Approved",
+        expected_version=0,
+    )
     service.decide_approval(
         database,
         approval_id=request["approval_id"],
         decision="Approved",
         expected_version=0,
+        approver_id="owner-test",
+        approver_attestation=assertion,
+        approver_trust_store_path=trust_store,
     )
     return request["approval_id"]
 
@@ -122,7 +154,6 @@ def test_broker_persists_healthy_preview_and_prevents_duplicate_provider_calls(t
     broker = CloudflarePagesDeploymentBroker(
         database, CloudflarePagesClient(_config(), transport=transport),
         qualification_check=lambda: True,
-        approval_identity_check=lambda: True,
     )
     approval_id = _approve(database, broker, output, work_item_id, "preview")
 
@@ -460,7 +491,7 @@ def test_broker_marks_recovery_required_when_staging_rollback_fails(tmp_path):
 
 
 
-def test_broker_blocks_without_trusted_owner_identity_before_consuming_approval(tmp_path):
+def test_broker_blocks_when_deployment_approval_has_no_owner_attestation(tmp_path):
     database, work_item_id = _fixture(tmp_path)
     output = _output(tmp_path)
     transport = FakeTransport([])
@@ -469,20 +500,40 @@ def test_broker_blocks_without_trusted_owner_identity_before_consuming_approval(
         CloudflarePagesClient(_config(), transport=transport),
         qualification_check=lambda: True,
     )
-    approval_id = _approve(database, broker, output, work_item_id, "preview")
+    plan = broker.plan_static(
+        output,
+        environment="preview",
+        branch="feature/demo",
+        commit_sha="a" * 40,
+        factory_project_id="deployment-project",
+        work_item_id=work_item_id,
+    )
+    request = service.request_approval(
+        database,
+        work_item_id=work_item_id,
+        action=plan["action"],
+        subject_digest=plan["subject_digest"],
+        scope=plan["scope"],
+    )
+    with pytest.raises(ValueError, match="passphrase-protected local owner identity"):
+        service.decide_approval(
+            database,
+            approval_id=request["approval_id"],
+            decision="Approved",
+            expected_version=0,
+        )
 
-    with pytest.raises(CloudflarePagesError, match="trusted owner approval identity provider is not configured"):
+    with pytest.raises(Exception, match="local owner attestation"):
         broker.deploy_static(
             output,
             environment="preview",
             branch="feature/demo",
             commit_sha="a" * 40,
-            approval_id=approval_id,
+            approval_id=request["approval_id"],
             factory_project_id="deployment-project",
             work_item_id=work_item_id,
         )
-
-    approval = service.list_approvals(database, work_item_id=work_item_id)[0]
-    assert approval["status"] == "Approved"
+    assert service.list_approvals(database, work_item_id=work_item_id)[0]["status"] == "Pending"
     assert list_deployment_runs(database, project_id="deployment-project") == []
     assert transport.calls == []
+
