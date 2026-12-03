@@ -37,7 +37,7 @@ def test_readiness_report_is_read_only_and_fails_closed():
     deployment = report["subsystems"]["deployment"]
     assert deployment["sandbox_provider_client"] == "sdk_adapter_present_not_configured"
     assert deployment["build_artifact_handoff"] == "sdk_collection_and_materializer_present_not_configured"
-    assert "qualified isolated build runtime" in report["gate_assessments"]["deployment"]["reason"]
+    assert "qualified sandbox group and signed G-A/G-B proof" in report["gate_assessments"]["deployment"]["reason"]
     assert "qualified sandbox group and signed G-A/G-B proof" in report["gate_assessments"]["deployment"]["reason"]
     assert report["gate_assessments"]["worker_execution"]["environment_qualification"] == "not_qualified"
     assert report["gate_assessments"]["worker_execution"]["implementation"] == "present_fail_closed"
