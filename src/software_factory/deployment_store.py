@@ -401,13 +401,16 @@ def list_deployment_runs(
 def deployment_ledger_status() -> dict[str, Any]:
     return {
         "persistent_ledger": "available",
+        "deployment_broker": "available",
+        "cloudflare_pages_adapter": "available",
         "approval_bound": True,
         "promotion_order": "preview_to_staging_to_production",
         "same_artifact_and_commit_required": True,
         "live_deployment_enabled": False,
         "reason": (
-            "The ledger is implemented, but live enablement still requires a qualified isolated "
-            "build runtime, a configured provider, and a disposable promotion/rollback drill."
+            "The broker and provider adapter are implemented, but live enablement still requires "
+            "a qualified isolated build runtime, owner-configured Pages projects and credentials, "
+            "and a disposable promotion/rollback drill."
         ),
     }
 
