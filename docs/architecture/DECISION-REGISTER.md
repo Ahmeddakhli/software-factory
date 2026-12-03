@@ -94,6 +94,23 @@ This register consolidates decisions accepted by the Factory owner during archit
 | O-009 | GitHub App permissions and webhook allowlist | Least-privilege manifest and integration tests |
 | O-010 | Default resource limits | Measurement on target host and safe stress tests |
 
+## O-007 evidence checklist — backup, restore, and rollback
+
+This checklist clarifies the evidence required to close O-007. It does **not** select a key-management provider, encryption algorithm, storage backend, or retention policy. Backup/restore implementation remains blocked until those choices are explicitly approved and tested.
+
+Before implementation, the design and threat analysis must answer:
+
+1. **Confidentiality and integrity:** authenticated encryption for backup payloads; unique nonce requirements; authenticated metadata; tamper detection; manifest and per-artifact hashes; safe handling of partial or corrupted archives.
+2. **Key hierarchy and custody:** separation of data-encryption keys from key-encryption keys; where root keys live; who/what can unwrap them; least-privilege access; no keys in SQLite, backup archives, logs, source control, or worker environments.
+3. **Rotation and recovery:** key version identifiers in manifests; rewrapping strategy; rotation without rewriting every archive where supported; recovery procedure if a key is unavailable or revoked; tested break-glass ownership and audit.
+4. **Tenant and project isolation:** project-scoped backup selection, authorization before restore, no cross-project artifact substitution, and explicit handling of shared Factory metadata.
+5. **Restore safety:** restore into a fresh isolated destination first; verify authenticity, schema compatibility, hashes, and required dependencies before activation; never overwrite the active database or workspace as the first restore step.
+6. **Rollback boundaries:** application/workspace rollback and database recovery are separate operations. Define consistency points and compatibility checks; do not imply that reverting code automatically reverses external side effects or database migrations.
+7. **Retention and deletion:** approved retention classes, expiration, secure deletion expectations, and audit records that do not expose secrets or sensitive payloads.
+8. **Operational proof:** disposable-data backup/restore drill, corrupted-ciphertext rejection, wrong-key rejection, missing-key recovery behavior, interrupted-restore behavior, cross-project isolation tests, and documented recovery-time/recovery-point measurements.
+
+Required acceptance evidence: reviewed threat model, approved key-custody decision, deterministic backup manifest contract, negative integrity/authentication tests, and a successful restore drill into a fresh destination. Until all evidence exists, readiness must continue to report backup/restore and production recovery as unproven.
+
 ## Change control
 
 A decision marked Accepted must not be silently changed during implementation. A materially different choice requires a superseding ADR or an explicit Blueprint amendment. Open implementation choices remain open until evidence is collected.
