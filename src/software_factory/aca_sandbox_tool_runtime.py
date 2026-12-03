@@ -10,6 +10,7 @@ import json
 import queue
 import shlex
 import threading
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -65,6 +66,8 @@ class AcaSandboxToolRuntime:
         self.fencing_token = fencing_token
         self.sandbox_id: str | None = None
         self.workspace: dict[str, Any] | None = None
+        self._deadline: datetime | None = None
+        self.cpu_seconds: int | None = None
         self._opened = False
 
     def assert_qualified(self) -> None:
@@ -83,6 +86,8 @@ class AcaSandboxToolRuntime:
             or fencing_token != self.fencing_token
         ):
             raise ToolGatewayError("tool runtime request does not match its bound attempt and lease")
+        if self._deadline is not None and datetime.now(timezone.utc) >= self._deadline:
+            raise ToolGatewayError("dispatch wall-time limit has expired")
         verify_active_lease(
             self.database_path,
             attempt_id=self.attempt_id,
@@ -138,12 +143,19 @@ class AcaSandboxToolRuntime:
         if (
             type(limits.get("wall_seconds")) is not int
             or not 1 <= limits["wall_seconds"] <= self.spec.max_runtime_seconds
+            or type(limits.get("cpu_seconds")) is not int
+            or not 1 <= limits["cpu_seconds"] <= self.spec.max_runtime_seconds
             or type(limits.get("memory_mb")) is not int
             or not 1 <= limits["memory_mb"] <= self.spec.memory_mib
             or type(limits.get("max_output_bytes")) is not int
             or not 1 <= limits["max_output_bytes"] <= 1024 * 1024
         ):
             raise ToolGatewayError("dispatch resource limits exceed the qualified sandbox tier")
+        created_at = datetime.fromisoformat(contract["created_at"])
+        contract_expires_at = datetime.fromisoformat(contract["expires_at"])
+        wall_deadline = created_at + timedelta(seconds=limits["wall_seconds"])
+        self._deadline = min(contract_expires_at, wall_deadline)
+        self.cpu_seconds = limits["cpu_seconds"]
         workspace = contract.get("workspace")
         if not isinstance(workspace, dict):
             raise ToolGatewayError("dispatch contract has no immutable workspace descriptor")
@@ -270,6 +282,7 @@ class AcaSandboxToolRuntime:
                         active_sandbox_id,
                         command,
                         timeout_seconds=min(60, self.spec.max_runtime_seconds),
+                        cpu_seconds=self.cpu_seconds,
                     )))
                 except BaseException as error:
                     result_queue.put((False, error))
