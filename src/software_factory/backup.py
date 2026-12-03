@@ -26,7 +26,9 @@ except ImportError:  # pragma: no cover - exercised in minimal installations
 
 from software_factory.db import SCHEMA_VERSION
 
-_MAGIC = b"SFBK\x01"
+_MAGIC_V1 = b"SFBK\x01"
+_MAGIC_V2 = b"SFBK\x02"
+_MAGIC = _MAGIC_V2
 _KEY_BYTES = 32
 _NONCE_BYTES = 12
 _MAX_BACKUP_BYTES = 256 * 1024 * 1024
