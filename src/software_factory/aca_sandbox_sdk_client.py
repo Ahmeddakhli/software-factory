@@ -486,14 +486,25 @@ class AcaSandboxSdkClient:
 
     @staticmethod
     def _ensure_private_runtime_directory(sandbox: Any) -> None:
-        script = (
-            "import os,stat; path='/run/sf-private'; "
-            "try: os.mkdir(path,0o700) "
-            "except FileExistsError: pass; "
-            "info=os.lstat(path); "
-            "assert stat.S_ISDIR(info.st_mode) and info.st_uid==0 "
-            "and stat.S_IMODE(info.st_mode)==0o700"
-        )
+        script = """import os, stat
+path = "/run/sf-private"
+try:
+    os.mkdir(path, 0o700)
+except FileExistsError:
+    pass
+flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
+descriptor = os.open(path, flags)
+try:
+    info = os.fstat(descriptor)
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0:
+        raise SystemExit("private runtime path is not a root-owned directory")
+    os.fchmod(descriptor, 0o700)
+    info = os.fstat(descriptor)
+    if stat.S_IMODE(info.st_mode) != 0o700:
+        raise SystemExit("private runtime directory permissions are not restrictive")
+finally:
+    os.close(descriptor)
+"""
         _run_root_command(
             sandbox,
             "python3 -c " + shlex.quote(script),
@@ -601,6 +612,7 @@ class AcaSandboxSdkClient:
             if not callable(write_file):
                 raise AcaSandboxError("ACA SDK must expose write_file for workspace transfer")
             self._assert_unprivileged_execution_available(sandbox)
+            self._ensure_private_runtime_directory(sandbox)
             directories: set[str] = {"/workspace"}
             files: list[tuple[str, Path, int]] = []
             for item in sorted(extracted.rglob("*")):
