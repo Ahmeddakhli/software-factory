@@ -32,6 +32,9 @@ from software_factory.workspace_extract import safe_extract_workspace_archive
 
 _MAX_COMMAND_OUTPUT_BYTES = 64 * 1024
 _MAX_BUILD_ARCHIVE_BYTES = 25 * 1024 * 1024
+_MAX_TOOL_READ_BYTES = 512 * 1024
+_MAX_TOOL_WRITE_BYTES = 1024 * 1024
+_MAX_FILE_HELPER_OUTPUT_BYTES = 768 * 1024
 
 
 def _get(value: Any, *path: str, default: Any = None) -> Any:
@@ -274,6 +277,155 @@ print(json.dumps({
     "file_count": len(files),
     "archive_size_bytes": size
 }, sort_keys=True, separators=(",", ":")))
+'''
+
+
+def _workspace_file_script() -> str:
+    """Fixed root helper using descriptor-relative no-follow file operations."""
+    return r'''
+import base64, hashlib, json, os, stat, sys
+
+args = json.loads(base64.b64decode(sys.argv[1]).decode("utf-8"))
+operation = args.get("operation")
+path = args.get("path")
+workspace = args.get("workspace_root", "/workspace")
+if not isinstance(workspace, str) or not os.path.isabs(workspace) or os.path.islink(workspace):
+    raise SystemExit("unsafe workspace root")
+if not isinstance(path, str) or not path or path.startswith("/") or "\\\\" in path or len(path) > 2048:
+    raise SystemExit("unsafe workspace path")
+parts = path.split("/")
+if any(part in ("", ".", "..") for part in parts):
+    raise SystemExit("unsafe workspace path")
+if ":" in parts[0] or any(ord(ch) < 32 or ord(ch) == 127 for ch in path):
+    raise SystemExit("unsafe workspace path")
+blocked_parts = {".git", ".ssh", ".aws", ".azure", ".kube", ".gnupg", ".docker", ".terraform", "secrets"}
+blocked_names = {
+    ".env", ".envrc", ".npmrc", ".pypirc", ".netrc", "id_rsa", "id_ed25519",
+    "credentials", "credentials.json", "secrets.json", "service-account.json",
+    ".git-credentials", "auth.json", "local.settings.json"
+}
+blocked_suffixes = {".pem", ".key", ".p12", ".pfx", ".keystore", ".jks", ".tfstate", ".secret", ".env"}
+if any(part.lower() in blocked_parts or part.lower().startswith(".env") for part in parts):
+    raise SystemExit("protected workspace path")
+if parts[-1].lower() in blocked_names or os.path.splitext(parts[-1])[1].lower() in blocked_suffixes:
+    raise SystemExit("protected workspace file")
+
+flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
+root_fd = os.open(workspace, flags)
+parent_fd = root_fd
+owned_fds = []
+try:
+    for component in parts[:-1]:
+        try:
+            next_fd = os.open(component, flags, dir_fd=parent_fd)
+        except FileNotFoundError:
+            if operation != "write":
+                raise
+            os.mkdir(component, 0o755, dir_fd=parent_fd)
+            next_fd = os.open(component, flags, dir_fd=parent_fd)
+            os.fchown(next_fd, int(args.get("owner_uid", 65534)), int(args.get("owner_gid", 65534)))
+        info = os.fstat(next_fd)
+        if not stat.S_ISDIR(info.st_mode):
+            raise SystemExit("workspace parent is not a directory")
+        owned_fds.append(next_fd)
+        parent_fd = next_fd
+
+    name = parts[-1]
+    if operation == "read":
+        limit = int(args.get("max_bytes", 0))
+        if not 1 <= limit <= 524288:
+            raise SystemExit("invalid read size limit")
+        fd = os.open(name, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0), dir_fd=parent_fd)
+        try:
+            before = os.fstat(fd)
+            if not stat.S_ISREG(before.st_mode) or before.st_nlink != 1 or before.st_size > limit:
+                raise SystemExit("workspace file is not a bounded regular file")
+            chunks = []
+            remaining = limit + 1
+            while remaining:
+                chunk = os.read(fd, min(65536, remaining))
+                if not chunk:
+                    break
+                chunks.append(chunk)
+                remaining -= len(chunk)
+            data = b"".join(chunks)
+            after = os.fstat(fd)
+            if (len(data) != before.st_size or len(data) > limit
+                    or (before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns, before.st_ctime_ns)
+                    != (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns, after.st_ctime_ns)):
+                raise SystemExit("workspace file changed while being read")
+        finally:
+            os.close(fd)
+        print(json.dumps({
+            "operation": "read",
+            "size_bytes": len(data),
+            "sha256": hashlib.sha256(data).hexdigest(),
+            "content_base64": base64.b64encode(data).decode("ascii"),
+        }, sort_keys=True, separators=(",", ":")))
+    elif operation == "write":
+        temp_path = args.get("temp_path")
+        expected_digest = args.get("sha256")
+        limit = int(args.get("max_bytes", 0))
+        if (not isinstance(temp_path, str) or not temp_path.startswith("/tmp/.sf-tool-write-")
+                or os.path.islink(temp_path) or not isinstance(expected_digest, str)
+                or len(expected_digest) != 64 or not 1 <= limit <= 1048576):
+            raise SystemExit("invalid write payload")
+        source_fd = os.open(temp_path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+        try:
+            source_info = os.fstat(source_fd)
+            if not stat.S_ISREG(source_info.st_mode) or source_info.st_nlink != 1 or source_info.st_size > limit:
+                raise SystemExit("write payload is not a bounded regular file")
+            chunks = []
+            remaining = limit + 1
+            while remaining:
+                chunk = os.read(source_fd, min(65536, remaining))
+                if not chunk:
+                    break
+                chunks.append(chunk)
+                remaining -= len(chunk)
+            data = b"".join(chunks)
+            if len(data) != source_info.st_size or len(data) > limit:
+                raise SystemExit("write payload changed while being read")
+        finally:
+            os.close(source_fd)
+        digest = hashlib.sha256(data).hexdigest()
+        if digest != expected_digest:
+            raise SystemExit("write payload digest mismatch")
+        try:
+            target_fd = os.open(name, os.O_WRONLY | getattr(os, "O_NOFOLLOW", 0), dir_fd=parent_fd)
+        except FileNotFoundError:
+            target_fd = os.open(
+                name,
+                os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0),
+                0o644,
+                dir_fd=parent_fd,
+            )
+        try:
+            target_info = os.fstat(target_fd)
+            if not stat.S_ISREG(target_info.st_mode) or target_info.st_nlink != 1:
+                raise SystemExit("write target is not a single-link regular file")
+            os.ftruncate(target_fd, 0)
+            view = memoryview(data)
+            while view:
+                written = os.write(target_fd, view)
+                view = view[written:]
+            os.fchown(target_fd, int(args.get("owner_uid", 65534)), int(args.get("owner_gid", 65534)))
+            os.fchmod(target_fd, 0o644)
+            os.fsync(target_fd)
+        finally:
+            os.close(target_fd)
+        os.unlink(temp_path)
+        print(json.dumps({
+            "operation": "write",
+            "size_bytes": len(data),
+            "sha256": digest,
+        }, sort_keys=True, separators=(",", ":")))
+    else:
+        raise SystemExit("unsupported file operation")
+finally:
+    for descriptor in reversed(owned_fds):
+        os.close(descriptor)
+    os.close(root_fd)
 '''
 
 
@@ -557,6 +709,103 @@ class AcaSandboxSdkClient:
             source_repository=source_repository,
             source_revision=source_revision,
         )
+
+
+    def _run_file_helper(self, sandbox: Any, payload: dict[str, Any]) -> dict[str, Any]:
+        encoded_script = base64.b64encode(_workspace_file_script().encode("utf-8")).decode("ascii")
+        encoded_payload = base64.b64encode(
+            json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        ).decode("ascii")
+        inner = (
+            "python3 -c "
+            + shlex.quote("import base64,sys;exec(base64.b64decode(sys.argv[1]))")
+            + " "
+            + shlex.quote(encoded_script)
+            + " "
+            + shlex.quote(encoded_payload)
+        )
+        command = f"timeout --signal=TERM --kill-after=3s 15s /bin/bash -lc {shlex.quote(inner)}"
+        result = sandbox.exec(command)
+        exit_code = _get(result, "exit_code", default=_get(result, "returncode", default=None))
+        stdout = _get(result, "stdout", default="")
+        if type(exit_code) is not int or exit_code != 0 or not isinstance(stdout, str):
+            raise AcaSandboxError("safe workspace file operation failed inside the sandbox")
+        if len(stdout.encode("utf-8")) > _MAX_FILE_HELPER_OUTPUT_BYTES:
+            raise AcaSandboxError("safe workspace file operation output exceeds its limit")
+        try:
+            metadata = json.loads(stdout)
+        except json.JSONDecodeError as error:
+            raise AcaSandboxError("safe workspace file operation returned invalid JSON") from error
+        if not isinstance(metadata, dict):
+            raise AcaSandboxError("safe workspace file operation metadata is invalid")
+        return metadata
+
+    def read_workspace_file(self, sandbox_id: str, resource: str) -> bytes:
+        sandbox = self._sandbox(sandbox_id)
+        self._assert_unprivileged_execution_available(sandbox)
+        metadata = self._run_file_helper(sandbox, {
+            "operation": "read",
+            "path": resource,
+            "workspace_root": "/workspace",
+            "max_bytes": _MAX_TOOL_READ_BYTES,
+        })
+        if (
+            set(metadata) != {"operation", "size_bytes", "sha256", "content_base64"}
+            or metadata.get("operation") != "read"
+            or type(metadata.get("size_bytes")) is not int
+            or not 0 <= metadata["size_bytes"] <= _MAX_TOOL_READ_BYTES
+            or not isinstance(metadata.get("sha256"), str)
+            or len(metadata["sha256"]) != 64
+            or not isinstance(metadata.get("content_base64"), str)
+        ):
+            raise AcaSandboxError("safe workspace read metadata is invalid")
+        try:
+            data = base64.b64decode(metadata["content_base64"], validate=True)
+        except ValueError as error:
+            raise AcaSandboxError("safe workspace read returned invalid base64") from error
+        if (
+            len(data) != metadata["size_bytes"]
+            or hashlib.sha256(data).hexdigest() != metadata["sha256"]
+        ):
+            raise AcaSandboxError("safe workspace read digest or size mismatch")
+        return data
+
+    def write_workspace_file(self, sandbox_id: str, resource: str, payload: bytes) -> str:
+        if not isinstance(payload, bytes) or len(payload) > _MAX_TOOL_WRITE_BYTES:
+            raise ValueError("workspace tool write payload exceeds 1 MiB")
+        sandbox = self._sandbox(sandbox_id)
+        self._assert_unprivileged_execution_available(sandbox)
+        temp_path = f"/tmp/.sf-tool-write-{uuid.uuid4().hex}"
+        write_file = getattr(sandbox, "write_file", None)
+        if not callable(write_file):
+            raise AcaSandboxError("ACA SDK does not expose write_file")
+        write_file(temp_path, payload)
+        digest = hashlib.sha256(payload).hexdigest()
+        try:
+            metadata = self._run_file_helper(sandbox, {
+                "operation": "write",
+                "path": resource,
+                "workspace_root": "/workspace",
+                "temp_path": temp_path,
+                "sha256": digest,
+                "max_bytes": _MAX_TOOL_WRITE_BYTES,
+                "owner_uid": 65534,
+                "owner_gid": 65534,
+            })
+        except Exception:
+            try:
+                _run_root_command(sandbox, "rm -f -- " + shlex.quote(temp_path), purpose="remove temporary tool write")
+            except Exception:
+                pass
+            raise
+        if (
+            set(metadata) != {"operation", "size_bytes", "sha256"}
+            or metadata.get("operation") != "write"
+            or metadata.get("size_bytes") != len(payload)
+            or metadata.get("sha256") != digest
+        ):
+            raise AcaSandboxError("safe workspace write evidence does not match the authorized payload")
+        return digest
 
     def delete_sandbox(self, sandbox_id: str) -> bool:
         sandbox = self._sandbox(sandbox_id)
