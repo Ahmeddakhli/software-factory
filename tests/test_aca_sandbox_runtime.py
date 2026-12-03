@@ -16,6 +16,8 @@ from software_factory.sandbox import REQUIRED_CHECKS, attestation_signing_payloa
 import base64
 import hashlib
 import json
+import uuid
+from datetime import datetime, timedelta, timezone
 from software_factory.workspace import WorkspaceSnapshotBuilder
 
 
@@ -74,7 +76,13 @@ class FakeClient:
 
     def execute(self, sandbox_id, command, *, timeout_seconds):
         self.calls.append(("execute", sandbox_id, command, timeout_seconds))
-        return ExecutionResult(0, "probe-ok", "")
+        return ExecutionResult(0, json.dumps({
+            "exit_code": 0,
+            "stdout": "probe-ok",
+            "stderr": "",
+            "timed_out": False,
+            "output_limited": False,
+        }), "")
 
     def delete_sandbox(self, sandbox_id):
         self.calls.append(("delete", sandbox_id))
@@ -93,7 +101,37 @@ def make_runtime(tmp_path, *, gate=None, client=None):
         source_revision="b" * 40,
         source_repository="Ahmeddakhli/TransitX",
     )
-    contract = {"workspace": snapshot.to_dispatch_descriptor()}
+    now = datetime.now(timezone.utc)
+    contract = {
+        "schema_version": 1,
+        "dispatch_id": str(uuid.uuid4()),
+        "attempt_id": str(uuid.uuid4()),
+        "project_id": "transit",
+        "work_item_id": str(uuid.uuid4()),
+        "work_item_version": 0,
+        "worker_id": "worker-1",
+        "role": "implementer",
+        "task_digest": "d" * 64,
+        "policy_digest": "e" * 64,
+        "approval_ids": [str(uuid.uuid4())],
+        "created_at": now.isoformat(),
+        "expires_at": (now + timedelta(minutes=10)).isoformat(),
+        "capabilities": {
+            "filesystem": {"read_paths": ["app.php"], "write_paths": ["app.php"]},
+            "process": {"allowed_argv": [["python", "-V"]], "max_processes": 4},
+            "network": "deny",
+            "model": "none",
+            "git": "none",
+            "deployment": "none",
+        },
+        "limits": {
+            "wall_seconds": 120,
+            "cpu_seconds": 60,
+            "memory_mb": 1024,
+            "max_output_bytes": 65536,
+        },
+        "workspace": snapshot.to_dispatch_descriptor(),
+    }
     spec = AcaSandboxSpec(
         region="uaenorth",
         disk_image_id=RESOURCE_ID,
@@ -108,7 +146,7 @@ def make_runtime(tmp_path, *, gate=None, client=None):
         qualification_gate=gate or FakeGate(),
         artifact_store=store,
         spec=spec,
-        command_provider=lambda _: "python -V",
+        command_provider=lambda _: ["python", "-V"],
     )
     return runtime, client, contract, spec
 
@@ -158,6 +196,9 @@ def test_aca_sandbox_runtime_transfers_verified_workspace_then_executes_and_dele
     assert client.calls[1][1]["volumes"] == []
     assert client.calls[1][1]["auto_suspend_seconds"] is None
     assert client.calls[5][3] == 120
+    assert client.calls[5][2].startswith(
+        "PYTHONPATH=/tmp/sf-lib python -m software_factory.sandbox_command_runner --payload-base64 "
+    )
 
 
 def test_aca_sandbox_runtime_rejects_transfer_digest_mismatch_and_deletes(tmp_path):

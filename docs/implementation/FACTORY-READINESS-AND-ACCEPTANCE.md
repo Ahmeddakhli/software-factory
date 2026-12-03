@@ -83,7 +83,7 @@ Never upgrade fixture evidence to trusted evidence. Never infer production readi
 
 ### P1 — qualify integrations (G-A/G-B remain deferred)
 1. Keep G-A and G-B deferred as previously agreed. Do not execute untrusted project code on the current Codespaces host or CI runners.
-2. Implement and source-review a concrete ACA Sandbox client adapter against a pinned provider SDK/CLI. The current runtime accepts an injected client only; no provider client or sandbox group is configured.
+2. A pinned ACA CLI provider adapter now exists with fake-runner tests. Remaining: verify the exact CLI manifest/response contract against an operator-configured provider, install the pinned CLI, configure Entra ID/RBAC plus a sandbox group and digest-pinned private disk image, and wire it through a trusted host composition root. No provider resources are provisioned by the Factory.
 3. Integrate a real authenticated owner identity provider with the deployment approval authorizer. The broker deliberately defaults to no trusted owner identity and the CLI currently has no production host identity source.
 4. Independently qualify trusted verification/review and the host identity integration; fixture evidence must remain untrusted.
 5. Only after the above: run a disposable-repository delivery and deployment integration with exact approval, audit, health checks and rollback.

@@ -6,13 +6,16 @@ implement the client protocol in an isolated, pinned environment.
 
 from __future__ import annotations
 
+import base64
+import hashlib
+import json
 import re
 from dataclasses import dataclass
-from typing import Any, Callable, Mapping, Protocol
 from pathlib import Path
-import hashlib
+from typing import Any, Callable, Mapping, Protocol
 
 from software_factory.artifacts import ArtifactStore
+from software_factory.dispatch import DispatchContractError, validate_dispatch_contract
 from software_factory.runtime import ExecutionResult, RuntimeNotQualified
 from software_factory.workspace import verify_workspace_artifact
 from software_factory.sandbox import load_attestation_trust_store, load_proof_report_file, validate_proof_report
@@ -27,6 +30,8 @@ _RESOURCE_ID = re.compile(
 _TIER_RESOURCES = {(250, 512), (500, 1024), (1000, 2048), (2000, 4096), (4000, 8192)}
 _MAX_RUNTIME_SECONDS = 600
 _MAX_COMMAND_CHARS = 32_768
+_MAX_ARGV_TOTAL_CHARS = 8_192
+_MAX_OUTPUT_BYTES = 1024 * 1024
 
 
 class AcaSandboxError(RuntimeError):
@@ -129,7 +134,7 @@ class AcaSandboxClient(Protocol):
     """Normalized data-plane contract; no Azure SDK types cross this boundary.
 
     create_sandbox must apply the complete create_request and wait until Running.
-    verify_disk_image checks the resource's actual immutable content digest.
+    verify_disk_image checks the Ready resource's exact pinned OCI base digest.
     get_effective_egress_policy normalizes HTTP, TDS, and transport policy.
     transfer_workspace runs the sandbox-side safe extractor and returns verified
     archive, manifest, file-count, repository, and commit values.
@@ -232,7 +237,7 @@ class AcaSandboxRuntime:
         qualification_gate: QualificationGate,
         artifact_store: ArtifactStore,
         spec: AcaSandboxSpec,
-        command_provider: Callable[[dict[str, Any]], str],
+        command_provider: Callable[[dict[str, Any]], list[str]],
     ) -> None:
         self.client = client
         self.qualification_gate = qualification_gate
@@ -254,7 +259,11 @@ class AcaSandboxRuntime:
         self.assert_qualified()
         if not isinstance(contract, dict):
             raise ValueError("dispatch contract must be an object")
-        workspace = contract.get("workspace")
+        try:
+            normalized_contract = validate_dispatch_contract(contract)
+        except DispatchContractError as error:
+            raise AcaSandboxError("dispatch contract failed strict validation") from error
+        workspace = normalized_contract.get("workspace")
         if not isinstance(workspace, dict):
             raise ValueError("dispatch contract must include a verified workspace descriptor")
         if not isinstance(workspace.get("source_repository"), str) or not isinstance(
@@ -262,21 +271,71 @@ class AcaSandboxRuntime:
         ):
             raise ValueError("ACA Sandbox execution requires repository-bound immutable source provenance")
 
+        capabilities = normalized_contract["capabilities"]
+        process_capability = capabilities["process"]
+        allowed_argv = process_capability["allowed_argv"]
+        max_processes = process_capability["max_processes"]
+        if (
+            capabilities["network"] != "deny"
+            or capabilities["model"] != "none"
+            or capabilities["git"] != "none"
+            or capabilities["deployment"] != "none"
+        ):
+            raise AcaSandboxError("ACA build runtime only permits deny-network, no-model, no-git, no-deployment contracts")
+        if not allowed_argv or type(max_processes) is not int or not 1 <= max_processes <= 128:
+            raise AcaSandboxError("dispatch contract does not authorize a bounded process execution")
+        limits = normalized_contract["limits"]
+        if (
+            limits["wall_seconds"] > self.spec.max_runtime_seconds
+            or limits["cpu_seconds"] > self.spec.max_runtime_seconds
+            or limits["memory_mb"] > self.spec.memory_mib
+            or limits["max_output_bytes"] > _MAX_OUTPUT_BYTES
+        ):
+            raise AcaSandboxError("dispatch resource limits exceed the pinned ACA sandbox specification")
+
+        argv = self.command_provider(normalized_contract)
+        if (
+            not isinstance(argv, list)
+            or not argv
+            or len(argv) > 128
+            or any(not isinstance(item, str) or not item or "\x00" in item or len(item) > 4096 for item in argv)
+            or sum(len(item) for item in argv) > _MAX_ARGV_TOTAL_CHARS
+            or argv not in allowed_argv
+        ):
+            raise AcaSandboxError("command_provider must return one exact argv authorized by the dispatch contract")
+
         verify_workspace_artifact(self.artifact_store, workspace)
         archive = self.artifact_store.get_bytes(workspace["artifact_digest"])
-        command = self.command_provider(contract)
-        if not isinstance(command, str) or not command.strip() or "\x00" in command:
-            raise ValueError("command_provider must return a non-empty command without NUL bytes")
+        runner_payload = {
+            "argv": argv,
+            "allowed_argv": allowed_argv,
+            "limits": {
+                "wall_seconds": limits["wall_seconds"],
+                "cpu_seconds": limits["cpu_seconds"],
+                "memory_mb": limits["memory_mb"],
+                "max_output_bytes": limits["max_output_bytes"],
+            },
+            "max_processes": max_processes,
+            "workspace": "/tmp/sf-workspace",
+        }
+        encoded_payload = base64.urlsafe_b64encode(
+            json.dumps(runner_payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        ).decode("ascii")
+        command = (
+            "PYTHONPATH=/tmp/sf-lib python -m software_factory.sandbox_command_runner "
+            "--payload-base64 " + encoded_payload
+        )
         if len(command) > _MAX_COMMAND_CHARS:
-            raise ValueError("command exceeds the bounded ACA Sandbox command length")
+            raise AcaSandboxError("sandbox runner payload exceeds the bounded command length")
         if self.client.verify_disk_image(self.spec.disk_image_id, self.spec.image_digest) is not True:
             raise AcaSandboxError("disk image content digest does not match the pinned image digest")
 
         sandbox_id: str | None = None
         try:
-            sandbox_id = self.client.create_sandbox(self.spec.create_request)
-            if not isinstance(sandbox_id, str) or not sandbox_id:
+            created_sandbox_id = self.client.create_sandbox(self.spec.create_request)
+            if not isinstance(created_sandbox_id, str) or not created_sandbox_id:
                 raise AcaSandboxError("ACA Sandbox client returned an invalid sandbox ID")
+            sandbox_id = created_sandbox_id
             if self.client.get_sandbox_state(sandbox_id) != "Running":
                 raise AcaSandboxError("ACA Sandbox did not reach Running state")
 
@@ -306,14 +365,45 @@ class AcaSandboxRuntime:
             if actual != expected:
                 raise AcaSandboxError("sandbox workspace transfer evidence does not match the approved dispatch")
 
-            result = self.client.execute(
+            outer_result = self.client.execute(
                 sandbox_id,
                 command,
-                timeout_seconds=self.spec.max_runtime_seconds,
+                timeout_seconds=limits["wall_seconds"],
             )
-            if not isinstance(result, ExecutionResult):
-                raise TypeError("ACA Sandbox client must return ExecutionResult")
-            return result
+            if not isinstance(outer_result, ExecutionResult) or outer_result.exit_code != 0:
+                raise AcaSandboxError("trusted sandbox command runner could not be started")
+            if len(outer_result.stdout.encode("utf-8")) + len(outer_result.stderr.encode("utf-8")) > limits["max_output_bytes"] + 4096:
+                raise AcaSandboxError("sandbox command runner response exceeded its bounded output envelope")
+            try:
+                execution = json.loads(outer_result.stdout)
+            except json.JSONDecodeError as error:
+                raise AcaSandboxError("sandbox command runner returned invalid JSON") from error
+            if not isinstance(execution, dict) or set(execution) != {
+                "exit_code", "stdout", "stderr", "timed_out", "output_limited"
+            }:
+                raise AcaSandboxError("sandbox command runner returned an invalid result schema")
+            if (
+                type(execution["exit_code"]) is not int
+                or not isinstance(execution["stdout"], str)
+                or not isinstance(execution["stderr"], str)
+                or type(execution["timed_out"]) is not bool
+                or type(execution["output_limited"]) is not bool
+            ):
+                raise AcaSandboxError("sandbox command runner returned invalid result fields")
+            output_size = len(execution["stdout"].encode("utf-8")) + len(execution["stderr"].encode("utf-8"))
+            if output_size > limits["max_output_bytes"]:
+                raise AcaSandboxError("sandbox command runner exceeded the authorized output limit")
+            if (
+                execution["timed_out"] and execution["output_limited"]
+                or execution["timed_out"] and execution["exit_code"] != 124
+                or execution["output_limited"] and execution["exit_code"] != 125
+            ):
+                raise AcaSandboxError("sandbox command runner termination flags are inconsistent")
+            return ExecutionResult(
+                exit_code=execution["exit_code"],
+                stdout=execution["stdout"],
+                stderr=execution["stderr"],
+            )
         finally:
             if sandbox_id is not None and self.client.delete_sandbox(sandbox_id) is not True:
                 raise AcaSandboxCleanupError("ACA Sandbox deletion was not confirmed")

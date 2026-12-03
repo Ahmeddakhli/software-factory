@@ -409,14 +409,16 @@ def deployment_ledger_status() -> dict[str, Any]:
         "cloudflare_pages_adapter": "available",
         "approval_bound": True,
         "trusted_owner_identity": "not_configured",
-        "sandbox_provider_client": "not_configured",
+        "sandbox_provider_client": "cli_preview_implemented_unconfigured",
         "build_artifact_handoff": "not_implemented",
         "promotion_order": "preview_to_staging_to_production",
         "same_artifact_and_commit_required": True,
         "live_deployment_enabled": False,
         "reason": (
             "The broker and provider adapter are implemented, but live enablement still requires "
-            "a concrete qualified isolated build runtime, a verified build-output artifact handoff, "
+            "a concrete qualified isolated build runtime using an installed, authenticated, configured, "
+            "and independently qualified ACA CLI, "
+            "a verified build-output artifact handoff, "
             "a trusted owner identity provider, owner-configured Pages projects and credentials, "
             "and a disposable promotion/rollback drill."
         ),
