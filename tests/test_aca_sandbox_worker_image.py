@@ -38,5 +38,8 @@ def test_aca_worker_image_has_nonroot_supervisor_and_capability_scoped_project_d
     assert "NoNewPrivs:" in smoke_test
     assert "CapEff:" in smoke_test
     assert "CapPrm:" in smoke_test
-    assert "test -r /run/sf-private" in smoke_test
+    assert "[[ ! -r /run/sf-private ]]" in smoke_test
+    assert "[[ ! -x /opt/software-factory/supervisor/setpriv ]]" in smoke_test
+    assert "chmod 2770" not in smoke_test
+    assert "test " not in smoke_test
     assert "project-supervisor" in smoke_test
