@@ -1,9 +1,18 @@
 from datetime import date
 from pathlib import Path
 
+import io
+import json
+import sys
+
 import pytest
 
 from software_factory.cli import build_parser, main
+
+
+class _TTYInput(io.StringIO):
+    def isatty(self):
+        return True
 
 
 def test_init_creates_factory_database(tmp_path, capsys):
@@ -161,10 +170,6 @@ def test_project_diagnose_prints_json_report_for_transitx(tmp_path, capsys):
     )
 
     assert main(["project", "diagnose", "--file", str(manifest)]) == 0
-    import json
-import io
-import sys
-
     report = json.loads(capsys.readouterr().out)
     assert report["status"] == "needs_discovery"
     assert report["execution_performed"] is False
