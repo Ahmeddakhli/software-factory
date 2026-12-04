@@ -155,6 +155,14 @@ def _scan_static_output(directory: str | Path) -> list[StaticAsset]:
         relative = item.relative_to(root)
         if item.is_dir():
             continue
+        relative_parts = relative.parts
+        if relative_parts == ("__software_factory__", "manifest.json"):
+            # Workspace extraction stores provenance metadata beside the
+            # materialized output. It is Factory-internal and must never be
+            # published as a public Pages asset.
+            continue
+        if "__software_factory__" in relative_parts:
+            raise CloudflarePagesError("static output contains unexpected Factory metadata")
         if not item.is_file():
             raise CloudflarePagesError("static output contains a special file")
         path = PurePosixPath(*relative.parts)
