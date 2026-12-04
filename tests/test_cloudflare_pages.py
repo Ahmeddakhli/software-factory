@@ -204,6 +204,65 @@ def test_static_output_rejects_missing_index_and_secret_files(tmp_path):
         _deploy(client, root, "preview")
 
 
+def test_pages_plan_excludes_internal_factory_provenance_manifest(tmp_path):
+    output = tmp_path / "dist"
+    output.mkdir()
+    index = b"<html>public</html>"
+    (output / "index.html").write_bytes(index)
+    metadata = output / "__software_factory__"
+    metadata.mkdir()
+    (metadata / "manifest.json").write_text(
+        json.dumps({"source_repository": "private/internal", "source_revision": "d" * 40}),
+        encoding="utf-8",
+    )
+
+    client = CloudflarePagesClient(
+        PagesConfig(ACCOUNT, {
+            "preview": "factory-preview",
+            "staging": "factory-staging",
+            "production": "factory-production",
+        }, "test-token"),
+    )
+    plan = client.plan_static(
+        output,
+        environment="preview",
+        branch="feature/demo",
+        commit_sha="b" * 40,
+        factory_project_id="project-1",
+        work_item_id="work-item-1",
+    )
+    expected_manifest = {"index.html": __import__("hashlib").sha256(index).hexdigest()}
+    expected_digest = __import__("hashlib").sha256(
+        json.dumps(expected_manifest, sort_keys=True, separators=(",", ":")).encode()
+    ).hexdigest()
+    assert plan["artifact_digest"] == expected_digest
+
+
+def test_static_output_rejects_unexpected_factory_metadata(tmp_path):
+    output = tmp_path / "dist"
+    output.mkdir()
+    (output / "index.html").write_text("<html>public</html>", encoding="utf-8")
+    metadata = output / "__software_factory__"
+    metadata.mkdir()
+    (metadata / "unexpected.txt").write_text("must not publish", encoding="utf-8")
+    client = CloudflarePagesClient(
+        PagesConfig(ACCOUNT, {
+            "preview": "factory-preview",
+            "staging": "factory-staging",
+            "production": "factory-production",
+        }, "test-token"),
+    )
+    with pytest.raises(CloudflarePagesError, match="unexpected Factory metadata"):
+        client.plan_static(
+            output,
+            environment="preview",
+            branch="feature/demo",
+            commit_sha="b" * 40,
+            factory_project_id="project-1",
+            work_item_id="work-item-1",
+        )
+
+
 def test_static_output_rejects_symlinks(tmp_path):
     root = _output(tmp_path)
     target = tmp_path / "outside.txt"
