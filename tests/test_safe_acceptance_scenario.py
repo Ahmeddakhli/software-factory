@@ -17,7 +17,9 @@ from software_factory.deployment_broker import CloudflarePagesDeploymentBroker
 from software_factory.deployment_store import list_deployment_runs
 from software_factory.inference import HostResources, ModelCandidate, TaskRequirements, resource_aware_route
 from software_factory.models import ModelProviderDescriptor
-from software_factory.runtime import RuntimeNotQualified
+from software_factory.runtime import ExecutionResult, FixtureRuntime, RuntimeNotQualified, RuntimeSupervisor
+from software_factory.verification import record_fixture_verification, verification_gate
+from factory_test_support import create_approved_dispatch_attempt
 
 
 class _NoProviderCalls:
@@ -210,3 +212,58 @@ def test_safe_acceptance_keeps_approvals_backup_runtime_and_deployment_fail_clos
     assert list_deployment_runs(restored_db, project_id="safe-acceptance") == []
     restored_store = ArtifactStore(restore_dir / "artifacts")
     assert restored_store.get_bytes(artifact["digest"]) == b"immutable acceptance fixture"
+
+    # Fixture verification is useful evidence, but it must never open the
+    # trusted verification/review/delivery gate.
+    fixture_item = service.create_work_item(
+        database,
+        project_id="safe-acceptance",
+        title="Fixture-only verification boundary",
+        description="Prove that deterministic fixture output cannot become trusted verification evidence",
+        acceptance_criteria=["The fixture-only acceptance path remains untrusted"],
+    )
+    for version, target in enumerate(["Clarifying", "Specified", "Planned", "Ready"]):
+        service.transition_work_item(
+            database,
+            work_item_id=fixture_item["work_item_id"],
+            target_status=target,
+            expected_version=version,
+        )
+    fixture_dispatch = create_approved_dispatch_attempt(database, fixture_item)
+    fixture_attempt_id = fixture_dispatch["attempt_id"]
+    fixture_execution = RuntimeSupervisor(
+        str(database),
+        FixtureRuntime({"pass": ExecutionResult(exit_code=0, stdout="fixture only")}),
+    ).run_attempt(
+        attempt_id=fixture_attempt_id,
+        worker_id="implementer-01",
+        fixture_id="pass",
+    )
+    assert fixture_execution["status"] == "Succeeded"
+    service.transition_work_item(
+        database,
+        work_item_id=fixture_item["work_item_id"],
+        target_status="InProgress",
+        expected_version=4,
+    )
+    service.transition_work_item(
+        database,
+        work_item_id=fixture_item["work_item_id"],
+        target_status="Verifying",
+        expected_version=5,
+    )
+    fixture_verification = record_fixture_verification(
+        database,
+        attempt_id=fixture_attempt_id,
+        results=[{
+            "criterion_index": 0,
+            "status": "Passed",
+            "summary": "Fixture reports the criterion passed",
+        }],
+    )
+    assert fixture_verification["trusted"] == 0
+    fixture_gate = verification_gate(database, work_item_id=fixture_item["work_item_id"])
+    assert fixture_gate["trusted_passed_for_current_phase"] is False
+    assert fixture_gate["ready_for_independent_review"] is False
+    assert fixture_gate["delivery_eligible"] is False
+    assert fixture_gate["fixture_results_count_as_trusted"] is False
