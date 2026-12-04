@@ -76,8 +76,8 @@ Never upgrade fixture evidence to trusted evidence. Never infer production readi
 ## Remaining work, in priority order
 
 ### P0 — complete the safe integration loop without weakening execution gates
-1. Extend the existing deterministic intake → SDD → approval → Workforce acceptance fixture to cover model-selection decisions, backup/restore round-trip, deployment planning, and denied external side effects using fakes only.
-2. Add a unified negative acceptance scenario proving that unqualified runtime, missing trusted identity, fixture-only verification, and unapproved remote-model egress each block the dependent operation.
+1. The existing intake → SDD → approval → Workforce-planning acceptance fixture remains in place. Its companion safe-acceptance scenario now covers resource-aware remote-model denial, encrypted backup/restore round-trip, deployment planning, and denied provider/runtime side effects using fakes only; no live execution is involved.
+2. Implemented in `tests/test_safe_acceptance_scenario.py`: unqualified runtime, missing trusted owner identity, fixture-only verification, and unapproved remote-model egress each remain blocked; the scenario asserts no provider request or project code execution.
 3. Complete the remaining build-output integration: the ACA runtime already accepts a bounded `BuildArtifactTransferResult`, verifies the archive manifest and source repository/revision provenance, stores the archive and descriptor immutably, and the local materializer safely extracts the descriptor into a new directory. The remaining gaps are the concrete ACA provider collection adapter and automated runtime-to-deployment-broker orchestration; keep both blocked until the relevant runtime is qualified.
 4. Reconcile the remaining operator documentation and publish a tested first-time local install and safe sample-project command sequence.
 
