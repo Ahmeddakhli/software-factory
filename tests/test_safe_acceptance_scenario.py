@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import hashlib
+
 import pytest
 
 from software_factory import service
@@ -13,6 +15,8 @@ from software_factory.cloudflare_pages import (
 )
 from software_factory.deployment_broker import CloudflarePagesDeploymentBroker
 from software_factory.deployment_store import list_deployment_runs
+from software_factory.inference import HostResources, ModelCandidate, TaskRequirements, resource_aware_route
+from software_factory.models import ModelProviderDescriptor
 from software_factory.runtime import RuntimeNotQualified
 
 
@@ -126,6 +130,60 @@ def test_safe_acceptance_keeps_approvals_backup_runtime_and_deployment_fail_clos
     )
     with pytest.raises(RuntimeNotQualified, match="G-A/G-B not qualified"):
         runtime.execute({})
+
+    # A qualified remote model remains metadata-only until exact per-attempt
+    # egress approval is supplied; routing must not itself make a network call.
+    qualification_digest = hashlib.sha256(b"safe-acceptance-model-report").hexdigest()
+    remote_candidate = ModelCandidate(
+        model_id="remote-safe-acceptance",
+        provider=ModelProviderDescriptor(
+            provider_id="remote-provider-safe-acceptance",
+            is_local=False,
+            available=True,
+            terms_version="v1",
+            accepted_terms_version="v1",
+            eligible_classifications=("public", "internal", "confidential"),
+            supports_source_code=True,
+        ),
+        qualification_digest=qualification_digest,
+        host_fingerprint=None,
+        supported_task_types=("code_review",),
+        quality_score=0.9,
+        max_context_tokens=32000,
+        min_cpu_cores=1,
+        min_ram_mb=512,
+        min_vram_mb=0,
+        required_accelerator=None,
+        estimated_latency_ms=1000,
+        eligible_classifications=("public", "internal", "confidential"),
+        supports_source_code=True,
+        estimated_cost_microusd=1500,
+    )
+    remote_route = resource_aware_route(
+        HostResources(
+            host_fingerprint=hashlib.sha256(b"safe-acceptance-host").hexdigest(),
+            cpu_cores=2,
+            available_ram_mb=1024,
+            available_vram_mb=0,
+            accelerator="cpu",
+        ),
+        TaskRequirements(
+            task_type="code_review",
+            minimum_quality=0.75,
+            context_tokens=12000,
+            data_classification="confidential",
+            contains_source_code=True,
+            maximum_latency_ms=30000,
+            cost_cap_microusd=5000,
+        ),
+        [remote_candidate],
+        qualification_verifier=lambda record: record["qualification_digest"] == qualification_digest,
+    )
+    assert remote_route["decision"] == "deny"
+    assert remote_route["reason_code"] == "remote_approval_required"
+    assert remote_route["approval_consumed"] is False
+    assert remote_route["model_invoked"] is False
+    assert remote_route["network_request_performed"] is False
 
     assert transport.calls == []
     assert list_deployment_runs(database, project_id="safe-acceptance") == []
