@@ -17,6 +17,7 @@ from software_factory.backup import (
     create_backup_key,
     restore_backup,
     run_backup_restore_drill,
+    verify_backup,
 )
 from software_factory.db import SCHEMA_VERSION, connect
 
@@ -308,3 +309,38 @@ def test_backup_restore_drill_round_trips_live_state_without_overwriting_it(tmp_
         after_projects = connection.execute("SELECT COUNT(*) FROM projects").fetchone()[0]
     assert after_projects == before_projects
     assert ArtifactStore(artifact_root).get_bytes(digest) == original_artifact
+
+
+def test_verify_backup_authenticates_and_validates_without_persisting_restore(tmp_path):
+    database, artifact_root, digest = _factory_fixture(tmp_path)
+    key_path, backup_path, _ = _backup(tmp_path, database, artifact_root)
+    original_entries = {path.name for path in tmp_path.iterdir()}
+
+    result = verify_backup(backup_path, key_path)
+
+    assert result["backup_verified"] is True
+    assert result["authentication_verified"] is True
+    assert result["recovery_key_accepted"] is True
+    assert result["cipher"] == "AES-256-GCM"
+    assert result["artifact_count"] == 1
+    assert result["artifact_bytes_verified"] == len(b"verified immutable artifact")
+    assert result["active_factory_overwritten"] is False
+    assert result["temporary_restore_removed"] is True
+    assert result["offline_media_attested"] is False
+    assert result["offline_recovery_key_verified"] is False
+    assert result["rpo_measured"] is False
+    assert ArtifactStore(artifact_root).get_bytes(digest) == b"verified immutable artifact"
+    assert {path.name for path in tmp_path.iterdir()} == original_entries
+
+
+def test_verify_backup_rejects_wrong_key_without_leaving_restore_files(tmp_path):
+    database, artifact_root, _ = _factory_fixture(tmp_path)
+    key_path, backup_path, _ = _backup(tmp_path, database, artifact_root)
+    wrong_key = tmp_path / "wrong-key.bin"
+    create_backup_key(wrong_key)
+    original_entries = {path.name for path in tmp_path.iterdir()}
+
+    with pytest.raises(BackupError, match="authentication failed"):
+        verify_backup(backup_path, wrong_key)
+
+    assert {path.name for path in tmp_path.iterdir()} == original_entries
