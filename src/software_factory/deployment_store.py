@@ -417,7 +417,7 @@ def deployment_ledger_status() -> dict[str, Any]:
         "reason": (
             "The broker and provider adapter are implemented. The ACA SDK adapter and "
             "manifest-verified build-output collection are implemented, but no owner-provisioned "
-            "ACA Sandbox group/RBAC or live credential is configured; G-A/G-B remain unqualified "
+            "ACA Sandbox group/RBAC or live credential is configured; a qualified isolated build runtime is not available because G-A/G-B remain unqualified "
             "and runtime-to-deployment orchestration is absent. Live enablement also requires a "
             "trusted owner identity provider, owner-configured Pages projects and credentials, "
             "and a disposable promotion/rollback drill."
