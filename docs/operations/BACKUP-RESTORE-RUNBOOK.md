@@ -27,8 +27,7 @@ The Factory backup is a full-instance encrypted archive containing a consistent 
 Run from the Factory environment with the optional security dependency installed:
 
 ```sh
-sf backup create \
-  --db /path/to/factory.sqlite3 \
+sf --db /path/to/factory.sqlite3 backup create \
   --artifact-store /path/to/artifacts \
   --key-file /private/path/factory-backup.key \
   --output /private/backup-destination/factory-YYYYMMDD-HHMM.sfb
@@ -53,8 +52,7 @@ Verification decrypts and restores into a disposable temporary directory, checks
 Run the built-in round-trip drill against the intended host:
 
 ```sh
-sf backup drill \
-  --db /path/to/factory.sqlite3 \
+sf --db /path/to/factory.sqlite3 backup drill \
   --artifact-store /path/to/artifacts \
   --key-file /private/path/factory-backup.key
 ```
