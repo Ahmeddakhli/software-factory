@@ -14,7 +14,8 @@
 git clone https://github.com/Ahmeddakhli/software-factory.git
 cd software-factory
 
-python3.12 -m venv .venv
+python3 --version  # confirm Python 3.12 or newer
+python3 -m venv .venv
 . .venv/bin/activate
 python -m pip install --upgrade pip
 python -m pip install -e ".[dev]"
