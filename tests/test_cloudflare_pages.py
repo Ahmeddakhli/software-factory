@@ -233,7 +233,7 @@ def test_pages_plan_excludes_internal_factory_provenance_manifest(tmp_path):
         work_item_id="work-item-1",
     )
     expected_manifest = {"index.html": hashlib.sha256(index).hexdigest()}
-    expected_digest = __import__("hashlib").sha256(
+    expected_digest = hashlib.sha256(
         json.dumps(expected_manifest, sort_keys=True, separators=(",", ":")).encode()
     ).hexdigest()
     assert plan["artifact_digest"] == expected_digest
