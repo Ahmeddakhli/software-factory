@@ -78,7 +78,7 @@ Never upgrade fixture evidence to trusted evidence. Never infer production readi
 ### P0 — complete the safe integration loop without weakening execution gates
 1. Extend the existing deterministic intake → SDD → approval → Workforce acceptance fixture to cover model-selection decisions, backup/restore round-trip, deployment planning, and denied external side effects using fakes only.
 2. Add a unified negative acceptance scenario proving that unqualified runtime, missing trusted identity, fixture-only verification, and unapproved remote-model egress each block the dependent operation.
-3. Implement the missing build-output handoff: collect a bounded, manifest-verified output artifact from the isolated Worker, store it immutably, and bind the exact artifact digest into the deployment plan. The current ACA runtime contract executes a command but does not yet export build outputs into the Factory ArtifactStore/Pages broker.
+3. Complete the remaining build-output integration: the ACA runtime already accepts a bounded `BuildArtifactTransferResult`, verifies the archive manifest and source repository/revision provenance, stores the archive and descriptor immutably, and the local materializer safely extracts the descriptor into a new directory. The remaining gaps are the concrete ACA provider collection adapter and automated runtime-to-deployment-broker orchestration; keep both blocked until the relevant runtime is qualified.
 4. Reconcile the remaining operator documentation and publish a tested first-time local install and safe sample-project command sequence.
 
 ### P1 — qualify integrations (G-A/G-B remain deferred)
@@ -138,7 +138,7 @@ The schema deliberately distinguishes these implementation states:
 - Remote model invocation has adapter contracts, but provider invocation remains disabled pending qualification and policy approval.
 - GitHub Draft PR creation currently has a payload contract only; the credential broker and protected push boundary are not integrated.
 - Merge remains disabled by MVP policy.
-- Static/SPA deployment has a Cloudflare Pages provider adapter, persistent approval-bound broker, append-only run lifecycle, exact Preview → Staging → Production promotion guard, health checks, and ledger-validated rollback targets. The deployment gate remains blocked because no isolated build runtime or build-output handoff is qualified, no trusted owner identity provider or owner-configured Pages credentials/projects are available, and no live operational drill has passed.
+- Static/SPA deployment has a Cloudflare Pages provider adapter, persistent approval-bound broker, append-only run lifecycle, exact Preview → Staging → Production promotion guard, health checks, and ledger-validated rollback targets. The ACA runtime code also validates and stores bounded build-output archives with manifest and source-revision provenance, and a local materializer can safely reconstruct them. The deployment gate remains blocked because G-A/G-B are deferred and no qualified isolated build runtime, concrete provider-side output-collection adapter, or automated runtime-to-deployment orchestration is available; no trusted owner identity provider or owner-configured Pages credentials/projects are available, and no live operational drill has passed.
 
 `automated_tests` remains `not_inspected_by_this_read_only_command`; CI must be checked separately against the exact commit SHA. `live_operational_proof` remains `not_proven` and `production_readiness` remains `not_established`. The report does not promote implementation or passing unit tests into operational claims.
 
@@ -147,7 +147,7 @@ This is intentionally a conservative evidence vocabulary, not a readiness percen
 
 ### Backup/restore and deployment gates in schema v5
 
-The read-only report includes `backup_restore` and `deployment` gates. Backup implementation and a non-destructive local drill command are available, but the gate remains blocked until the operator runs the drill on the intended host, verifies an offline recovery-key copy, and measures RPO/RTO. Deployment infrastructure code is available, but the gate remains blocked until the isolated build runtime and build-output handoff are qualified, a trusted owner identity provider and Cloudflare Pages projects/least-privilege token are configured, and a disposable promotion/rollback drill passes. The readiness command never reads backup keys, provider credentials, or performs live operations.
+The read-only report includes `backup_restore` and `deployment` gates. Backup implementation and a non-destructive local drill command are available, but the gate remains blocked until the operator runs the drill on the intended host, verifies an offline recovery-key copy, and measures RPO/RTO. Deployment infrastructure and the bounded manifest-verified build-output handoff/materializer are implemented, but the deployment gate remains blocked until G-A/G-B and the concrete provider collection/runtime-to-deployment integration are qualified, a trusted owner identity provider and Cloudflare Pages projects/least-privilege token are configured, and a disposable promotion/rollback drill passes. The readiness command never reads backup keys, provider credentials, or performs live operations.
 
 
 ## Deployment ledger inspection
