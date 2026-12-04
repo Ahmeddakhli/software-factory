@@ -31,7 +31,7 @@ The first executable foundation is available as a Python 3.12+ CLI:
 
 **Readiness:** this is a substantial tested foundation, not yet a complete autonomous end-to-end factory. See [Factory readiness and end-to-end acceptance](docs/implementation/FACTORY-READINESS-AND-ACCEPTANCE.md) for the evidence-based status, safe acceptance scenario, and remaining gates. Run `sf readiness` for the unified, read-only status of implemented foundations and blocking execution gates.
 
-See [Foundation v0.1](docs/implementation/FOUNDATION-v0.1.md) for installation, commands, verification, and current limitations.
+See [Local-first Quickstart](docs/operations/LOCAL-FIRST-QUICKSTART.md) for a current first-time install and safe sample-project intake sequence. See [Foundation v0.1](docs/implementation/FOUNDATION-v0.1.md) for installation, commands, verification, and current limitations.
 See [Project manifests](docs/implementation/PROJECT-MANIFESTS.md) for the schema and TransitX onboarding snapshot.
 See [Digest-bound approvals](docs/implementation/APPROVALS.md) for the experimental approval ledger and its security boundaries.
 See [Policy resolver](docs/implementation/POLICY-RESOLVER.md) for deny-always-wins semantics and default-deny behavior.
