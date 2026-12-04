@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 
 import pytest
@@ -231,7 +232,7 @@ def test_pages_plan_excludes_internal_factory_provenance_manifest(tmp_path):
         factory_project_id="project-1",
         work_item_id="work-item-1",
     )
-    expected_manifest = {"index.html": __import__("hashlib").sha256(index).hexdigest()}
+    expected_manifest = {"index.html": hashlib.sha256(index).hexdigest()}
     expected_digest = __import__("hashlib").sha256(
         json.dumps(expected_manifest, sort_keys=True, separators=(",", ":")).encode()
     ).hexdigest()
