@@ -314,6 +314,7 @@ def test_backup_restore_drill_round_trips_live_state_without_overwriting_it(tmp_
 def test_verify_backup_authenticates_and_validates_without_persisting_restore(tmp_path):
     database, artifact_root, digest = _factory_fixture(tmp_path)
     key_path, backup_path, _ = _backup(tmp_path, database, artifact_root)
+    original_entries = {path.name for path in tmp_path.iterdir()}
 
     result = verify_backup(backup_path, key_path)
 
@@ -329,9 +330,7 @@ def test_verify_backup_authenticates_and_validates_without_persisting_restore(tm
     assert result["offline_recovery_key_verified"] is False
     assert result["rpo_measured"] is False
     assert ArtifactStore(artifact_root).get_bytes(digest) == b"verified immutable artifact"
-    assert sorted(path.name for path in tmp_path.iterdir()) == sorted([
-        "artifacts", "backup-key.bin", "factory.sfb", "factory.sqlite3",
-    ])
+    assert {path.name for path in tmp_path.iterdir()} == original_entries
 
 
 def test_verify_backup_rejects_wrong_key_without_leaving_restore_files(tmp_path):
@@ -339,10 +338,9 @@ def test_verify_backup_rejects_wrong_key_without_leaving_restore_files(tmp_path)
     key_path, backup_path, _ = _backup(tmp_path, database, artifact_root)
     wrong_key = tmp_path / "wrong-key.bin"
     create_backup_key(wrong_key)
+    original_entries = {path.name for path in tmp_path.iterdir()}
 
     with pytest.raises(BackupError, match="authentication failed"):
         verify_backup(backup_path, wrong_key)
 
-    assert sorted(path.name for path in tmp_path.iterdir()) == sorted([
-        "artifacts", "backup-key.bin", "factory.sfb", "factory.sqlite3", "wrong-key.bin",
-    ])
+    assert {path.name for path in tmp_path.iterdir()} == original_entries
