@@ -350,6 +350,9 @@ class TrustedEd25519AttestationVerifier:
     def public_key_for(self, signer_id: str) -> bytes | None:
         return self._trusted_public_keys.get(signer_id)
 
+    def signer_ids(self) -> list[str]:
+        return sorted(self._trusted_public_keys)
+
     def __call__(self, report: dict[str, Any]) -> bool:
         attestation = report.get("attestation")
         if not isinstance(attestation, dict):

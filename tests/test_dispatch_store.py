@@ -593,3 +593,17 @@ def test_dispatch_rejects_source_repository_approval_scope_mismatch_without_cons
     record = service.list_approvals(database, work_item_id=item["work_item_id"])[0]
     assert record["approval_id"] == approval["approval_id"]
     assert record["status"] == "Approved"
+
+
+def test_attempt_cannot_be_rebound_to_a_different_dispatch_or_attempt_id(tmp_path):
+    database = tmp_path / "factory.sqlite3"
+    _, _, contract = build_dispatch(database)
+    original = dispatch_store.create_dispatch_attempt(database, contract)
+
+    rebound = dict(contract, attempt_id=str(uuid.uuid4()))
+    with pytest.raises(ValueError):
+        dispatch_store.create_dispatch_attempt(database, rebound)
+    rebound_dispatch = dict(contract, dispatch_id=str(uuid.uuid4()))
+    with pytest.raises(ValueError):
+        dispatch_store.create_dispatch_attempt(database, rebound_dispatch)
+    assert dispatch_store.get_dispatch_attempt(database, attempt_id=contract["attempt_id"])["contract_digest"] == original["contract_digest"]

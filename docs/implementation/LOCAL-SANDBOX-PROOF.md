@@ -90,3 +90,38 @@ third-party security audit. If policy requires independent attestation, pin a
 public key supplied out of band by that independent reviewer and do not use
 the owner key as a substitute. No key is generated automatically and no
 report is signed by a Worker.
+
+
+## Local bwrap runner and LocalSandboxRuntime (T-023 follow-up)
+
+`software_factory/local_sandbox.py` runs commands in `bwrap` (user/pid/net/ipc/uts/cgroup namespaces,
+all capabilities dropped, nested user namespaces disabled, read-only `/usr`, one writable `/work`,
+no `/home`), under a seccomp-BPF deny-list (`seccomp_filter.py`, x86_64 only, hand-assembled, no
+libseccomp dependency), inside a transient `systemd-run --user --scope` cgroup (MemoryMax, MemorySwapMax=0,
+TasksMax, CPUQuota) plus rlimits. Scopes are stopped, `reset-failed` and verified gone after every run; a
+scope that cannot be torn down raises (fail closed). The seccomp filter is a deny-list, not an allow-list.
+
+`sf sandbox prove-local --out-dir DIR` executes benign probes for all required checks and writes
+`report.json` (unsigned, `not_qualified`) and `evidence.json`. Each `evidence_digest` is the SHA-256 of the
+recorded observations. `adapter_id` embeds a digest of the runner source, so a report signed for older
+enforcement code is rejected as stale.
+
+`LocalSandboxRuntime()` with no arguments stays disabled. It executes only when given a
+`LocalSandboxQualificationGate(report, trust_store)`, which re-verifies on every call: the signed report,
+the pinned trust store, the current runner digest, and the live host fingerprint. It creates a private
+workspace per attempt, always removes it, and returns exit code 124 on timeout.
+
+Not provided: signing (owner action), an allow-list seccomp policy, non-x86_64 support, Worker adapter/model
+qualification. Worker execution remains disabled until the owner signs a current report and wires the gate.
+
+### CPU quota proof and its limits
+`resource_limits` now also requires measured CPU throttling: a 3 s busy loop is run under CPUQuota 100% (expect >2.4 CPU-s),
+25% (expect <1.2) and two spinners sharing one 50% group budget (expect <2.4 total). The metric is CPU seconds consumed
+(`process_time`), not wall-clock duration. Limitations: quota is enforced by CFS in 100 ms periods, so results have
+granularity; heavy host load can make the unlimited control run below 2.4 CPU-s, which fails the check (a false negative,
+never a false pass); on hosts with fewer cores than spinners the shared-budget case is weaker evidence. Re-run on a quiet host.
+
+### Scope-residue check (hardened after independent review)
+`unit_residue()` walks the scope's entire cgroup subtree (nested cgroups included), treats an unanswered systemd
+query as "unknown" (never clean), and `run_sandboxed` signals a process group only while its leader is still
+running (stragglers die through the scope kill). Reports generated before this change are stale.

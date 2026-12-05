@@ -160,6 +160,7 @@ def resource_aware_route(
     broker: ModelEgressBroker | None = None,
     database_path: str | None = None,
     remote_approval_id: str | None = None,
+    egress_limits: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Select the best eligible local model, otherwise require approved remote egress.
 
@@ -255,6 +256,8 @@ def resource_aware_route(
         broker=broker,
         database_path=database_path,
         remote_approval_id=remote_approval_id,
+        model_id=selected.model_id,
+        limits=egress_limits,
     )
     if authorization["decision"] != "allow":
         return {

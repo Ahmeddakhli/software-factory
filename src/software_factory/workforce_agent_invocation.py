@@ -68,6 +68,10 @@ def invoke_workforce_agent(
     remote_approval_id: str | None = None,
     timeout_seconds: int = 60,
     max_output_bytes: int = 256 * 1024,
+    max_input_tokens: int | None = None,
+    max_output_tokens: int | None = None,
+    pricing_policy: Any = None,
+    pricing_model_versions: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     """Invoke one prepared Agent delegation through the existing model gateway."""
     if not isinstance(plan_record, dict) or not isinstance(delegation, dict):
@@ -150,6 +154,10 @@ def invoke_workforce_agent(
             remote_approval_id=remote_approval_id,
             timeout_seconds=timeout_seconds,
             max_output_bytes=max_output_bytes,
+            max_input_tokens=max_input_tokens,
+            max_output_tokens=max_output_tokens,
+            pricing_policy=pricing_policy,
+            pricing_model_versions=pricing_model_versions,
         )
     except Exception as error:
         _record_agent_event(

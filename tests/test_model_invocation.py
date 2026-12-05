@@ -21,6 +21,7 @@ MODEL_DIGEST = hashlib.sha256(b"qualified-model").hexdigest()
 class FakeProvider:
     def __init__(self, descriptor, response=None, error=None):
         self.descriptor = descriptor
+        self.model_version = "v1"
         self.response = response or {
             "content": "A bounded model response.",
             "finish_reason": "stop",
@@ -37,6 +38,14 @@ class FakeProvider:
 
 
 ADAPTER_DIGEST = compute_adapter_source_digest(FakeProvider)
+
+
+from pricing_support import limits_scope, make_policy
+
+
+def pricing_kwargs():
+    return {"max_input_tokens": 1000, "max_output_tokens": 500, "pricing_policy": make_policy("model-remote"),
+            "pricing_model_versions": {"model-remote": "v1"}}
 
 
 def make_context(database):
@@ -140,6 +149,7 @@ def test_local_qualified_adapter_invoked_after_resource_aware_selection(tmp_path
     adapter = FakeProvider(provider)
     result = invoke_resource_aware_model(
         database,
+        **pricing_kwargs(),
         host=host,
         task=requirements,
         candidates=[candidate],
@@ -183,6 +193,8 @@ def test_remote_adapter_requires_exact_egress_approval_and_then_invokes(tmp_path
         "contains_source_code": str(request["contains_source_code"]).lower(),
         "cost_cap_microusd": "5000",
         "estimated_cost_microusd": "1200",
+        "model_id": "model-remote",
+        **limits_scope(make_policy("model-remote")),
     }
     approval = service.request_approval(
         database,
@@ -198,6 +210,7 @@ def test_remote_adapter_requires_exact_egress_approval_and_then_invokes(tmp_path
     adapter = FakeProvider(provider)
     result = invoke_resource_aware_model(
         database,
+        **pricing_kwargs(),
         host=HostResources(
             host_fingerprint=HOST_DIGEST,
             cpu_cores=2,
@@ -239,6 +252,7 @@ def test_remote_model_egress_is_denied_without_exact_approval(tmp_path):
 
     result = invoke_resource_aware_model(
         database,
+        **pricing_kwargs(),
         host=HostResources(
             host_fingerprint=HOST_DIGEST,
             cpu_cores=2,
@@ -279,6 +293,8 @@ def test_unqualified_provider_adapter_fails_before_remote_approval_consumption(t
         "contains_source_code": str(request["contains_source_code"]).lower(),
         "cost_cap_microusd": "5000",
         "estimated_cost_microusd": "1200",
+        "model_id": "model-remote",
+        **limits_scope(make_policy("model-remote")),
     }
     approval = service.request_approval(
         database,
@@ -296,6 +312,7 @@ def test_unqualified_provider_adapter_fails_before_remote_approval_consumption(t
     with pytest.raises(ModelInvocationError, match="adapter qualification failed"):
         invoke_resource_aware_model(
             database,
+            **pricing_kwargs(),
             host=host,
             task=requirements,
             candidates=[candidate],
@@ -334,6 +351,7 @@ def test_provider_descriptor_mismatch_fails_before_any_model_call(tmp_path):
     with pytest.raises(ModelInvocationError, match="descriptor mismatch"):
         invoke_resource_aware_model(
             database,
+            **pricing_kwargs(),
             host=host,
             task=requirements,
             candidates=[candidate],
@@ -365,6 +383,7 @@ def test_invalid_provider_response_is_rejected_and_audited(tmp_path, response):
     with pytest.raises(ModelInvocationError):
         invoke_resource_aware_model(
             database,
+            **pricing_kwargs(),
             host=host,
             task=requirements,
             candidates=[candidate],
@@ -393,6 +412,7 @@ def test_provider_failure_is_not_retried_or_fallbacked(tmp_path):
     with pytest.raises(RuntimeError, match="provider unavailable"):
         invoke_resource_aware_model(
             database,
+            **pricing_kwargs(),
             host=host,
             task=requirements,
             candidates=[candidate],
@@ -424,6 +444,7 @@ def test_local_invocation_rejects_tampered_context_digest_before_provider_call(t
     with pytest.raises(ModelInvocationError, match="model context request is invalid"):
         invoke_resource_aware_model(
             database,
+            **pricing_kwargs(),
             host=host,
             task=requirements,
             candidates=[candidate],
@@ -466,6 +487,7 @@ def test_provider_source_digest_is_rechecked_before_qualification(tmp_path, monk
     with pytest.raises(ModelInvocationError, match="source changed after binding"):
         invoke_resource_aware_model(
             database,
+            **pricing_kwargs(),
             host=host,
             task=requirements,
             candidates=[candidate],
@@ -475,3 +497,95 @@ def test_provider_source_digest_is_rechecked_before_qualification(tmp_path, monk
             adapter_qualification_verifier=adapter_verifier,
         )
     assert adapter.calls == []
+
+
+# ---- token caps, worst-case pricing and no paid fallback: all fail closed before approval consumption ----
+def _remote_case(tmp_path, *, scope_extra=None, cost=1200, **overrides):
+    database = tmp_path / "factory.sqlite3"
+    item, context, request, requirements, host = make_context(database)
+    candidate, provider = make_candidate(context, local=False, cost=cost)
+    scope = {
+        "project_id": "transitx", "work_item_id": item["work_item_id"], "attempt_id": request["attempt_id"],
+        "worker_id": request["worker_id"], "provider_id": provider.provider_id,
+        "terms_version": provider.terms_version, "data_classification": request["data_classification"],
+        "contains_source_code": str(request["contains_source_code"]).lower(),
+        "cost_cap_microusd": "5000", "estimated_cost_microusd": str(cost), "model_id": "model-remote",
+        **(limits_scope(make_policy("model-remote")) if scope_extra is None else scope_extra),
+    }
+    approval = service.request_approval(database, work_item_id=item["work_item_id"], action="model.remote",
+                                        subject_digest=request["context_digest"], scope=scope)
+    service.decide_approval(database, approval_id=approval["approval_id"], decision="Approved", expected_version=0)
+    adapter = FakeProvider(provider)
+    kwargs = dict(
+        host=host, task=requirements, candidates=[candidate], context_request=request,
+        provider_adapters={provider.provider_id: QualifiedProviderBinding(adapter, ADAPTER_DIGEST)},
+        qualification_verifier=model_verifier, adapter_qualification_verifier=adapter_verifier,
+        broker=ModelEgressBroker(), remote_approval_id=approval["approval_id"], **pricing_kwargs(),
+    )
+    kwargs.update(overrides)
+    return database, approval, adapter, kwargs
+
+
+def _still_approved_and_uncalled(database, approval, adapter):
+    assert adapter.calls == []
+    with session(database) as connection:
+        row = connection.execute("SELECT status FROM approvals WHERE approval_id = ?",
+                                 (approval["approval_id"],)).fetchone()
+    assert row["status"] == "Approved"
+
+
+@pytest.mark.parametrize("override", [
+    {"max_input_tokens": None}, {"max_output_tokens": None}, {"max_input_tokens": 0},
+    {"max_output_tokens": 65_537}, {"max_input_tokens": True},
+    {"pricing_policy": None}, {"pricing_model_versions": {}}, {"pricing_model_versions": {"model-remote": "v2"}},
+    {"pricing_policy": make_policy("another-model"), "pricing_model_versions": {"another-model": "v1"}},
+    {"max_output_tokens": 4000},  # worst-case price 6800 > cap 5000 (and > the candidate estimate)
+])
+def test_missing_invalid_or_unpriceable_limits_raise_before_approval_consumption(tmp_path, override):
+    database, approval, adapter, kwargs = _remote_case(tmp_path)
+    kwargs.update(override)
+    with pytest.raises(ModelInvocationError):
+        invoke_resource_aware_model(database, **kwargs)
+    _still_approved_and_uncalled(database, approval, adapter)
+
+
+def test_caller_cost_estimate_below_the_computed_worst_case_is_rejected(tmp_path):
+    database, approval, adapter, kwargs = _remote_case(tmp_path, cost=1000)  # worst case is 1200
+    with pytest.raises(ModelInvocationError, match="worst-case"):
+        invoke_resource_aware_model(database, **kwargs)
+    _still_approved_and_uncalled(database, approval, adapter)
+
+
+def test_approval_for_different_caps_or_without_caps_is_denied_and_not_consumed(tmp_path):
+    cases = (limits_scope(make_policy("model-remote"), max_input=999), {"unrelated": "x"})
+    for index, extra in enumerate(cases):
+        case_dir = tmp_path / f"case{index}"
+        case_dir.mkdir()
+        database, approval, adapter, kwargs = _remote_case(case_dir, scope_extra=extra)
+        result = invoke_resource_aware_model(database, **kwargs)
+        assert result["decision"] == "deny" and result["model_invoked"] is False
+        _still_approved_and_uncalled(database, approval, adapter)
+
+
+def test_a_second_remote_candidate_cannot_act_as_paid_fallback(tmp_path):
+    database, approval, adapter, kwargs = _remote_case(tmp_path)
+    second = ModelCandidate(**{**kwargs["candidates"][0].__dict__, "model_id": "model-remote-2"})
+    kwargs["candidates"] = [kwargs["candidates"][0], second]
+    with pytest.raises(ModelInvocationError, match="exactly one remote"):
+        invoke_resource_aware_model(database, **kwargs)
+    _still_approved_and_uncalled(database, approval, adapter)
+
+
+def test_matching_caps_price_and_approval_still_invoke_exactly_once(tmp_path):
+    database, approval, adapter, kwargs = _remote_case(tmp_path)
+    result = invoke_resource_aware_model(database, **kwargs)
+    assert result["model_invoked"] is True and len(adapter.calls) == 1
+    assert result["automatic_retry"] is False and result["automatic_fallback"] is False
+
+
+def test_adapter_without_the_priced_model_version_is_rejected_before_approval_consumption(tmp_path):
+    database, approval, adapter, kwargs = _remote_case(tmp_path)
+    adapter.model_version = "v-other"  # adapter pinned to a different version than the priced one
+    with pytest.raises(ModelInvocationError, match="model version"):
+        invoke_resource_aware_model(database, **kwargs)
+    _still_approved_and_uncalled(database, approval, adapter)

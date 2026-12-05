@@ -27,6 +27,7 @@ from software_factory.models import ModelEgressBroker, ModelProviderDescriptor
 DEMO_PROJECT_ID = "gemini-demo"
 DEMO_SOURCE_ID = "gemini-demo-app-source"
 DEMO_MODEL_ID = "gemini-3.5-flash-lite"
+DEMO_EGRESS_LIMITS = {"max_input_tokens": 32_000, "max_output_tokens": 4_096}
 EXPERIMENT_QUALIFICATION_DIGEST = hashlib.sha256(
     b"software-factory-experiment-only:google-gemini:gemini-3.5-flash-lite:v1"
 ).hexdigest()
@@ -132,6 +133,8 @@ def request_gemini_model_approval(
         "contains_source_code": "true",
         "cost_cap_microusd": str(cost_cap_microusd),
         "estimated_cost_microusd": str(estimated_cost_microusd),
+        "model_id": DEMO_MODEL_ID,
+        **{key: str(value) for key, value in DEMO_EGRESS_LIMITS.items()},
     }
     return service.request_approval(
         database_path,
@@ -230,6 +233,7 @@ def invoke_approved_gemini_and_stage_patch(
         broker=ModelEgressBroker(),
         database_path=database_path,
         remote_approval_id=approval_id,
+        egress_limits=dict(DEMO_EGRESS_LIMITS),
     )
     if route.get("decision") != "allow" or route.get("route") != "remote":
         raise GeminiExperimentError(

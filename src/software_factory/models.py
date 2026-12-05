@@ -79,6 +79,8 @@ class ModelEgressBroker:
         request: dict[str, Any],
         provider: ModelProviderDescriptor,
         approval_id: str,
+        model_id: str | None = None,
+        limits: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         normalized = _validate_request(request)
         if provider.is_local:
@@ -105,6 +107,9 @@ class ModelEgressBroker:
             "cost_cap_microusd": str(normalized["cost_cap_microusd"]),
             "estimated_cost_microusd": str(normalized["estimated_cost_microusd"]),
         }
+        if model_id is not None:
+            scope["model_id"] = model_id  # exact model is part of the approval scope
+        scope.update(_limit_scope(limits))  # explicit token caps are mandatory for remote egress
         consumed = service.consume_approval(
             database_path,
             approval_id=approval_id,
@@ -127,6 +132,25 @@ class ModelEgressBroker:
         }
 
 
+_PRICING_SCOPE_KEYS = ("pricing_policy_version", "pricing_policy_sha256", "worst_case_cost_microusd", "pricing_tier")
+
+
+def _limit_scope(limits: Any) -> dict[str, str]:
+    """Validate mandatory token caps (and optional pricing binding) and render them as approval scope."""
+    if (
+        not isinstance(limits, dict)
+        or any(type(limits.get(key)) is not int or not 1 <= limits[key] <= 2_000_000
+               for key in ("max_input_tokens", "max_output_tokens"))
+        or not set(limits) <= {"max_input_tokens", "max_output_tokens", *_PRICING_SCOPE_KEYS}
+    ):
+        raise ValueError("remote egress requires explicit max_input_tokens and max_output_tokens")
+    scope = {key: str(limits[key]) for key in ("max_input_tokens", "max_output_tokens")}
+    for key in _PRICING_SCOPE_KEYS:
+        if key in limits:
+            scope[key] = str(limits[key])
+    return scope
+
+
 def route(
     request: dict[str, Any],
     *,
@@ -135,6 +159,8 @@ def route(
     broker: ModelEgressBroker | None = None,
     database_path: str | None = None,
     remote_approval_id: str | None = None,
+    model_id: str | None = None,
+    limits: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Choose local-first; remote requires provider eligibility and one-time approval."""
     normalized = _validate_request(request)
@@ -164,6 +190,8 @@ def route(
             request=normalized,
             provider=remote_provider,
             approval_id=remote_approval_id,
+            **({"model_id": model_id} if model_id is not None else {}),
+            limits=limits,
         )
     except ValueError as error:
         return _denied("remote_egress_denied", str(error))

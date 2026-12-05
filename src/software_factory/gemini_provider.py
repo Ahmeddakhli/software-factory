@@ -50,6 +50,12 @@ class GeminiDeveloperApiAdapter:
         timeout_seconds: int = 60,
         opener: Callable[..., Any] = _open_without_redirects,
     ) -> None:
+        # DISABLED: this legacy adapter trusts a plain-dict "authorization", so any caller could forge one
+        # and reach the network with the real key. Use GeminiTextModelAdapter through the gateway instead.
+        raise GeminiProviderError(
+            "legacy GeminiDeveloperApiAdapter is disabled; use GeminiTextModelAdapter through "
+            "invoke_resource_aware_model"
+        )
         if not isinstance(descriptor, ModelProviderDescriptor) or descriptor.is_local:
             raise ValueError("Gemini adapter requires a remote ModelProviderDescriptor")
         if descriptor.provider_id != "google-gemini":

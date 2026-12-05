@@ -76,15 +76,35 @@ class FixtureRuntime:
 
 
 class LocalSandboxRuntime:
-    """Placeholder adapter. It is intentionally unavailable until G-A is proven."""
+    """bwrap/seccomp/cgroup runtime. Unusable unless a qualification gate is supplied
+    and passes on every call; the default (no gate) keeps it disabled."""
 
     runtime_name = "local-sandbox"
 
+    def __init__(
+        self,
+        *,
+        qualification_gate: Any = None,
+        command_provider: Any = None,
+        workspace_root: str | Path | None = None,
+        workspace_populator: Any = None,
+        artifact_collector: Any = None,
+        limits: Any = None,
+    ) -> None:
+        self.qualification_gate = qualification_gate
+        self.command_provider = command_provider
+        self.workspace_root = Path(workspace_root) if workspace_root is not None else None
+        self.workspace_populator = workspace_populator
+        self.artifact_collector = artifact_collector
+        self.limits = limits
+
     def assert_qualified(self) -> None:
-        raise RuntimeNotQualified(
-            "LocalSandboxRuntime is disabled: the Local Sandbox Proof Suite (G-A) "
-            "has not qualified filesystem, process, resource, and network isolation."
-        )
+        if self.qualification_gate is None:
+            raise RuntimeNotQualified(
+                "LocalSandboxRuntime is disabled: no signed, host-bound Local Sandbox Proof "
+                "report (G-A) has been supplied via a qualification gate."
+            )
+        self.qualification_gate.assert_qualified()
 
     def execute(
         self,
@@ -92,16 +112,86 @@ class LocalSandboxRuntime:
         *,
         fixture_id: str | None = None,
     ) -> ExecutionResult:
+        import shutil
+        import tempfile
+
+        from software_factory.local_sandbox import Limits, run_sandboxed
+
+        if fixture_id is not None:
+            raise ValueError("LocalSandboxRuntime does not accept fixture IDs")
         self.assert_qualified()
-        raise RuntimeNotQualified("unreachable: local sandbox is not qualified")
+        if not isinstance(contract, dict):
+            raise ValueError("dispatch contract must be an object")
+        if self.command_provider is None or self.workspace_root is None:
+            raise RuntimeNotQualified("LocalSandboxRuntime requires a command provider and workspace root")
+        argv = self.command_provider(contract)
+        if not isinstance(argv, list) or not argv or any(not isinstance(a, str) for a in argv):
+            raise ValueError("command provider must return a non-empty list of strings")
+        limits = self._contract_limits(contract, argv)
+        root = self.workspace_root.resolve()
+        root.mkdir(parents=True, exist_ok=True)
+        workspace = Path(tempfile.mkdtemp(prefix="sf-attempt-", dir=root))
+        artifacts: tuple[str, ...] = ()
+        try:
+            workspace.chmod(0o700)
+            if self.workspace_populator is not None:
+                self.workspace_populator(contract, workspace)
+            result = run_sandboxed(argv, workspace, limits)
+            if self.artifact_collector is not None:
+                artifacts = tuple(self.artifact_collector(workspace))
+        finally:
+            shutil.rmtree(workspace)  # failure to clean up raises: fail closed
+        limits_cap = contract["limits"]["max_output_bytes"]
+        stdout = result.stdout.encode()[:limits_cap].decode("utf-8", "ignore")
+        stderr = result.stderr.encode()[:limits_cap].decode("utf-8", "ignore")
+        if result.timed_out:
+            return ExecutionResult(124, stdout, stderr + "\nsandbox wall-clock timeout", artifacts)
+        return ExecutionResult(result.exit_code, stdout, stderr, artifacts)
+
+    def _contract_limits(self, contract: dict[str, Any], argv: list[str]) -> Any:
+        """Enforce the approved contract: deny-network, exact argv allow-list, and its limits
+        (never above this runtime's own ceiling)."""
+        from software_factory.local_sandbox import Limits
+
+        ceiling = self.limits or Limits()
+        caps, lim = contract.get("capabilities"), contract.get("limits")
+        if not isinstance(caps, dict) or not isinstance(lim, dict):
+            raise ValueError("dispatch contract must include capabilities and limits")
+        if caps.get("network") != "deny":
+            raise RuntimeNotQualified("LocalSandboxRuntime only runs contracts with network=deny")
+        process = caps.get("process")
+        allowed = process.get("allowed_argv") if isinstance(process, dict) else None
+        if not isinstance(allowed, list) or argv not in allowed:
+            raise ValueError("command is not in the contract's allowed_argv")
+        for key in ("wall_seconds", "cpu_seconds", "memory_mb", "max_output_bytes"):
+            if type(lim.get(key)) is not int or lim[key] <= 0:
+                raise ValueError(f"contract limit {key} must be a positive integer")
+        max_processes = process.get("max_processes")
+        if type(max_processes) is not int or max_processes <= 0:
+            raise ValueError("contract process.max_processes must be a positive integer")
+        return Limits(
+            wall_seconds=min(ceiling.wall_seconds, lim["wall_seconds"]),
+            cpu_seconds=min(ceiling.cpu_seconds, lim["cpu_seconds"]),
+            memory_bytes=min(ceiling.memory_bytes, lim["memory_mb"] * 1024 * 1024),
+            max_processes=min(ceiling.max_processes, max_processes),
+            max_file_bytes=ceiling.max_file_bytes,
+            max_open_files=ceiling.max_open_files,
+            cpu_quota_percent=ceiling.cpu_quota_percent,
+        )
 
 
 class RuntimeSupervisor:
     """Supervises one claimed attempt with a qualified runtime adapter."""
 
-    def __init__(self, database_path: str | Path, runtime: RuntimeAdapter):
+    def __init__(self, database_path: str | Path, runtime: RuntimeAdapter, *, binding_verifier: Any = None):
         self.database_path = database_path
         self.runtime = runtime
+        if getattr(runtime, "requires_dispatch_binding", False):
+            # A runtime that declares the requirement can never run with a weaker or missing verifier.
+            from software_factory.workforce_lifecycle import verify_dispatch_binding
+
+            binding_verifier = verify_dispatch_binding
+        self.binding_verifier = binding_verifier
 
     def run_attempt(
         self,
@@ -197,6 +287,23 @@ class RuntimeSupervisor:
                 "status": attempt["status"],
                 "execution_performed": False,
             }
+
+        if self.binding_verifier is not None:
+            # Before the runtime (and therefore before any model request) runs. A rejected attempt is failed
+            # terminally: its lease is released and its already-consumed approval can never run it again.
+            try:
+                self.binding_verifier(self.database_path, attempt_id=attempt_id)
+            except Exception as error:
+                finished = dispatch_store.finish_dispatch_attempt(
+                    self.database_path, attempt_id=attempt_id, worker_id=worker_id,
+                    lease_token=lease["lease_token"], fencing_token=lease["fencing_token"],
+                    outcome="Failed", failure_reason="dispatch binding rejected",
+                )
+                return {
+                    "attempt_id": attempt_id, "runtime": self.runtime.runtime_name, "status": finished["status"],
+                    "execution_performed": False, "binding_rejected": True,
+                    "error_type": type(error).__name__, "error": str(error)[:200],
+                }
 
         try:
             result = self.runtime.execute(attempt["contract"], fixture_id=fixture_id)

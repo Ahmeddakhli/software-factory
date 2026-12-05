@@ -153,3 +153,13 @@ def test_contract_builder_does_not_create_dispatch_attempt(tmp_path):
 
     assert list_dispatch_attempts(db, work_item_id=record["work_item_id"]) == []
     assert contract["contract_digest"]
+
+
+def test_rejects_dispatch_of_blocked_unassigned_delegation(tmp_path):
+    _, record, _ = persisted_ready_delegation(tmp_path)
+    unassigned = record["delegations"][0]
+    unassigned["status"] = "BlockedUnassigned"
+    unassigned["executor_id"] = None
+
+    with pytest.raises(WorkforceDispatchError):
+        prepare_dispatch_contract(record, unassigned, **dispatch_inputs({"executor_id": "analyst"}))

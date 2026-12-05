@@ -102,6 +102,8 @@ def setup_model_approval(database, request, provider):
         "contains_source_code": str(request["contains_source_code"]).lower(),
         "cost_cap_microusd": str(request["cost_cap_microusd"]),
         "estimated_cost_microusd": str(request["estimated_cost_microusd"]),
+        "max_input_tokens": "1000",
+        "max_output_tokens": "500",
     }
     approval = service.request_approval(
         database,
@@ -177,6 +179,7 @@ def test_remote_route_consumes_exact_approval_without_invoking_model(tmp_path):
         broker=ModelEgressBroker(),
         database_path=str(database),
         remote_approval_id=approval["approval_id"],
+        limits={"max_input_tokens": 1000, "max_output_tokens": 500},
     )
 
     assert result["decision"] == "allow"
@@ -206,6 +209,7 @@ def test_remote_approval_cannot_be_replayed(tmp_path):
         broker=broker,
         database_path=str(database),
         remote_approval_id=approval["approval_id"],
+        limits={"max_input_tokens": 1000, "max_output_tokens": 500},
     )
     second = route(
         request,
@@ -214,6 +218,7 @@ def test_remote_approval_cannot_be_replayed(tmp_path):
         broker=broker,
         database_path=str(database),
         remote_approval_id=approval["approval_id"],
+        limits={"max_input_tokens": 1000, "max_output_tokens": 500},
     )
 
     assert first["decision"] == "allow"
@@ -245,6 +250,7 @@ def test_remote_egress_policy_denials_do_not_consume_approval(
         broker=ModelEgressBroker(),
         database_path=str(database),
         remote_approval_id=approval["approval_id"],
+        limits={"max_input_tokens": 1000, "max_output_tokens": 500},
     )
 
     assert result["decision"] == "deny"
@@ -278,6 +284,7 @@ def test_remote_egress_requires_exact_context_and_scope(tmp_path):
         broker=ModelEgressBroker(),
         database_path=str(database),
         remote_approval_id=approval["approval_id"],
+        limits={"max_input_tokens": 1000, "max_output_tokens": 500},
     )
 
     assert result["decision"] == "deny"

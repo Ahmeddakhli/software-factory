@@ -25,6 +25,7 @@ from software_factory.inference import (
     resource_aware_route,
 )
 from software_factory.models import ModelEgressBroker, ModelProviderAdapter, validate_model_request
+from software_factory.pricing_policy import PricingPolicy, PricingPolicyError
 from software_factory.db import session
 from software_factory.service import _append_event, _now
 
@@ -101,8 +102,16 @@ def invoke_resource_aware_model(
     remote_approval_id: str | None = None,
     timeout_seconds: int = 60,
     max_output_bytes: int = DEFAULT_MAX_OUTPUT_BYTES,
+    max_input_tokens: int | None = None,
+    max_output_tokens: int | None = None,
+    pricing_policy: PricingPolicy | None = None,
+    pricing_model_versions: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
-    """Select, authorize, and invoke one qualified adapter; never retries/falls back."""
+    """Select, authorize, and invoke one qualified adapter; never retries/falls back.
+
+    Remote candidates require explicit token caps and a pinned pricing policy; the worst-case price is
+    computed here from those caps, never taken from the caller, and the caps/price are part of the approval.
+    """
     if type(timeout_seconds) is not int or not 1 <= timeout_seconds <= 120:
         raise ValueError("timeout_seconds must be between 1 and 120")
     if type(max_output_bytes) is not int or not 1 <= max_output_bytes <= DEFAULT_MAX_OUTPUT_BYTES:
@@ -121,6 +130,48 @@ def invoke_resource_aware_model(
         or normalized_request["cost_cap_microusd"] != task.cost_cap_microusd
     ):
         raise ModelInvocationError("model context request does not match task privacy/source/cost requirements")
+
+    remote = [candidate for candidate in candidates if not candidate.provider.is_local]
+    egress_limits: dict[str, Any] | None = None
+    if remote:
+        if len(remote) != 1:
+            raise ModelInvocationError("exactly one remote candidate is allowed: no paid fallback chains")
+        if (
+            type(max_input_tokens) is not int or not 1 <= max_input_tokens <= 1_000_000
+            or type(max_output_tokens) is not int or not 1 <= max_output_tokens <= 65_536
+        ):
+            raise ModelInvocationError("remote invocation requires explicit max_input_tokens and max_output_tokens")
+        if not isinstance(pricing_policy, PricingPolicy) or not isinstance(pricing_model_versions, Mapping):
+            raise ModelInvocationError("remote invocation requires a pinned pricing policy and model versions")
+        chosen = remote[0]
+        chosen_binding = provider_adapters.get(chosen.provider.provider_id)
+        priced_version = pricing_model_versions.get(chosen.model_id)
+        if (
+            not isinstance(priced_version, str)
+            or getattr(getattr(chosen_binding, "adapter", None), "model_version", None) != priced_version
+        ):
+            raise ModelInvocationError("adapter model version is not pinned to the priced model version")
+        try:
+            worst_case = pricing_policy.worst_case_microusd(
+                provider_id=chosen.provider.provider_id,
+                model_id=chosen.model_id,
+                model_version=pricing_model_versions.get(chosen.model_id, ""),
+                policy_version=pricing_policy.policy_version,
+                max_input_tokens=max_input_tokens,
+                max_output_tokens=max_output_tokens,
+            )
+        except PricingPolicyError as error:
+            raise ModelInvocationError(f"remote price could not be established: {error}") from error
+        if chosen.estimated_cost_microusd < worst_case or worst_case > task.cost_cap_microusd:
+            raise ModelInvocationError("worst-case price exceeds the candidate estimate or the approved cost cap")
+        egress_limits = {
+            "max_input_tokens": max_input_tokens,
+            "max_output_tokens": max_output_tokens,
+            "pricing_policy_version": pricing_policy.policy_version,
+            "pricing_policy_sha256": pricing_policy.sha256,
+            "worst_case_cost_microusd": worst_case,
+            "pricing_tier": pricing_policy.tier_for(chosen.model_id),
+        }
 
     # Verify adapter identity before resource routing can consume a remote approval.
     for candidate in candidates:
@@ -164,6 +215,7 @@ def invoke_resource_aware_model(
         broker=broker,
         database_path=str(database_path),
         remote_approval_id=remote_approval_id,
+        egress_limits=egress_limits,
     )
     if route.get("decision") != "allow":
         return {
@@ -192,6 +244,9 @@ def invoke_resource_aware_model(
         "timeout_seconds": timeout_seconds,
         "max_output_bytes": max_output_bytes,
     }
+    if max_input_tokens is not None and max_output_tokens is not None:
+        payload["max_input_tokens"] = max_input_tokens
+        payload["max_output_tokens"] = max_output_tokens
 
     try:
         response = binding.adapter.invoke(payload)

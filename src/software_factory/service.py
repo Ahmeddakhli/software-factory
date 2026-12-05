@@ -316,6 +316,9 @@ APPROVAL_ACTIONS = {
 _APPROVAL_DIGEST = re.compile(r"^[0-9a-f]{64}$")
 
 
+_LIMIT_SCOPE_KEYS = frozenset({"max_input_tokens", "max_output_tokens"})
+
+
 def _approval_scope(scope: dict[str, Any], *, project_id: str, work_item_id: str) -> str:
     if not isinstance(scope, dict) or not scope:
         raise ValueError("approval scope must be a non-empty object")
@@ -330,7 +333,9 @@ def _approval_scope(scope: dict[str, Any], *, project_id: str, work_item_id: str
             raise ValueError("approval scope keys must be at most 64 characters")
         if cleaned_key in normalized:
             raise ValueError(f"duplicate normalized scope key: {cleaned_key}")
-        if any(part in cleaned_key.lower() for part in ("secret", "token", "password", "credential", "api_key")):
+        if cleaned_key not in _LIMIT_SCOPE_KEYS and any(
+            part in cleaned_key.lower() for part in ("secret", "token", "password", "credential", "api_key")
+        ):
             raise ValueError("approval scope must not contain secret-related fields")
         if not isinstance(value, str) or not value.strip():
             raise ValueError(f"approval scope value for {cleaned_key} must be a non-empty string")

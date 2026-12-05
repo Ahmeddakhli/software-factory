@@ -30,6 +30,32 @@ class Coordinator:
         )
 
 
+def build_local_sandbox_coordinator(
+    database_path: str | Path,
+    *,
+    report_path: str | Path,
+    trust_store_path: str | Path,
+    command_provider: Any,
+    workspace_root: str | Path,
+    workspace_populator: Any = None,
+    artifact_collector: Any = None,
+) -> Coordinator:
+    """Coordinator over LocalSandboxRuntime. Every run_next/run_attempt re-verifies the signed,
+    host-bound proof report first and refuses (before claiming a lease) if it is not qualified.
+    Not exposed through the CLI: no Worker is enabled by this function existing."""
+    from software_factory.local_sandbox import LocalSandboxQualificationGate
+    from software_factory.runtime import LocalSandboxRuntime
+
+    runtime = LocalSandboxRuntime(
+        qualification_gate=LocalSandboxQualificationGate(report_path, trust_store_path),
+        command_provider=command_provider,
+        workspace_root=workspace_root,
+        workspace_populator=workspace_populator,
+        artifact_collector=artifact_collector,
+    )
+    return Coordinator(database_path, runtime)
+
+
 def coordinator_status() -> dict[str, Any]:
     return {
         "coordinator": "available",

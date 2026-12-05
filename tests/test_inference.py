@@ -310,6 +310,9 @@ def test_remote_fallback_consumes_exact_egress_approval_without_invocation(tmp_p
         "contains_source_code": str(request["contains_source_code"]).lower(),
         "cost_cap_microusd": "5000",
         "estimated_cost_microusd": "1200",
+        "model_id": "remote-fallback",
+        "max_input_tokens": "1000",
+        "max_output_tokens": "500",
     }
     approval = service.request_approval(
         database,
@@ -334,6 +337,7 @@ def test_remote_fallback_consumes_exact_egress_approval_without_invocation(tmp_p
         broker=ModelEgressBroker(),
         database_path=str(database),
         remote_approval_id=approval["approval_id"],
+        egress_limits={"max_input_tokens": 1000, "max_output_tokens": 500},
     )
 
     assert result["decision"] == "allow"
@@ -348,3 +352,116 @@ def test_remote_fallback_consumes_exact_egress_approval_without_invocation(tmp_p
             (approval["approval_id"],),
         ).fetchone()
     assert stored["status"] == "Consumed"
+
+
+def test_remote_approval_for_a_different_model_is_not_consumed(tmp_path):
+    database = tmp_path / "factory.sqlite3"
+    service.initialize(database)
+    service.register_project(
+        database,
+        project_id="transitx",
+        name="TransitX",
+        repository="Ahmeddakhli/TransitX",
+    )
+    item = service.create_work_item(
+        database,
+        project_id="transitx",
+        title="Remote model fallback",
+        description="Test explicit remote fallback",
+        acceptance_criteria=["Remote route is bound to exact context"],
+    )
+    context = build_context(
+        item,
+        role="implementer",
+        budget_bytes=10000,
+        sources=[],
+    )["context"]
+    context_digest = hashlib.sha256(
+        json.dumps(
+            context, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+        ).encode("utf-8")
+    ).hexdigest()
+    request = {
+        "project_id": "transitx",
+        "work_item_id": item["work_item_id"],
+        "attempt_id": "attempt-remote-01",
+        "worker_id": "implementer-01",
+        "context_digest": context_digest,
+        "context_bundle": context,
+        "data_classification": context["data_classification"],
+        "contains_source_code": context["contains_source_code"],
+        "estimated_cost_microusd": 0,
+        "cost_cap_microusd": 5000,
+    }
+    requirements = task(
+        data_classification=context["data_classification"],
+        contains_source_code=context["contains_source_code"],
+        cost_cap_microusd=5000,
+    )
+    provider = ModelProviderDescriptor(
+        provider_id="remote-eligible",
+        is_local=False,
+        available=True,
+        terms_version="v1",
+        accepted_terms_version="v1",
+        eligible_classifications=(context["data_classification"],),
+        supports_source_code=context["contains_source_code"],
+    )
+    remote = candidate(
+        "remote-fallback",
+        local=False,
+        provider=provider,
+        host_fingerprint=None,
+        eligible_classifications=(context["data_classification"],),
+        supports_source_code=context["contains_source_code"],
+        estimated_cost_microusd=1200,
+    )
+    approval_scope = {
+        "project_id": "transitx",
+        "work_item_id": item["work_item_id"],
+        "attempt_id": request["attempt_id"],
+        "worker_id": request["worker_id"],
+        "provider_id": provider.provider_id,
+        "terms_version": provider.terms_version,
+        "data_classification": request["data_classification"],
+        "contains_source_code": str(request["contains_source_code"]).lower(),
+        "cost_cap_microusd": "5000",
+        "estimated_cost_microusd": "1200",
+        "model_id": "some-other-model",
+        "max_input_tokens": "1000",
+        "max_output_tokens": "500",
+    }
+    approval = service.request_approval(
+        database,
+        work_item_id=item["work_item_id"],
+        action="model.remote",
+        subject_digest=context_digest,
+        scope=approval_scope,
+    )
+    service.decide_approval(
+        database,
+        approval_id=approval["approval_id"],
+        decision="Approved",
+        expected_version=0,
+    )
+
+    result = resource_aware_route(
+        host(available_ram_mb=1024, available_vram_mb=0, accelerator="cpu"),
+        requirements,
+        [remote],
+        qualification_verifier=trusted,
+        egress_request=request,
+        broker=ModelEgressBroker(),
+        database_path=str(database),
+        remote_approval_id=approval["approval_id"],
+        egress_limits={"max_input_tokens": 1000, "max_output_tokens": 500},
+    )
+
+    assert result["decision"] != "allow"
+    assert result["approval_consumed"] is False if "approval_consumed" in result else True
+    with session(database) as connection:
+        stored = connection.execute(
+            "SELECT status FROM approvals WHERE approval_id = ?",
+            (approval["approval_id"],),
+        ).fetchone()
+    assert stored["status"] == "Approved"

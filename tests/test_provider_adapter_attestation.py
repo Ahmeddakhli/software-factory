@@ -17,6 +17,17 @@ from software_factory.provider_adapter_attestation import (
 )
 
 
+from package_support import make_package
+from software_factory.review_package import ReviewPackageSpec
+
+FILES = {"src/adapter.py": b"gemini-adapter-v1", "docs/notes.md": b"notes"}
+
+
+def spec_for(base):
+    return ReviewPackageSpec(root=(base / "pkg").resolve(), sums_path="SHA256SUMS",
+                             required_paths=frozenset(FILES), adapter_path="src/adapter.py")
+
+
 def canonical(value):
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
 
@@ -28,10 +39,12 @@ def make_signed_manifest(tmp_path, *, signer_id="independent-reviewer", expires_
         serialization.PublicFormat.Raw,
     )
     now = datetime.now(timezone.utc)
+    _spec, package_digest = make_package(tmp_path / "pkg", FILES)
     manifest = {
         "schema_version": 1,
         "provider_id": "google-gemini",
         "adapter_digest": hashlib.sha256(b"gemini-adapter-v1").hexdigest(),
+        "package_digest": package_digest,
         "model_ids": ["gemini-3.5-flash-lite"],
         "is_local": False,
         "terms_version": "terms-v1",
@@ -89,6 +102,7 @@ def gate(manifest_path, trust_store, fingerprint, *, signer_id="independent-revi
         trust_store_path=trust_store,
         independent_signers={signer_id: fingerprint},
         owner_signer_ids={"owner-approval-key"},
+        package=spec_for(manifest_path.parent),
     )
 
 
@@ -118,6 +132,7 @@ def test_owner_key_cannot_qualify_provider_adapter(tmp_path):
         trust_store_path=trust_store,
         independent_signers={"independent-reviewer": "a" * 64},
         owner_signer_ids={"owner-approval-key"},
+        package=spec_for(manifest_path.parent),
     )
 
     assert verifier(claim()) is False
@@ -201,9 +216,11 @@ def test_manifest_builder_and_external_signature_finalize_into_accepted_manifest
         serialization.PublicFormat.Raw,
     )
     now = datetime.now(timezone.utc)
+    _spec, package_digest = make_package(tmp_path / "pkg", FILES)
     manifest = build_provider_adapter_manifest(
         provider_id="google-gemini",
-        adapter_digest=hashlib.sha256(b"adapter-source").hexdigest(),
+        adapter_digest=hashlib.sha256(b"gemini-adapter-v1").hexdigest(),
+        package_digest=package_digest,
         model_ids=["gemini-3.5-flash-lite"],
         is_local=False,
         terms_version="terms-v1",
@@ -254,6 +271,7 @@ def test_manifest_builder_rejects_invalid_qualification_metadata(overrides):
     values = {
         "provider_id": "google-gemini",
         "adapter_digest": hashlib.sha256(b"adapter-source").hexdigest(),
+        "package_digest": hashlib.sha256(b"review-package").hexdigest(),
         "model_ids": ["gemini-3.5-flash-lite"],
         "is_local": False,
         "terms_version": "terms-v1",
@@ -266,3 +284,52 @@ def test_manifest_builder_rejects_invalid_qualification_metadata(overrides):
     values.update(overrides)
     with pytest.raises(ValueError):
         build_provider_adapter_manifest(**values)
+
+
+def test_builder_requires_package_digest_and_gate_defaults_to_30_days(tmp_path):
+    with pytest.raises(ValueError):
+        build_provider_adapter_manifest(
+            provider_id="google-gemini", adapter_digest="a" * 64, package_digest="zz",
+            model_ids=["gemini-3.5-flash-lite"], is_local=False, terms_version="t",
+            eligible_classifications=["public"], supports_source_code=False,
+            signer_id="r", issued_at="2026-01-01T00:00:00+00:00", expires_at="2026-02-01T00:00:00+00:00",
+        )
+    import inspect
+    from software_factory.provider_adapter_attestation import ProviderAdapterAttestationGate
+    default = inspect.signature(ProviderAdapterAttestationGate.__init__).parameters["maximum_manifest_age_days"].default
+    assert default == 30
+
+
+def test_pinned_reviewer_loader_validates_file(tmp_path):
+    from software_factory.provider_adapter_attestation import (
+        ProviderAdapterQualificationError, load_pinned_reviewers,
+    )
+    d = tmp_path / "pins"; d.mkdir(mode=0o700)
+    good = d / "pins.json"
+    good.write_text(json.dumps({"schema_version": 1, "independent_signers": {"rev": "b" * 64},
+                                "owner_signer_ids": ["owner-approval"]}))
+    good.chmod(0o600)
+    assert load_pinned_reviewers(good) == ({"rev": "b" * 64}, {"owner-approval"})
+    good.chmod(0o666)
+    with pytest.raises(ProviderAdapterQualificationError):
+        load_pinned_reviewers(good)
+    good.chmod(0o600)
+    good.write_text(json.dumps({"schema_version": 1, "independent_signers": {}, "owner_signer_ids": [], "x": 1}))
+    with pytest.raises(ProviderAdapterQualificationError):
+        load_pinned_reviewers(good)
+    link = d / "link.json"; link.symlink_to(good)
+    with pytest.raises(ProviderAdapterQualificationError):
+        load_pinned_reviewers(link)
+
+
+def test_owner_self_review_is_explicit_opt_in_and_labelled(tmp_path):
+    from package_support import make_package
+    spec, _ = make_package(tmp_path / "pkg", {"a.py": b"x"}, adapter_path="a.py")
+    kw = dict(manifest_path=tmp_path / "m.json", trust_store_path=tmp_path / "t.json", package=spec)
+    with pytest.raises(ValueError):
+        ProviderAdapterAttestationGate(independent_signers={}, owner_signer_ids={"owner"}, **kw)
+    gate = ProviderAdapterAttestationGate(independent_signers={}, owner_signer_ids={"owner"},
+                                          allow_owner_self_review=True, **kw)
+    assert gate.assurance == "owner-self-attested"
+    default = ProviderAdapterAttestationGate(independent_signers={"r": "a" * 64}, owner_signer_ids={"owner"}, **kw)
+    assert default.assurance == "independent-review"

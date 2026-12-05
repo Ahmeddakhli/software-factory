@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import json
 import uuid
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -169,6 +170,93 @@ def bind_dispatch_attempt(
         "idempotent_replay": False,
         "dispatch_attempt_status": attempt["status"],
     }
+
+
+def verify_dispatch_binding(database_path: str | Path, *, attempt_id: str,
+                            require_running: bool = False) -> dict[str, Any]:
+    """Read-only gate the Coordinator runs before any Worker execution (and so before any model request).
+
+    Passes only when exactly one ``WorkforceDispatchBound`` event ties this attempt to a persisted Worker
+    delegation and every identifier, the canonical task digest and the WorkItem version still match.
+    Creates, consumes and changes nothing; raises ``WorkforceLifecycleError`` otherwise. All reads share ONE
+    snapshot (explicit read transaction), so the verdict is internally consistent; it is still only a point-in-time
+    verdict, which is why the experimental runtime re-runs it immediately before and after its model call.
+    ``require_running`` additionally demands the attempt be claimed (``Running``), as it is at execution time.
+    """
+    if not isinstance(attempt_id, str) or not attempt_id.strip():
+        raise WorkforceLifecycleError("attempt_id must be a non-empty string")
+    with session(database_path) as connection:
+        connection.execute("BEGIN")  # one consistent read snapshot for every SELECT below
+        attempt = connection.execute("SELECT * FROM dispatch_attempts WHERE attempt_id = ?", (attempt_id,)).fetchone()
+        if attempt is None:
+            raise WorkforceLifecycleError(f"Unknown dispatch attempt: {attempt_id}")
+        events = connection.execute(
+            "SELECT * FROM workforce_delegation_events WHERE attempt_id = ? AND event_type = 'WorkforceDispatchBound'",
+            (attempt_id,),
+        ).fetchall()
+        if not events:
+            raise WorkforceLifecycleError("attempt has no workforce dispatch binding")
+        if len(events) != 1:
+            raise WorkforceLifecycleError("attempt has more than one dispatch binding")
+        event = events[0]
+        delegation_id = event["delegation_id"]
+        bindings = connection.execute(
+            "SELECT attempt_id FROM workforce_delegation_events "
+            "WHERE delegation_id = ? AND event_type = 'WorkforceDispatchBound'",
+            (delegation_id,),
+        ).fetchall()
+        if len(bindings) != 1 or bindings[0]["attempt_id"] != attempt_id:
+            raise WorkforceLifecycleError("delegation is bound to a different attempt")
+        delegation = connection.execute(
+            "SELECT * FROM workforce_delegations WHERE delegation_id = ?", (delegation_id,)
+        ).fetchone()
+        plan = None if delegation is None else connection.execute(
+            "SELECT * FROM workforce_plans WHERE plan_id = ?", (delegation["plan_id"],)
+        ).fetchone()
+        if delegation is None or plan is None:
+            raise WorkforceLifecycleError("binding references an unknown delegation or plan")
+        if delegation["executor_kind"] != "worker" or not delegation["executor_id"]:
+            raise WorkforceLifecycleError("bound delegation is not an assigned Worker delegation")
+        try:
+            payload = json.loads(event["payload_json"])
+            contract = validate_dispatch_contract(json.loads(attempt["contract_json"]))
+            canonical = json.dumps(json.loads(delegation["task_json"]), ensure_ascii=False, sort_keys=True,
+                                   separators=(",", ":"))
+        except (TypeError, ValueError) as error:
+            raise WorkforceLifecycleError("stored binding, contract or task is invalid") from error
+        task_digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+        expected_payload = {
+            "plan_id": plan["plan_id"], "dispatch_id": attempt["dispatch_id"], "attempt_id": attempt_id,
+            "contract_digest": attempt["contract_digest"], "worker_id": delegation["executor_id"],
+            "task_digest": task_digest, "work_item_version": plan["work_item_version"],
+        }
+        if (
+            payload != expected_payload
+            or event["contract_digest"] != attempt["contract_digest"]
+            or delegation["task_digest"] != task_digest
+            or attempt["worker_id"] != delegation["executor_id"]
+            or contract["attempt_id"] != attempt_id
+            or contract["dispatch_id"] != attempt["dispatch_id"]
+            or contract["contract_digest"] != attempt["contract_digest"]
+            or contract["task_digest"] != task_digest
+            or contract["worker_id"] != delegation["executor_id"]
+            or contract["project_id"] != plan["project_id"]
+            or contract["work_item_id"] != plan["work_item_id"]
+            or contract["work_item_version"] != plan["work_item_version"]
+            or contract["role"] != _ROLE_TO_DISPATCH_ROLE.get(delegation["role_id"])
+        ):
+            raise WorkforceLifecycleError("dispatch binding does not match the attempt, delegation and task digest")
+        if attempt["status"] not in ({"Running"} if require_running else {"Created", "Running"}):
+            raise WorkforceLifecycleError("bound attempt is not executable")
+        current = connection.execute(
+            "SELECT project_id, version FROM work_items WHERE work_item_id = ?", (plan["work_item_id"],)
+        ).fetchone()
+        if current is None or current["project_id"] != plan["project_id"] or current["version"] != plan["work_item_version"]:
+            raise WorkforceLifecycleError("dispatch binding is stale: WorkItem scope or version changed")
+        if datetime.fromisoformat(contract["expires_at"]) <= datetime.now(timezone.utc):
+            raise WorkforceLifecycleError("dispatch binding is stale: the contract has expired")
+    return {"attempt_id": attempt_id, "delegation_id": delegation_id, "plan_id": plan["plan_id"],
+            "dispatch_id": attempt["dispatch_id"], "work_item_id": plan["work_item_id"], "task_digest": task_digest}
 
 
 def record_delegation_completion(

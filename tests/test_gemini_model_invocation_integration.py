@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import inspect
 import json
+from pathlib import Path
 from datetime import datetime, timedelta, timezone
 
 from cryptography.hazmat.primitives import serialization
@@ -45,7 +47,11 @@ class FakeGeminiTransport:
                 "content": {"parts": [{"text": "The booking validation needs a server-side guard."}]},
             }],
             "usageMetadata": {"promptTokenCount": 120, "candidatesTokenCount": 28},
+            "modelVersion": "v1",
         }
+
+from package_support import make_package
+from pricing_support import limits_scope, make_policy
 
 
 def test_gemini_adapter_runs_through_signed_model_gateway_and_exact_remote_approval(tmp_path):
@@ -110,6 +116,7 @@ def test_gemini_adapter_runs_through_signed_model_gateway_and_exact_remote_appro
         eligible_classifications=("internal",),
         supports_source_code=False,
     )
+    policy = make_policy("gemini-3.5-flash-lite", provider_id="google-gemini", rate_in=2_000, rate_out=100_000)
     candidate = ModelCandidate(
         model_id="gemini-3.5-flash-lite",
         provider=provider,
@@ -139,6 +146,8 @@ def test_gemini_adapter_runs_through_signed_model_gateway_and_exact_remote_appro
         "contains_source_code": "false",
         "cost_cap_microusd": "1000",
         "estimated_cost_microusd": "100",
+        "model_id": candidate.model_id,
+        **limits_scope(policy, max_input=20_000, max_output=500, worst=90),
     }
     approval = service.request_approval(
         database,
@@ -160,6 +169,7 @@ def test_gemini_adapter_runs_through_signed_model_gateway_and_exact_remote_appro
         model_id=candidate.model_id,
         api_key="test-only-api-key",
         transport=transport,
+        model_version="v1",
     )
     adapter_digest = compute_adapter_source_digest(adapter)
 
@@ -169,9 +179,16 @@ def test_gemini_adapter_runs_through_signed_model_gateway_and_exact_remote_appro
         serialization.PublicFormat.Raw,
     )
     now = datetime.now(timezone.utc)
+    package_spec, package_digest = make_package(
+        tmp_path / "pkg",
+        {"src/gemini_text_adapter.py": Path(inspect.getsourcefile(GeminiTextModelAdapter)).read_bytes(),
+         "docs/notes.md": b"notes"},
+        adapter_path="src/gemini_text_adapter.py",
+    )
     unsigned_manifest = build_provider_adapter_manifest(
         provider_id=provider.provider_id,
         adapter_digest=adapter_digest,
+        package_digest=package_digest,
         model_ids=[candidate.model_id],
         is_local=False,
         terms_version=provider.terms_version,
@@ -209,6 +226,7 @@ def test_gemini_adapter_runs_through_signed_model_gateway_and_exact_remote_appro
             "independent-reviewer": hashlib.sha256(reviewer_public_key).hexdigest()
         },
         owner_signer_ids={"owner-approval-key"},
+        package=package_spec,
     )
 
     result = invoke_resource_aware_model(
@@ -226,6 +244,10 @@ def test_gemini_adapter_runs_through_signed_model_gateway_and_exact_remote_appro
         adapter_qualification_verifier=adapter_gate,
         broker=ModelEgressBroker(),
         remote_approval_id=approval["approval_id"],
+        max_input_tokens=20_000,
+        max_output_tokens=500,
+        pricing_policy=policy,
+        pricing_model_versions={"gemini-3.5-flash-lite": "v1"},
     )
 
     assert result["decision"] == "allow"
@@ -251,3 +273,9 @@ def test_gemini_adapter_runs_through_signed_model_gateway_and_exact_remote_appro
     assert stored["status"] == "Consumed"
     assert event["event_type"] == "ModelInvocationCompleted"
     assert "The booking validation needs a server-side guard." not in event["payload_json"]
+    with session(database) as connection:  # the credential must not reach any persisted row
+        dump = json.dumps([
+            dict(row) for table in ("events", "approvals")
+            for row in connection.execute(f"SELECT * FROM {table}").fetchall()
+        ], default=str)
+    assert "test-only-api-key" not in dump

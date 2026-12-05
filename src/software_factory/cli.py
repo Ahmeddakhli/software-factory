@@ -584,6 +584,8 @@ def build_parser() -> argparse.ArgumentParser:
     sandbox_commands = sandbox.add_subparsers(dest="sandbox_command", required=True)
     sandbox_commands.add_parser("inspect", help="Inspect host capabilities and bounded namespace preflight")
     sandbox_commands.add_parser("status", help="Show the current fail-closed sandbox gate")
+    sandbox_prove = sandbox_commands.add_parser("prove-local", help="Run the local bwrap G-A proof suite (benign probes only) and write report + evidence")
+    sandbox_prove.add_argument("--out-dir", type=Path, required=True, help="Directory for report.json and evidence.json (outside any Worker workspace)")
     sandbox_validate = sandbox_commands.add_parser("validate-report", help="Validate a sandbox proof report")
     sandbox_validate.add_argument("--file", type=Path, required=True)
     sandbox_validate.add_argument("--trust-store", type=Path, help="Pinned Ed25519 public-key trust store")
@@ -1427,6 +1429,15 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "sandbox" and args.sandbox_command == "inspect":
             print(json.dumps(inspect_sandbox_environment(), ensure_ascii=False, indent=2))
             return 0
+
+        if args.command == "sandbox" and args.sandbox_command == "prove-local":
+            from software_factory.local_sandbox import run_proof_suite
+            report, evidence = run_proof_suite()
+            args.out_dir.mkdir(parents=True, exist_ok=True)
+            (args.out_dir / "report.json").write_text(json.dumps(report, indent=2, sort_keys=True))
+            (args.out_dir / "evidence.json").write_text(json.dumps(evidence, indent=2, sort_keys=True))
+            print(json.dumps({k: v["status"] for k, v in report["checks"].items()}, indent=2))
+            return 0 if report["checks_passed"] else 1
 
         if args.command == "sandbox" and args.sandbox_command == "status":
             print(json.dumps(sandbox_status(), ensure_ascii=False, indent=2))

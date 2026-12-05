@@ -18,6 +18,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
+from software_factory.review_package import ReviewPackageSpec, verify_review_package
 from software_factory.sandbox import (
     SandboxProofError,
     attestation_signing_payload,
@@ -31,6 +32,7 @@ _MANIFEST_KEYS = {
     "schema_version",
     "provider_id",
     "adapter_digest",
+    "package_digest",
     "model_ids",
     "is_local",
     "terms_version",
@@ -61,6 +63,7 @@ def build_provider_adapter_manifest(
     *,
     provider_id: str,
     adapter_digest: str,
+    package_digest: str,
     model_ids: list[str],
     is_local: bool,
     terms_version: str | None,
@@ -75,6 +78,8 @@ def build_provider_adapter_manifest(
         raise ValueError("provider_id must be a safe identifier")
     if not isinstance(adapter_digest, str) or not _HEX.fullmatch(adapter_digest):
         raise ValueError("adapter_digest must be a lowercase SHA-256 digest")
+    if not isinstance(package_digest, str) or not _HEX.fullmatch(package_digest):
+        raise ValueError("package_digest must be the SHA-256 of the reviewed SHA256SUMS file")
     if (
         not isinstance(model_ids, list)
         or not model_ids
@@ -107,6 +112,7 @@ def build_provider_adapter_manifest(
         "schema_version": 1,
         "provider_id": provider_id,
         "adapter_digest": adapter_digest,
+        "package_digest": package_digest,
         "model_ids": list(model_ids),
         "is_local": is_local,
         "terms_version": terms_version,
@@ -174,14 +180,27 @@ class ProviderAdapterAttestationGate:
         trust_store_path: str | Path,
         independent_signers: dict[str, str],
         owner_signer_ids: set[str],
-        maximum_manifest_age_days: int = 365,
+        package: ReviewPackageSpec,
+        maximum_manifest_age_days: int = 30,
+        allow_owner_self_review: bool = False,
     ) -> None:
-        if not isinstance(independent_signers, dict) or not independent_signers:
+        # Owner override (explicit opt-in): the owner's own key may sign. This is NOT independent review and
+        # is reported as such via ``assurance``; the signature and package checks still apply in full.
+        if type(allow_owner_self_review) is not bool:
+            raise ValueError("allow_owner_self_review must be a boolean")
+        self.allow_owner_self_review = allow_owner_self_review
+        self.assurance = "owner-self-attested" if allow_owner_self_review else "independent-review"
+        if not isinstance(package, ReviewPackageSpec):
+            raise ValueError("a ReviewPackageSpec is required: the signed package must be re-verified on every call")
+        self.package = package
+        if not isinstance(independent_signers, dict) or (not independent_signers and not allow_owner_self_review):
             raise ValueError("at least one independently pinned reviewer is required")
         if not isinstance(owner_signer_ids, set) or not owner_signer_ids:
             raise ValueError("owner_signer_ids must explicitly identify owner keys")
         if set(independent_signers) & owner_signer_ids:
             raise ValueError("owner keys cannot also be independent reviewer keys")
+        if allow_owner_self_review and not isinstance(independent_signers, dict):
+            raise ValueError("independent_signers must be a dict")
         for signer_id, fingerprint in independent_signers.items():
             if not isinstance(signer_id, str) or not _SIGNER.fullmatch(signer_id):
                 raise ValueError("independent signer IDs must be safe identifiers")
@@ -195,6 +214,29 @@ class ProviderAdapterAttestationGate:
         self.owner_signer_ids = set(owner_signer_ids)
         self.maximum_manifest_age_days = maximum_manifest_age_days
 
+    @classmethod
+    def from_pinned_file(cls, pins_path: str | Path, **kwargs: Any) -> "ProviderAdapterAttestationGate":
+        """Build the gate from an out-of-band pinned-reviewer file; a missing/empty pin set is an error."""
+        signers, owners = load_pinned_reviewers(pins_path)
+        return cls(independent_signers=signers, owner_signer_ids=owners, **kwargs)
+
+    def _signer_is_independent(self, trust: Any, signer_id: str) -> bool:
+        """Pinned fingerprint must match, and the key must not also be any owner key."""
+        if self.allow_owner_self_review and signer_id in self.owner_signer_ids:
+            return trust.public_key_for(signer_id) is not None  # signature itself is verified by the trust store
+        expected = self.independent_signers.get(signer_id)
+        if signer_id in self.owner_signer_ids or expected is None:
+            return False
+        public_key = trust.public_key_for(signer_id)
+        if public_key is None or hashlib.sha256(public_key).hexdigest() != expected:
+            return False
+        # The reviewer key must be unique in the whole trust store: the same key under any other id
+        # (the owner's included, whatever the pins file says) is never an independent reviewer.
+        return all(
+            trust.public_key_for(other) != public_key
+            for other in trust.signer_ids() if other != signer_id
+        )
+
     def __call__(self, claim: dict[str, Any]) -> bool:
         """Return True only for an exact, fresh, independently signed adapter claim."""
         if not isinstance(claim, dict) or set(claim) != _CLAIM_KEYS:
@@ -203,18 +245,16 @@ class ProviderAdapterAttestationGate:
             manifest = self._load_manifest()
             self._validate_manifest(manifest, claim)
             trust = load_attestation_trust_store(self.trust_store_path)
-            signer_id = manifest["attestation"]["signer_id"]
-            expected_fingerprint = self.independent_signers.get(signer_id)
-            if signer_id in self.owner_signer_ids or expected_fingerprint is None:
+            if not self._signer_is_independent(trust, manifest["attestation"]["signer_id"]):
                 return False
-            public_key = trust.public_key_for(signer_id)
-            if public_key is None or hashlib.sha256(public_key).hexdigest() != expected_fingerprint:
-                return False
+            verify_review_package(
+                self.package, package_digest=manifest["package_digest"], adapter_digest=manifest["adapter_digest"]
+            )
             return trust(manifest) is True
         except (OSError, ValueError, TypeError, SandboxProofError, KeyError):
             return False
 
-    def _load_manifest(self) -> dict[str, Any]:
+    def _load_manifest(self, keys: set[str] = _MANIFEST_KEYS) -> dict[str, Any]:
         path = self.manifest_path.absolute()
         if path.is_symlink() or not path.exists():
             raise ProviderAdapterQualificationError("provider adapter manifest must be a regular file")
@@ -247,7 +287,7 @@ class ProviderAdapterAttestationGate:
             value = json.loads(raw, object_pairs_hook=_unique_pairs)
         except (UnicodeDecodeError, json.JSONDecodeError) as error:
             raise ProviderAdapterQualificationError("provider adapter manifest JSON is invalid") from error
-        if not isinstance(value, dict) or set(value) != _MANIFEST_KEYS:
+        if not isinstance(value, dict) or set(value) != keys:
             raise ProviderAdapterQualificationError("provider adapter manifest schema is invalid")
         return value
 
@@ -268,6 +308,8 @@ class ProviderAdapterAttestationGate:
             raise ProviderAdapterQualificationError("manifest does not match the exact adapter claim")
         if not isinstance(manifest["adapter_digest"], str) or not _HEX.fullmatch(manifest["adapter_digest"]):
             raise ProviderAdapterQualificationError("adapter_digest is invalid")
+        if not isinstance(manifest["package_digest"], str) or not _HEX.fullmatch(manifest["package_digest"]):
+            raise ProviderAdapterQualificationError("package_digest is invalid")
         if not isinstance(manifest["provider_id"], str) or not manifest["provider_id"].strip():
             raise ProviderAdapterQualificationError("provider_id is invalid")
         if type(manifest["is_local"]) is not bool or type(manifest["supports_source_code"]) is not bool:
@@ -357,3 +399,30 @@ def _unique_pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
             raise ProviderAdapterQualificationError(f"duplicate JSON key: {key}")
         result[key] = value
     return result
+
+
+def load_pinned_reviewers(path: str | Path) -> tuple[dict[str, str], set[str]]:
+    """Load out-of-band pinned reviewer fingerprints: {"schema_version":1,
+    "independent_signers":{id: sha256-of-public-key}, "owner_signer_ids":[id,...]}."""
+    target = Path(path).expanduser()
+    if target.is_symlink() or not target.is_file() or target.stat().st_size > 64 * 1024:
+        raise ProviderAdapterQualificationError("pinned reviewer file must be a regular file <=64 KiB")
+    info = target.stat()
+    if stat.S_IMODE(info.st_mode) & 0o022 or stat.S_IMODE(target.parent.stat().st_mode) & 0o022:
+        raise ProviderAdapterQualificationError("pinned reviewer file and parent must not be group/world writable")
+    if hasattr(os, "geteuid") and info.st_uid != os.geteuid():
+        raise ProviderAdapterQualificationError("pinned reviewer file must be owned by the current user")
+    try:
+        value = json.loads(target.read_text(encoding="utf-8"), object_pairs_hook=_unique_pairs)
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise ProviderAdapterQualificationError("pinned reviewer file is unreadable or invalid JSON") from error
+    if (
+        not isinstance(value, dict)
+        or set(value) != {"schema_version", "independent_signers", "owner_signer_ids"}
+        or value["schema_version"] != 1
+        or not isinstance(value["independent_signers"], dict)
+        or not isinstance(value["owner_signer_ids"], list)
+    ):
+        raise ProviderAdapterQualificationError("pinned reviewer file schema is invalid")
+    # Gate constructor re-validates identifiers, fingerprints, and owner/reviewer disjointness.
+    return dict(value["independent_signers"]), set(value["owner_signer_ids"])
