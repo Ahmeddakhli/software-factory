@@ -11,6 +11,7 @@ from software_factory.artifacts import ArtifactStore
 from software_factory.workspace import WorkspaceSnapshotBuilder
 from software_factory import dispatch_store
 from software_factory.cli import main
+from approval_support import approve_worker_execution
 
 
 
@@ -80,12 +81,7 @@ def build_dispatch(database, *, ready=True, scope_override=None, workspace=None)
         scope=scope,
         ttl_seconds=3600,
     )
-    service.decide_approval(
-        database,
-        approval_id=approval["approval_id"],
-        decision="Approved",
-        expected_version=0,
-    )
+    approve_worker_execution(database, approval["approval_id"])
 
     now = datetime.now(timezone.utc)
     contract = {
