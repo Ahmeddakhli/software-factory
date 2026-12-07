@@ -87,6 +87,41 @@ def create_dispatch_attempt(
                 raise ValueError("approval task digest does not match dispatch contract")
             if approval["status"] != "Approved":
                 raise ValueError(f"approval is not approved: {approval['status']}")
+
+            # A caller-asserted Approved status is not sufficient authority to enqueue
+            # executable work. Require the immutable, authenticated owner binding for
+            # this exact current decision version while the write transaction is held.
+            decision_binding = connection.execute(
+                """
+                SELECT decision_version, decision_status, issuer, subject_id,
+                       roles_json, signer_id, claims_digest
+                FROM approval_decision_principal_bindings
+                WHERE approval_id = ? AND decision_version = ?
+                """,
+                (approval_id, approval["version"]),
+            ).fetchone()
+            if decision_binding is None:
+                raise ValueError(
+                    "worker.execute approval lacks an authenticated owner decision binding"
+                )
+            try:
+                decision_roles = json.loads(decision_binding["roles_json"])
+            except (TypeError, ValueError):
+                decision_roles = None
+            if (
+                decision_binding["decision_status"] != "Approved"
+                or not isinstance(decision_roles, list)
+                or "owner" not in decision_roles
+                or not decision_binding["issuer"]
+                or not decision_binding["subject_id"]
+                or not decision_binding["signer_id"]
+                or len(decision_binding["claims_digest"]) != 64
+                or any(char not in "0123456789abcdef" for char in decision_binding["claims_digest"])
+            ):
+                raise ValueError(
+                    "worker.execute approval decision binding is not an authenticated owner approval"
+                )
+
             if datetime.fromisoformat(approval["expires_at"]) <= datetime.fromisoformat(now):
                 raise ValueError("approval has expired")
 
