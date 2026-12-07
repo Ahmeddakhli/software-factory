@@ -322,7 +322,7 @@ def test_runner_simulation_runs_the_whole_pipeline_with_a_labelled_scripted_mode
     from pathlib import Path
     spec = importlib.util.spec_from_file_location("fullflow_run", Path(__file__).resolve().parent.parent / "scripts/fullflow_run.py")
     runner = importlib.util.module_from_spec(spec); spec.loader.exec_module(runner)
-    out = runner.simulate(demo, gate=_OkGate(), workspace_parent=tmp_path)
+    out = runner.simulate(demo, gate=_OkGate(), workspace_parent=tmp_path, owner_approval=approve_worker_execution)
     assert out["SIMULATED_MODEL"] is True and out["gemini_called"] is False
     assert out["attempt_status"] == "Succeeded" and out["evidence"]["tests_passed"] and out["workspace_cleaned"]
     assert list(tmp_path.iterdir()) == []  # temp directory removed
