@@ -1,0 +1,47 @@
+# Security and execution hardening roadmap
+
+**Baseline:** `main` at `4f50e703a82a238c771370ff8c44d1a87e806588`  
+**Roadmap branch:** `feat/roadmap-hardening-2026-12`  
+**Status:** Assessment in progress; no implementation gate is declared closed by this document.
+
+This roadmap is intentionally evidence-based. A source file or passing unit test is not, by itself, proof that a security boundary is qualified. The Factory Constitution and `docs/WORKFLOW.md` remain authoritative: security-boundary changes, merge, release, production actions, paid services, and external data sharing require explicit owner approval.
+
+## Current verified observations
+
+- The repository's current README describes a tested foundation, not a complete autonomous end-to-end Factory.
+- `LocalSandboxRuntime` fails closed without a qualification gate and rechecks qualification before execution.
+- `RuntimeSupervisor` and the experimental full-flow path exist, but the exact lease/fencing identity passed across supervisor-to-runtime boundaries must be proven end-to-end with adversarial tests.
+- The dispatch store uses transactional claim/reclaim and a monotonically changing fencing value; this does not alone prove that a downstream runtime rejects stale lease holders at the point of execution.
+- Approval documentation explicitly distinguishes trusted host identity from the experimental caller-asserted local CLI path. Caller assertion is not strong authentication.
+- The experimental full-flow documentation is stale in at least one place: it says dispatch binding is not used, while the current source imports and calls workforce binding/verification functions. Reconcile docs against current code and tests before treating either statement as authoritative.
+- `docs/implementation/gemini-review/SHA256SUMS` exists, but its current contents must be regenerated and verified against the exact reviewed file set after all edits. Never modify signed evidence or invent signatures.
+- GitHub Actions previously showed the experimental worker smoke job failing on a runner that lacks the required user-systemd/DBus cgroup environment. That is an environment limitation and a not-qualified result, not a passing sandbox qualification.
+
+## Ordered work
+
+| ID | Workstream | Required evidence | Current status |
+|---|---|---|---|
+| R1 | Lease/fencing integrity | Runtime execution must be bound to the authoritative attempt, worker, dispatch, lease token, fencing generation, expiry, and contract digest; stale/reclaimed leases rejected in adversarial tests | Open |
+| R2 | TOCTOU and authorization protocol | Define the exact authorization linearization point; prevent stale authorization from reaching side-effecting execution; never hold SQLite write locks across provider HTTP | Open |
+| R3 | Approval principal trust | Ensure caller-asserted decisions cannot authorize a real Worker or remote call; require verifiable host identity/signature, exact scope/digest, expiry, replay protection | Open |
+| R4 | Package integrity | Include executable entrypoints in the reviewed package boundary or make scripts thin wrappers; verify artifact digests from a clean checkout | Open |
+| R5 | Local sandbox qualification | Keep local-5 evidence immutable; owner signs the exact fresh proof report; execute generated code only through the qualified runtime; prove the execution actually ran untrusted code inside the sandbox | Owner-gated / Open |
+| R6 | Usage, cost, and lease lifecycle | Test usage persistence, provider-reported token accounting, pricing version/digest, failure paths, lease expiry, cancellation, and idempotency | Open |
+| R7 | Secret handling and live-script tests | Fake transport only; scan for secret-shaped values without printing matches; test scripts in disposable databases and temporary directories | Open |
+| R8 | Documentation and checksums | Reconcile all operational docs to current source; regenerate and verify SHA256SUMS from the intended exact file list | Open |
+| R9 | CI and independent review | Unit CI green; host-specific sandbox qualification reported honestly; independent reviewer records findings separately from author | Open |
+| R10 | Final readiness report | Gate-by-gate evidence, limitations, and owner-only actions; no global COMPLETE claim while any required gate remains open | Open |
+
+## Execution policy
+
+1. Work only on the dedicated feature branch; do not write to `main`.
+2. Use fake provider transports and temporary test databases. No external provider requests or billable cloud resources.
+3. Do not inspect, print, copy, or commit API keys, private keys, environment files, or credential-bearing environment values.
+4. Do not modify local-5 signed evidence, sandbox isolation primitives, or qualification trust roots without a narrowly scoped design, adversarial tests, and the required owner/security review.
+5. Do not call an unsupported CI runner a qualified sandbox.
+6. Do not merge, deploy, or claim independent review without the required evidence and explicit approval.
+7. Every closed item must link to code, tests, CI run, and review evidence. Otherwise it remains open.
+
+## Immediate next action
+
+Perform a full source-and-test trace of R1 and R2, then implement the smallest fail-closed change on this branch. If the correct authorization protocol cannot be proven with the available local environment, document the gap and keep live execution disabled.
