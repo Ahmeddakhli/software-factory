@@ -21,3 +21,11 @@ Enabled only with the constructor flag AND `SF_EXPERIMENTAL_FULL_FLOW=1`. One mo
 - Token caps for the live run: `max_input_tokens` = 1,000,000, `max_output_tokens` = 65,536. The caps stay mandatory and enforced (sent as `maxOutputTokens`, response discarded on overrun, bound into the approval scope); they are merely set very high. The model's real limits may be lower and the API may reject or truncate.
 - Pricing: owner-declared free tier (`tier: free_declared`, zero rates, signed declaration pinned by SHA). Unverified: that the key's project is not billed, free-tier data-use terms, rate limits.
 - One model call per run. Not yet authorized: any live call (needs the separate exact-run approval).
+
+## Implementation audit correction (2026-12-07)
+
+The source now calls `bind_dispatch_attempt` when enqueueing the attempt, and the runtime declares `requires_dispatch_binding = True`; the supervisor installs `verify_dispatch_binding` and the runtime rechecks that binding before and after the model call. The older statement above that the binding is not used is therefore stale and should not be relied on.
+
+This does **not** close the lease/fencing gap. The supervisor validates the lease before calling `runtime.execute`, but the runtime method receives only the dispatch contract, not the claimed lease token and fencing generation. Its intrinsic binding check confirms the attempt is `Running` but does not prove that the caller still owns the current lease. A lease can expire or be reclaimed after the supervisor's check and before/during runtime work. The post-model binding recheck can discard a response after the request has already been sent; it cannot undo that external request.
+
+Until the runtime receives and validates an immutable lease-bound execution context at the relevant boundaries, treat this profile as experimental and do not enable live execution. No change to the sandbox qualification evidence or live-provider authorization is implied by this documentation correction.
