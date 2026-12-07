@@ -306,7 +306,21 @@ class RuntimeSupervisor:
                 }
 
         try:
-            result = self.runtime.execute(attempt["contract"], fixture_id=fixture_id)
+            if getattr(self.runtime, "requires_dispatch_binding", False):
+                result = self.runtime.execute(
+                    attempt["contract"],
+                    fixture_id=fixture_id,
+                    execution_context={
+                        "attempt_id": attempt_id,
+                        "dispatch_id": attempt["dispatch_id"],
+                        "worker_id": worker_id,
+                        "contract_digest": attempt["contract_digest"],
+                        "lease_token": lease["lease_token"],
+                        "fencing_token": lease["fencing_token"],
+                    },
+                )
+            else:
+                result = self.runtime.execute(attempt["contract"], fixture_id=fixture_id)
             if not isinstance(result, ExecutionResult):
                 raise TypeError("runtime adapters must return ExecutionResult")
         except Exception as error:
