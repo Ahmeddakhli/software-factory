@@ -4,6 +4,8 @@ import uuid
 import pytest
 
 from software_factory import dispatch_store, lease_validation, service
+from approval_support import approve_worker_execution
+
 from software_factory.runtime import (
     ExecutionResult,
     FixtureRuntime,
@@ -55,12 +57,7 @@ def make_attempt(database):
         subject_digest=task_digest,
         scope=scope,
     )
-    service.decide_approval(
-        database,
-        approval_id=approval["approval_id"],
-        decision="Approved",
-        expected_version=0,
-    )
+    approve_worker_execution(database, approval["approval_id"])
     now = datetime.now(timezone.utc)
     contract = {
         "schema_version": 1,
