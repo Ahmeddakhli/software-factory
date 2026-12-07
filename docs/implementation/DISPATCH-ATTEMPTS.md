@@ -8,6 +8,7 @@ Schema v4 adds a persistent dispatch-attempt ledger. It builds on the validated 
 - Validates the dispatch contract and rejects expired contracts.
 - Requires the WorkItem to be in `Ready` at the exact version captured by the contract.
 - Verifies each referenced approval belongs to that WorkItem, is for `worker.execute`, is approved and unexpired, and matches the task digest plus project, WorkItem, dispatch, attempt, and policy scope.
+- Requires an authenticated owner decision binding for the approval's exact current version, with high assurance and a matching one-time assertion-consumption record whose operation ID and audience bind that approval/version. Caller-asserted approvals cannot authorize dispatch.
 - Consumes those approvals and inserts the dispatch attempt in one SQLite transaction.
 - Uses `dispatch_id` as the idempotency key. Repeating the same contract returns the existing attempt; reusing the ID with a changed contract digest is rejected.
 
@@ -34,6 +35,6 @@ Claim/renew/finish are service APIs, not CLI commands, so bearer lease tokens ar
 
 ## Enforcement boundaries
 
-This store does not start a process or execute the contract. It does not make Codespaces a sandbox, enforce OS-level filesystem/network restrictions, recompute task/policy digests from authoritative source, or authenticate the human who approved/cancelled an operation. It is an orchestration ledger only.
+This store does not start a process or execute the contract. It does not make Codespaces a sandbox, enforce OS-level filesystem/network restrictions, recompute task/policy digests from authoritative source, or protect the SQLite database from direct host-level writes. It is an orchestration ledger and dispatch-authorization gate, not a complete host security boundary.
 
 Before a real Worker is enabled, the runtime must enforce the contract in a qualified sandbox, and every filesystem/process/network/model operation must pass through the Tool Gateway. Cancellation/fencing must be wired to process termination and cleanup. The current Codespaces namespace preflight remains unqualified.
