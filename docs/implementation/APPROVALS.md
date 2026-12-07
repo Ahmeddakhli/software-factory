@@ -63,20 +63,31 @@ sf approval list --work-item <work-item-uuid>
 
 ## Security boundary and limitations
 
-This is an experimental persistence and authorization mechanism, not a complete production identity system:
-- The local caller-asserted CLI decision path is disabled by default and requires the explicit `--allow-caller-asserted-local` experimental flag. It still does not authenticate the human who ran the command.
+This is an experimental persistence and matching mechanism, **not yet a complete authorization system**:
+- The local caller-asserted CLI decision path is disabled by default and requires the explicit `--allow-caller-asserted-local` experimental flag. It still does not authenticate the human who ran the command; the local CLI/database trust model is provisional.
 - It does not compute the digest from a Git tree, patch, or artifact. The caller must supply a digest from the exact immutable input, and a future Tool Gateway must independently recompute and compare it.
 - It does not itself grant a Worker filesystem, process, model, GitHub, or deployment capability.
 - It does not protect the SQLite file from a host administrator or a process with direct write access.
 - Never place credentials, tokens, passwords, or secret values in approval scope.
+- The approval ledger must be integrated with the Tool Gateway and capability-token broker before it is treated as an enforcement boundary.
+
+No Worker execution, remote model invocation, Git push/merge, or deployment is enabled by this feature.
+
+
+## Interactive operator confirmation
+
+The CLI requires an interactive terminal before `approve`, `deny`, or `revoke` can change an approval. The operator must type the complete approval ID shown in the prompt. This blocks accidental or non-interactive automation from making caller-asserted decisions through the CLI.
+
+This is an explicit human-confirmation safeguard, **not strong user authentication**. Generic local approval decisions remain caller-asserted until a production host identity provider is configured. Do not treat this prompt as proof of a separately authenticated reviewer. Trusted SDD review still requires the independent, session-bound host identity path.
+
 
 ## Trusted owner identity for operation approvals
 
-Generic operation approvals can be decided through `TrustedHostIdentity.decide_operation_approval`. The host must provide a signed, session-bound assertion with the `owner` role and an audience bound to the exact approval ID, decision, and next version:
+Generic operation approvals can now be decided through `TrustedHostIdentity.decide_operation_approval`. The host must provide a signed, session-bound assertion with the `owner` role and an audience bound to the exact approval ID, decision, and next version:
 
 `software-factory:approval:<approval-id>:<Approved|Denied|Revoked>:<next-version>`
 
-The Factory verifies the assertion, consumes its assertion ID in the persistent replay ledger, and records an append-only `approval_decision_principal_bindings` row in the same transaction as the approval state/event update. The existing CLI path remains explicitly caller-asserted; it must not be treated as production human authentication. SDD artifact approvals continue to use the distinct reviewer path and author/reviewer separation.
+The Factory verifies the assertion, consumes its assertion ID in the persistent replay ledger, and records an append-only `approval_decision_principal_bindings` row in the same transaction as the approval state/event update. A missing host identity provider does not silently fall back to trusted identity: the existing CLI path remains explicitly caller-asserted and should be treated as a local experimental workflow, not as a production human-authentication boundary. SDD artifact approvals continue to use the distinct reviewer path and author/reviewer separation.
 
 ## Worker-dispatch enforcement (2026-12-07)
 

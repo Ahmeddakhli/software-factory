@@ -35,6 +35,6 @@ Claim/renew/finish are service APIs, not CLI commands, so bearer lease tokens ar
 
 ## Enforcement boundaries
 
-This store does not start a process or execute the contract. It does not make Codespaces a sandbox, enforce OS-level filesystem/network restrictions, recompute task/policy digests from authoritative source, or protect the SQLite database from direct host-level writes. It is an orchestration ledger and dispatch-authorization gate, not a complete host security boundary.
+This store does not start a process or execute the contract. It does not make Codespaces a sandbox, enforce OS-level filesystem/network restrictions, recompute task/policy digests from authoritative source, or authenticate the human who approved/cancelled an operation. It is an orchestration ledger only.
 
 Before a real Worker is enabled, the runtime must enforce the contract in a qualified sandbox, and every filesystem/process/network/model operation must pass through the Tool Gateway. Cancellation/fencing must be wired to process termination and cleanup. The current Codespaces namespace preflight remains unqualified.
