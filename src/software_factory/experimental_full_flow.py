@@ -22,6 +22,7 @@ from typing import Any, Callable
 
 from software_factory import dispatch_store, service
 from software_factory.context import build_context
+from software_factory.lease_validation import assert_active_dispatch_lease
 from software_factory.model_invocation import invoke_resource_aware_model
 from software_factory.runtime import ExecutionResult, LocalSandboxRuntime, RuntimeNotQualified
 from software_factory.secret_redaction import redact as _redact
@@ -346,19 +347,49 @@ class FullFlowRuntime:
             target.write_text(source, encoding="utf-8")
             target.chmod(0o600)
 
-    def _check_binding(self, contract: dict[str, Any]) -> None:
-        """Intrinsic gate: there is no authorization object to forge. The runtime re-reads the store itself."""
+    def _check_binding(self, contract: dict[str, Any], execution_context: dict[str, Any] | None) -> None:
+        """Revalidate the authoritative lease and Workforce binding at each execution boundary."""
+        if not isinstance(execution_context, dict):
+            raise FullFlowError("lease-bound execution context is required")
+        required = ("attempt_id", "dispatch_id", "worker_id", "contract_digest", "lease_token", "fencing_token")
+        if any(key not in execution_context for key in required):
+            raise FullFlowError("lease-bound execution context is incomplete")
         attempt_id = contract.get("attempt_id")
+        if (
+            execution_context.get("attempt_id") != attempt_id
+            or execution_context.get("dispatch_id") != contract.get("dispatch_id")
+            or execution_context.get("contract_digest") != contract.get("contract_digest")
+            or not isinstance(execution_context.get("worker_id"), str)
+            or not isinstance(execution_context.get("lease_token"), str)
+            or type(execution_context.get("fencing_token")) is not int
+        ):
+            raise FullFlowError("lease-bound execution context does not match the dispatch contract")
         stored = dispatch_store.get_dispatch_attempt(self.database_path, attempt_id=attempt_id)["contract"]
         if stored != contract:
             raise FullFlowError("contract differs from the persisted attempt")
-        verify_dispatch_binding(self.database_path, attempt_id=attempt_id, require_running=True)
+        try:
+            assert_active_dispatch_lease(
+                self.database_path,
+                attempt_id=attempt_id,
+                worker_id=execution_context["worker_id"],
+                lease_token=execution_context["lease_token"],
+                fencing_token=execution_context["fencing_token"],
+            )
+            verify_dispatch_binding(self.database_path, attempt_id=attempt_id, require_running=True)
+        except Exception as error:
+            raise FullFlowError("lease or Workforce binding is no longer valid") from None
 
-    def execute(self, contract: dict[str, Any], *, fixture_id: str | None = None) -> ExecutionResult:
+    def execute(
+        self,
+        contract: dict[str, Any],
+        *,
+        fixture_id: str | None = None,
+        execution_context: dict[str, Any] | None = None,
+    ) -> ExecutionResult:
         if fixture_id is not None:
             raise ValueError("fixture ids are not accepted")
         self.assert_qualified()
-        self._check_binding(contract)  # before the call is counted and before anything can reach the model
+        self._check_binding(contract, execution_context)  # authoritative lease + binding before model invocation
         if self.model_calls >= MAX_MODEL_CALLS:
             raise FullFlowError("model-call budget exhausted: no retries and no second call")
         self.model_calls += 1  # counted before the call, so a failed call is never retried
@@ -369,10 +400,11 @@ class FullFlowRuntime:
         self.reports.append(report)
         try:
             reply = self.generate(contract)
-            self._check_binding(contract)  # state changed during the call -> discard the reply, run nothing
+            self._check_binding(contract, execution_context)  # stale lease/binding -> discard reply, run nothing
             files = parse_generated_files(reply, self.task)
             report["generated_sha256"] = {name: hashlib.sha256(src.encode()).hexdigest() for name, src in files.items()}
             self._pending.files = files
+            self._check_binding(contract, execution_context)  # revalidate immediately before generated code runs
             result = self.sandbox.execute(contract)
         finally:
             self._pending.files = None
