@@ -342,6 +342,9 @@ def test_full_flow_runtime_rejects_direct_execution_without_lease_context(tmp_pa
     db, prepared, contract, runtime, coord, _ = make_world(
         tmp_path, generate=lambda value: calls.append(value) or reply(GOOD)
     )
+    dispatch_store.claim_dispatch_attempt(
+        db, attempt_id=contract["attempt_id"], worker_id=ff.WORKER_ID, lease_seconds=60
+    )
     with pytest.raises(ff.FullFlowError, match="lease-bound execution context is required"):
         runtime.execute(contract)
     assert runtime.model_calls == 0
