@@ -7,6 +7,7 @@ from threading import Barrier
 import pytest
 
 from software_factory import dispatch_store, service
+from approval_support import approve_worker_execution
 from software_factory.cli import main
 from software_factory.coordinator import Coordinator, coordinator_status
 from software_factory.runtime import (
@@ -58,12 +59,7 @@ def create_attempt(database, *, worker_id="implementer-01"):
             "policy_digest": policy_digest,
         },
     )
-    service.decide_approval(
-        database,
-        approval_id=approval["approval_id"],
-        decision="Approved",
-        expected_version=0,
-    )
+    approve_worker_execution(database, approval["approval_id"])
     now = datetime.now(timezone.utc)
     contract = {
         "schema_version": 1,
