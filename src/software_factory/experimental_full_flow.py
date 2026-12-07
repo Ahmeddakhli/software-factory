@@ -350,22 +350,14 @@ class FullFlowRuntime:
     def _check_binding(self, contract: dict[str, Any], execution_context: dict[str, Any] | None) -> None:
         """Revalidate the authoritative lease and Workforce binding at each execution boundary."""
         attempt_id = contract.get("attempt_id")
-        if (
-            execution_context.get("attempt_id") != attempt_id
-            or execution_context.get("dispatch_id") != contract.get("dispatch_id")
-            or execution_context.get("contract_digest") != contract.get("contract_digest")
-            or execution_context.get("worker_id") != contract.get("worker_id")
-            or not isinstance(execution_context.get("worker_id"), str)
-            or not isinstance(execution_context.get("lease_token"), str)
-            or type(execution_context.get("fencing_token")) is not int
-        ):
-            raise FullFlowError("lease-bound execution context does not match the dispatch contract")
         stored = dispatch_store.get_dispatch_attempt(self.database_path, attempt_id=attempt_id)["contract"]
         if stored != contract:
             raise FullFlowError("contract differs from the persisted attempt")
+
         # Preserve the domain-specific binding failure for callers and tests; a missing or
         # stale Workforce binding must be rejected before lease-context parsing.
         verify_dispatch_binding(self.database_path, attempt_id=attempt_id, require_running=True)
+
         if not isinstance(execution_context, dict):
             raise FullFlowError("lease-bound execution context is required")
         required = ("attempt_id", "dispatch_id", "worker_id", "contract_digest", "lease_token", "fencing_token")
