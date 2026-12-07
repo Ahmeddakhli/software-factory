@@ -294,14 +294,21 @@ class RuntimeSupervisor:
             try:
                 self.binding_verifier(self.database_path, attempt_id=attempt_id)
             except Exception as error:
-                finished = dispatch_store.finish_dispatch_attempt(
-                    self.database_path, attempt_id=attempt_id, worker_id=worker_id,
-                    lease_token=lease["lease_token"], fencing_token=lease["fencing_token"],
-                    outcome="Failed", failure_reason="dispatch binding rejected",
-                )
+                try:
+                    finished = dispatch_store.finish_dispatch_attempt(
+                        self.database_path, attempt_id=attempt_id, worker_id=worker_id,
+                        lease_token=lease["lease_token"], fencing_token=lease["fencing_token"],
+                        outcome="Failed", failure_reason="dispatch binding rejected",
+                    )
+                    status = finished["status"]
+                    lease_lost = False
+                except ValueError:
+                    current = dispatch_store.get_dispatch_attempt(self.database_path, attempt_id=attempt_id)
+                    status = current["status"]
+                    lease_lost = True
                 return {
-                    "attempt_id": attempt_id, "runtime": self.runtime.runtime_name, "status": finished["status"],
-                    "execution_performed": False, "binding_rejected": True,
+                    "attempt_id": attempt_id, "runtime": self.runtime.runtime_name, "status": status,
+                    "execution_performed": False, "binding_rejected": True, "lease_lost": lease_lost,
                     "error_type": type(error).__name__, "error": str(error)[:200],
                 }
 
@@ -324,20 +331,29 @@ class RuntimeSupervisor:
             if not isinstance(result, ExecutionResult):
                 raise TypeError("runtime adapters must return ExecutionResult")
         except Exception as error:
-            finished = dispatch_store.finish_dispatch_attempt(
-                self.database_path,
-                attempt_id=attempt_id,
-                worker_id=worker_id,
-                lease_token=lease["lease_token"],
-                fencing_token=lease["fencing_token"],
-                outcome="Failed",
-                failure_reason=f"runtime raised {type(error).__name__}",
-            )
+            try:
+                finished = dispatch_store.finish_dispatch_attempt(
+                    self.database_path,
+                    attempt_id=attempt_id,
+                    worker_id=worker_id,
+                    lease_token=lease["lease_token"],
+                    fencing_token=lease["fencing_token"],
+                    outcome="Failed",
+                    failure_reason=f"runtime raised {type(error).__name__}",
+                )
+                status = finished["status"]
+                lease_lost = False
+            except ValueError:
+                current = dispatch_store.get_dispatch_attempt(self.database_path, attempt_id=attempt_id)
+                status = current["status"]
+                lease_lost = True
             return {
                 "attempt_id": attempt_id,
                 "runtime": self.runtime.runtime_name,
-                "status": finished["status"],
+                "status": status,
                 "error_type": type(error).__name__,
+                "execution_performed": False,
+                "lease_lost": lease_lost,
             }
 
         outcome = "Succeeded" if result.exit_code == 0 else "Failed"
