@@ -1,6 +1,6 @@
 # ADR-0022: Lease-bound execution authorization and external-call TOCTOU
 
-- **Status:** Proposed; no runtime implementation is claimed
+- **Status:** Accepted; implementation pending, no runtime implementation is claimed
 - **Date:** 2026-12-07
 - **Context:** `RuntimeSupervisor` verifies the current lease before calling a runtime, but its current `execute(contract, ...)` call omits the lease token and fencing generation. The experimental runtime re-reads the attempt and Workforce binding before and after the provider call. This leaves a stale-lease window, and a post-call rejection cannot undo a request already sent to an external provider.
 
