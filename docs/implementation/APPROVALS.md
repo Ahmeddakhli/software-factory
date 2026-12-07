@@ -88,3 +88,9 @@ Generic operation approvals can now be decided through `TrustedHostIdentity.deci
 `software-factory:approval:<approval-id>:<Approved|Denied|Revoked>:<next-version>`
 
 The Factory verifies the assertion, consumes its assertion ID in the persistent replay ledger, and records an append-only `approval_decision_principal_bindings` row in the same transaction as the approval state/event update. A missing host identity provider does not silently fall back to trusted identity: the existing CLI path remains explicitly caller-asserted and should be treated as a local experimental workflow, not as a production human-authentication boundary. SDD artifact approvals continue to use the distinct reviewer path and author/reviewer separation.
+
+## Worker-dispatch enforcement status (2026-12-07)
+
+The trusted owner-identity path above is implemented as a decision-recording capability, but it must not yet be mistaken for mandatory Worker authorization. The current dispatch-creation implementation verifies approval status, action, digest, expiry, and scope; it does not yet require a corresponding `approval_decision_principal_bindings` record for the current Approved decision version. Consequently, a caller-asserted local approval can still satisfy the current dispatch approval lookup in an isolated workflow.
+
+**Readiness: NOT READY for treating the approval ledger as a trusted Worker authorization boundary.** Before enabling Worker dispatch, enforce a same-transaction check for an externally attested owner decision bound to the exact approval ID, current decision version, Approved status, and trusted principal claims. Reject absent, stale, replayed, wrong-role, and mismatched bindings. Add adversarial tests that prove caller-asserted approvals cannot create or authorize a Worker dispatch. Keep local caller-asserted approvals available only for non-authorizing experiments.
