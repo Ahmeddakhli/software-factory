@@ -10,6 +10,7 @@ import pytest
 from pricing_support import limits_scope, make_policy
 from test_local_sandbox_runtime import _OkGate, _gate, _signed_report, usable
 from software_factory import dispatch_store, experimental_full_flow as ff, service
+from approval_support import approve_worker_execution
 from software_factory.coordinator import Coordinator
 from software_factory.gemini_text_adapter import GeminiTextModelAdapter
 from software_factory.inference import HostResources, ModelCandidate, TaskRequirements
@@ -52,7 +53,7 @@ def make_world(tmp_path, *, generate=None, enabled=True, approve_worker=True):
     prepared = ff.prepare_full_flow(db)
     worker_approval = ff.request_worker_approval(db, prepared)
     if approve_worker:
-        service.decide_approval(db, approval_id=worker_approval["approval_id"], decision="Approved", expected_version=0)
+        approve_worker_execution(db, worker_approval["approval_id"])
     contract = ff.build_dispatch_contract(db, prepared, approval_id=worker_approval["approval_id"])
     if approve_worker:
         ff.enqueue_attempt(db, contract, plan_id=prepared["plan_id"], delegation_id=prepared["delegation_id"])
