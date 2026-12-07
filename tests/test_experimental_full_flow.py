@@ -374,3 +374,20 @@ def test_full_flow_runtime_rejects_forged_or_stale_lease_context(tmp_path, tampe
         runtime.execute(contract, execution_context=context)
     assert runtime.model_calls == 0
     assert calls == []
+
+def test_supervisor_reports_lease_loss_without_masking_runtime_failure(tmp_path, monkeypatch):
+    def fail_generation(_contract):
+        raise RuntimeError("synthetic runtime failure")
+
+    db, prepared, contract, runtime, coord, _ = make_world(tmp_path, generate=fail_generation)
+
+    def stale_finish(*args, **kwargs):
+        raise ValueError("stale fencing token")
+
+    monkeypatch.setattr(dispatch_store, "finish_dispatch_attempt", stale_finish)
+    result = coord.run_next(worker_id=ff.WORKER_ID)
+
+    assert result["lease_lost"] is True
+    assert result["execution_performed"] is False
+    assert result["status"] == "Running"
+    assert result["error_type"] == "RuntimeError"
