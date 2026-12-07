@@ -9,6 +9,7 @@ import pytest
 from test_experimental_full_flow import GOOD, opt_in, reply  # noqa: F401  (opt_in is an autouse fixture)
 from test_local_sandbox_runtime import _OkGate, usable
 from software_factory import dispatch_store, experimental_full_flow as ff, service
+from approval_support import approve_worker_execution
 from software_factory.coordinator import Coordinator
 from software_factory.runtime import LocalSandboxRuntime, RuntimeSupervisor
 from software_factory.workforce_lifecycle import WorkforceLifecycleError, verify_dispatch_binding
@@ -17,7 +18,7 @@ from software_factory.workforce_lifecycle import WorkforceLifecycleError, verify
 def add_world(db, *, bind=True):
     prepared = ff.prepare_full_flow(db)
     approval = ff.request_worker_approval(db, prepared)
-    service.decide_approval(db, approval_id=approval["approval_id"], decision="Approved", expected_version=0)
+    approve_worker_execution(db, approval["approval_id"])
     contract = ff.build_dispatch_contract(db, prepared, approval_id=approval["approval_id"])
     if bind:
         ff.enqueue_attempt(db, contract, plan_id=prepared["plan_id"], delegation_id=prepared["delegation_id"])
@@ -161,7 +162,7 @@ def test_enqueue_cancels_the_attempt_if_binding_fails(tmp_path):
     prepared = ff.prepare_full_flow(db)
     other = ff.prepare_full_flow(db)
     approval = ff.request_worker_approval(db, prepared)
-    service.decide_approval(db, approval_id=approval["approval_id"], decision="Approved", expected_version=0)
+    approve_worker_execution(db, approval["approval_id"])
     contract = ff.build_dispatch_contract(db, prepared, approval_id=approval["approval_id"])
     with pytest.raises(WorkforceLifecycleError):
         ff.enqueue_attempt(db, contract, plan_id=other["plan_id"], delegation_id=other["delegation_id"])
