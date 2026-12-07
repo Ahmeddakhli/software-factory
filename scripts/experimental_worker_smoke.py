@@ -61,12 +61,19 @@ def main() -> int:
         scope=scope,
         ttl_seconds=900,
     )
-    service.decide_approval(
-        database,
-        approval_id=approval["approval_id"],
-        decision="Approved",
-        expected_version=0,
-    )
+    # CI has no host-authenticated owner identity provider. Never let the smoke
+    # script approve its own worker.execute request or create an executable attempt.
+    print(json.dumps({
+        "status": "Blocked",
+        "approval_id": approval["approval_id"],
+        "reason": (
+            "host-authenticated owner approval is required; caller-asserted CI "
+            "self-approval cannot authorize Worker execution"
+        ),
+        "dispatch_created": False,
+        "worker_executed": False,
+    }, ensure_ascii=False, indent=2))
+    return 2
     now = datetime.now(timezone.utc)
     contract = {
         "schema_version": 1,
