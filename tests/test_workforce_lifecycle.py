@@ -16,6 +16,7 @@ from software_factory.workforce_lifecycle import (
 )
 from software_factory.workforce_persistence import persist_workforce_plan
 from software_factory.verification import TrustedVerificationAdapter
+from approval_support import approve_worker_execution
 
 
 def setup_workforce_attempt(tmp_path, *, task_index=0, task_digest_override=None):
@@ -88,10 +89,7 @@ def setup_workforce_attempt(tmp_path, *, task_index=0, task_digest_override=None
             "policy_digest": policy_digest,
         },
     )
-    service.decide_approval(
-        database, approval_id=approval["approval_id"],
-        decision="Approved", expected_version=0,
-    )
+    approve_worker_execution(database, approval["approval_id"])
     now = datetime.now(timezone.utc)
     role_map = {
         "product_analyst": "planner", "architect": "planner",
