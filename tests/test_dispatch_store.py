@@ -139,6 +139,35 @@ def test_dispatch_rejects_caller_asserted_approval_without_owner_identity(tmp_pa
     assert record["status"] == "Approved"
 
 
+def test_dispatch_rejects_unbacked_forged_owner_binding(tmp_path):
+    database = tmp_path / "factory.sqlite3"
+    item, approval, contract = build_dispatch(database, owner_approved=False)
+
+    # The schema permits only an owner-shaped binding for the exact decision;
+    # dispatch must additionally require its matching one-time assertion consumption.
+    from software_factory.db import session
+
+    with session(database) as connection:
+        connection.execute(
+            """
+            INSERT INTO approval_decision_principal_bindings(
+                approval_id, decision_version, decision_status, issuer, subject_id,
+                roles_json, authn_context, assurance_level, signer_id, claims_digest, created_at
+            ) VALUES (?, 1, 'Approved', ?, ?, ?, ?, 'high', ?, ?, ?)
+            """,
+            (
+                approval["approval_id"], "https://id.example", "forged-owner",
+                json.dumps(["owner"]), "mfa", "idp", "c" * 64,
+                datetime.now(timezone.utc).isoformat(),
+            ),
+        )
+
+    with pytest.raises(ValueError, match="lacks an authenticated owner decision binding"):
+        dispatch_store.create_dispatch_attempt(database, contract)
+
+    assert dispatch_store.list_dispatch_attempts(database, work_item_id=item["work_item_id"]) == []
+
+
 def test_create_attempt_consumes_exact_approval_and_persists_contract(tmp_path):
     database = tmp_path / "factory.sqlite3"
     item, approval, contract = build_dispatch(database)
