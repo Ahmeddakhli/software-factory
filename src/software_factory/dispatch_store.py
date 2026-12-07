@@ -94,7 +94,7 @@ def create_dispatch_attempt(
             decision_binding = connection.execute(
                 """
                 SELECT decision_version, decision_status, issuer, subject_id,
-                       roles_json, signer_id, claims_digest
+                       roles_json, authn_context, assurance_level, signer_id, claims_digest
                 FROM approval_decision_principal_bindings
                 WHERE approval_id = ? AND decision_version = ?
                 """,
@@ -114,6 +114,8 @@ def create_dispatch_attempt(
                 or "owner" not in decision_roles
                 or not decision_binding["issuer"]
                 or not decision_binding["subject_id"]
+                or not decision_binding["authn_context"]
+                or decision_binding["assurance_level"] != "high"
                 or not decision_binding["signer_id"]
                 or len(decision_binding["claims_digest"]) != 64
                 or any(char not in "0123456789abcdef" for char in decision_binding["claims_digest"])
