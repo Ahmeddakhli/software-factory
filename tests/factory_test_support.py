@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from software_factory import dispatch_store, service
+from approval_support import approve_worker_execution
 
 
 def create_approved_dispatch_attempt(
@@ -47,12 +48,7 @@ def create_approved_dispatch_attempt(
         subject_digest=task_digest,
         scope=approval_scope,
     )
-    service.decide_approval(
-        database,
-        approval_id=approval["approval_id"],
-        decision="Approved",
-        expected_version=0,
-    )
+    approve_worker_execution(database, approval["approval_id"])
     now = datetime.now(timezone.utc)
     contract = {
         "schema_version": 1,
