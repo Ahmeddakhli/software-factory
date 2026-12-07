@@ -11,7 +11,6 @@ import argparse, json, os, shutil, sys, tempfile
 from pathlib import Path
 
 from software_factory import experimental_full_flow as ff
-from software_factory import service
 from software_factory.secret_redaction import install_script_guards
 from software_factory.coordinator import Coordinator
 from software_factory.local_sandbox import LocalSandboxQualificationGate
@@ -86,7 +85,7 @@ def check():
     return 0
 
 
-def simulate(demo="slugify", gate=None, workspace_parent=None):
+def simulate(demo="slugify", gate=None, workspace_parent=None, owner_approval=None):
     task, files = DEMOS[demo]
     os.environ[ff.ENV_OPT_IN] = "1"
     temp = Path(tempfile.mkdtemp(prefix="sf-fullflow-sim-", dir=workspace_parent))
@@ -94,8 +93,12 @@ def simulate(demo="slugify", gate=None, workspace_parent=None):
         db = temp / "factory.sqlite3"
         prepared = ff.prepare_full_flow(db, task)
         approval = ff.request_worker_approval(db, prepared)
-        # SIMULATION ONLY: the script plays the owner. A real run needs the owner's own approval.
-        service.decide_approval(db, approval_id=approval["approval_id"], decision="Approved", expected_version=0)
+        if owner_approval is None:
+            raise RuntimeNotQualified(
+                "simulation requires a host-authenticated owner approval callback; "
+                "caller-asserted self-approval is not an execution authorization"
+            )
+        owner_approval(db, approval["approval_id"])
         contract = ff.build_dispatch_contract(db, prepared, approval_id=approval["approval_id"])
         ff.enqueue_attempt(db, contract, plan_id=prepared["plan_id"], delegation_id=prepared["delegation_id"])
         sandbox = LocalSandboxRuntime(qualification_gate=gate or LocalSandboxQualificationGate(REPORT, TRUST),
