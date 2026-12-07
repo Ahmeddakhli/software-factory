@@ -93,12 +93,27 @@ def create_dispatch_attempt(
             # this exact current decision version while the write transaction is held.
             decision_binding = connection.execute(
                 """
-                SELECT decision_version, decision_status, issuer, subject_id,
-                       roles_json, authn_context, assurance_level, signer_id, claims_digest
-                FROM approval_decision_principal_bindings
-                WHERE approval_id = ? AND decision_version = ?
+                SELECT b.decision_version, b.decision_status, b.issuer, b.subject_id,
+                       b.roles_json, b.authn_context, b.assurance_level, b.signer_id,
+                       b.claims_digest, c.assertion_id, c.audience,
+                       c.session_binding_digest, c.operation_kind, c.operation_id
+                FROM approval_decision_principal_bindings b
+                JOIN principal_assertion_consumptions c
+                  ON c.issuer = b.issuer
+                 AND c.subject_id = b.subject_id
+                 AND c.claims_digest = b.claims_digest
+                WHERE b.approval_id = ?
+                  AND b.decision_version = ?
+                  AND c.operation_kind = 'approval.operation.decide'
+                  AND c.operation_id = ?
+                  AND c.audience = ?
                 """,
-                (approval_id, approval["version"]),
+                (
+                    approval_id,
+                    approval["version"],
+                    f"{approval_id}:{approval['version']}",
+                    f"software-factory:approval:{approval_id}:Approved:{approval['version']}",
+                ),
             ).fetchone()
             if decision_binding is None:
                 raise ValueError(
@@ -117,6 +132,9 @@ def create_dispatch_attempt(
                 or not decision_binding["authn_context"]
                 or decision_binding["assurance_level"] != "high"
                 or not decision_binding["signer_id"]
+                or not decision_binding["assertion_id"]
+                or len(decision_binding["session_binding_digest"]) != 64
+                or any(char not in "0123456789abcdef" for char in decision_binding["session_binding_digest"])
                 or len(decision_binding["claims_digest"]) != 64
                 or any(char not in "0123456789abcdef" for char in decision_binding["claims_digest"])
             ):
