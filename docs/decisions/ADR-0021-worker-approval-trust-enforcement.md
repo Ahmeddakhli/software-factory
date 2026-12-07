@@ -14,7 +14,7 @@ Before a `worker.execute` approval can be consumed by dispatch creation, the sto
 1. Require the decision-principal binding for the exact current approval version and `Approved` status.
 2. Require the `owner` role and high authentication assurance; do not accept a client-supplied identity label or event payload as proof.
 3. Join the binding to the append-only `principal_assertion_consumptions` replay ledger. Require the exact `approval.operation.decide` operation kind, operation ID `<approval-id>:<version>`, and audience `software-factory:approval:<approval-id>:Approved:<version>`.
-4. Require the consumed assertion's issuer, subject, claims digest, audience, and session-binding digest to match the stored decision binding.
+4. Require the consumed assertion's issuer, subject, and claims digest to match the stored decision binding; require its audience and operation ID to be exact, and its session-binding digest to be present and valid.
 5. Reject missing, stale, replayed, caller-asserted, wrong-role, wrong-version, Denied, Revoked, or otherwise mismatched decisions before consuming the approval or creating a dispatch.
 6. Keep caller-asserted approvals available for non-authorizing local experiments only. They must not authorize Worker execution.
 

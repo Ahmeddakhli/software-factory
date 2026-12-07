@@ -96,7 +96,7 @@ The Factory verifies the assertion, consumes its assertion ID in the persistent 
 - A decision-principal binding for the exact current approval version and `Approved` status.
 - The `owner` role, non-empty trusted principal metadata, and `high` assurance.
 - A matching append-only `principal_assertion_consumptions` row for operation kind `approval.operation.decide`, exact operation ID `<approval-id>:<version>`, and exact Approved audience for that version.
-- Matching issuer, subject, claims digest, and session-binding evidence.
+- Matching issuer, subject, and claims digest; the exact audience/operation binding and a valid session-binding digest on the consumed assertion.
 
 A caller-asserted approval can still be recorded for a local experiment, but it cannot create a Worker dispatch. A binding-shaped database row without the matching one-time assertion-consumption record is also rejected.
 
