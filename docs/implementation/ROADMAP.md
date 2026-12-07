@@ -45,3 +45,13 @@ This roadmap is intentionally evidence-based. A source file or passing unit test
 ## Immediate next action
 
 Perform a full source-and-test trace of R1 and R2, then implement the smallest fail-closed change on this branch. If the correct authorization protocol cannot be proven with the available local environment, document the gap and keep live execution disabled.
+
+## Evidence update — documentation commit CI
+
+- Commit `66e705e910b8434f8a0089ea8d427a1a5a90237e` passed the repository's standard GitHub Factory CI job.
+- The run executed the complete pytest suite: **1,223 passed in 127.17s** (Python 3.12.16). This validates the current branch's documentation-only changes against the existing test suite; it does not validate unimplemented runtime changes or local host sandbox qualification.
+- The separate experimental worker smoke workflow is not covered by this run. Its earlier failure on the hosted runner due to missing user-systemd/DBus remains a distinct not-qualified environment result.
+
+## Additional approval-path finding
+
+The approval ledger already supports a host-authenticated owner assertion and records it in `approval_decision_principal_bindings`. However, `service.decide_approval` explicitly permits generic operation approvals to remain `caller_asserted` when no trusted decision identity is supplied. The dispatch-creation path currently checks that a `worker.execute` approval is Approved and matches its digest/scope, but the inspected approval lookup does not require a matching externally-attested decision-principal binding for that approval version. Therefore, the trusted identity capability exists, but it is not yet a mandatory enforcement condition for Worker dispatch. R3 remains open; do not describe approvals as externally authenticated until dispatch creation enforces that condition and tests reject caller-asserted approvals.
