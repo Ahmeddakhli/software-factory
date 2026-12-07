@@ -336,3 +336,41 @@ def test_runner_check_never_prints_the_key(tmp_path, monkeypatch, capsys):
     runner.check()
     captured = capsys.readouterr().out
     assert "AIzaSy" not in captured and "DUMMY" not in captured and "LIVE RUN:" in captured
+
+def test_full_flow_runtime_rejects_direct_execution_without_lease_context(tmp_path):
+    calls = []
+    db, prepared, contract, runtime, coord, _ = make_world(
+        tmp_path, generate=lambda value: calls.append(value) or reply(GOOD)
+    )
+    with pytest.raises(ff.FullFlowError, match="lease-bound execution context is required"):
+        runtime.execute(contract)
+    assert runtime.model_calls == 0
+    assert calls == []
+
+
+@pytest.mark.parametrize("tamper", ["lease_token", "fencing_token"])
+def test_full_flow_runtime_rejects_forged_or_stale_lease_context(tmp_path, tamper):
+    calls = []
+    db, prepared, contract, runtime, coord, _ = make_world(
+        tmp_path, generate=lambda value: calls.append(value) or reply(GOOD)
+    )
+    lease = dispatch_store.claim_dispatch_attempt(
+        db, attempt_id=contract["attempt_id"], worker_id=ff.WORKER_ID, lease_seconds=60
+    )
+    context = {
+        "attempt_id": contract["attempt_id"],
+        "dispatch_id": contract["dispatch_id"],
+        "worker_id": ff.WORKER_ID,
+        "contract_digest": contract["contract_digest"],
+        "lease_token": lease["lease_token"],
+        "fencing_token": lease["fencing_token"],
+    }
+    if tamper == "lease_token":
+        context["lease_token"] = "not-the-current-lease-token"
+    else:
+        context["fencing_token"] += 1
+
+    with pytest.raises(ff.FullFlowError, match="lease or Workforce binding is no longer valid"):
+        runtime.execute(contract, execution_context=context)
+    assert runtime.model_calls == 0
+    assert calls == []
