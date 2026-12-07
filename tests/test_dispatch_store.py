@@ -26,7 +26,7 @@ def create_workspace_snapshot(tmp_path, name, content, source_revision=None, sou
     return store, snapshot.to_dispatch_descriptor()
 
 
-def build_dispatch(database, *, ready=True, scope_override=None, workspace=None):
+def build_dispatch(database, *, ready=True, scope_override=None, workspace=None, owner_approved=True):
     service.initialize(database)
     service.register_project(
         database,
@@ -81,7 +81,15 @@ def build_dispatch(database, *, ready=True, scope_override=None, workspace=None)
         scope=scope,
         ttl_seconds=3600,
     )
-    approve_worker_execution(database, approval["approval_id"])
+    if owner_approved:
+        approve_worker_execution(database, approval["approval_id"])
+    else:
+        service.decide_approval(
+            database,
+            approval_id=approval["approval_id"],
+            decision="Approved",
+            expected_version=0,
+        )
 
     now = datetime.now(timezone.utc)
     contract = {
@@ -116,6 +124,19 @@ def build_dispatch(database, *, ready=True, scope_override=None, workspace=None)
     if workspace is not None:
         contract["workspace"] = workspace
     return item, approval, contract
+
+
+def test_dispatch_rejects_caller_asserted_approval_without_owner_identity(tmp_path):
+    database = tmp_path / "factory.sqlite3"
+    item, approval, contract = build_dispatch(database, owner_approved=False)
+
+    with pytest.raises(ValueError, match="lacks an authenticated owner decision binding"):
+        dispatch_store.create_dispatch_attempt(database, contract)
+
+    assert dispatch_store.list_dispatch_attempts(database, work_item_id=item["work_item_id"]) == []
+    record = service.list_approvals(database, work_item_id=item["work_item_id"])[0]
+    assert record["approval_id"] == approval["approval_id"]
+    assert record["status"] == "Approved"
 
 
 def test_create_attempt_consumes_exact_approval_and_persists_contract(tmp_path):
