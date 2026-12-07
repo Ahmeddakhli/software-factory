@@ -359,6 +359,7 @@ class FullFlowRuntime:
             execution_context.get("attempt_id") != attempt_id
             or execution_context.get("dispatch_id") != contract.get("dispatch_id")
             or execution_context.get("contract_digest") != contract.get("contract_digest")
+            or execution_context.get("worker_id") != contract.get("worker_id")
             or not isinstance(execution_context.get("worker_id"), str)
             or not isinstance(execution_context.get("lease_token"), str)
             or type(execution_context.get("fencing_token")) is not int
