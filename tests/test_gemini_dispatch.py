@@ -4,6 +4,7 @@ from subprocess import CompletedProcess
 import pytest
 
 from software_factory import dispatch_store, service
+from approval_support import approve_worker_execution
 from software_factory.artifacts import ArtifactStore
 from software_factory.db import session
 from software_factory.gemini_demo_runtime import TARGET_RELATIVE, TESTS_RELATIVE
@@ -71,12 +72,7 @@ def prepare_approved_dispatch(tmp_path):
         patch_artifact_digest=digest,
         artifact_store=store,
     )
-    service.decide_approval(
-        database,
-        approval_id=pending["approval"]["approval_id"],
-        decision="Approved",
-        expected_version=0,
-    )
+    approve_worker_execution(database, pending["approval"]["approval_id"])
     attempt = enqueue_approved_demo_dispatch(
         database,
         dispatch_contract=pending["dispatch_contract"],
