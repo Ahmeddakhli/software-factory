@@ -373,7 +373,7 @@ def test_full_flow_runtime_rejects_forged_or_stale_lease_context(tmp_path, tampe
     else:
         context["fencing_token"] += 1
 
-    with pytest.raises(ff.FullFlowError, match="lease or Workforce binding is no longer valid"):
+    with pytest.raises(ff.FullFlowError, match="lease is no longer valid"):
         runtime.execute(contract, execution_context=context)
     assert runtime.model_calls == 0
     assert calls == []
