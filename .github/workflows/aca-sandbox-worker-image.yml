@@ -16,6 +16,10 @@ on:
       - "src/software_factory/**"
       - ".github/workflows/aca-sandbox-worker-image.yml"
 
+concurrency:
+  group: aca-worker-image-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 permissions:
   contents: read
 
