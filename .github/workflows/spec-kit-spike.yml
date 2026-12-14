@@ -1,9 +1,6 @@
 name: Spec Kit qualification spike
 
 on:
-  push:
-    branches:
-      - "spike/spec-kit-cli-v1.4.5"
   workflow_dispatch:
 
 permissions:
