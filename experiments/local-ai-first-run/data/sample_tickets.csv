@@ -1,0 +1,11 @@
+ticket_id,message
+T001,"I cannot reset my password; the reset email never arrives."
+T002,"The checkout page shows an error after I click Pay."
+T003,"Please change the billing address on my latest invoice."
+T004,"The mobile app crashes when I open the reports screen."
+T005,"I was charged twice for the same subscription."
+T006,"How can I invite another teammate to my workspace?"
+T007,"The dashboard takes more than a minute to load."
+T008,"I need to cancel my plan before the next renewal."
+T009,"The verification code says it has expired immediately."
+T010,"Can you explain how to export a monthly sales report?"
