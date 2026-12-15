@@ -68,7 +68,8 @@ def validate_output(parsed, expected_ids):
             errors.append(f"Item {index}: ticket_id must be a string.")
         if not isinstance(item.get("summary"), str) or not item["summary"].strip():
             errors.append(f"Item {index}: summary is missing or empty.")
-        if item.get("category") not in ALLOWED_CATEGORIES:
+        category = item.get("category")
+        if not isinstance(category, str) or category not in ALLOWED_CATEGORIES:
             errors.append(f"Item {index}: category is outside the allowed set.")
     if len(actual_ids) != len(set(actual_ids)):
         errors.append("Duplicate ticket IDs returned.")
