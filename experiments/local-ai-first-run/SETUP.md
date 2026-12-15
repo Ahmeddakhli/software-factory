@@ -1,10 +1,8 @@
 # Full setup guide — Debian 12
 
-This guide is intentionally copy/paste friendly. You do not need to write code or edit project files. Run commands from the cloned repository root.
+No code editing is required. Copy/paste commands from the repository root.
 
 ## 0. Download the experiment
-
-Open a terminal:
 
 ```bash
 sudo apt-get update
@@ -13,21 +11,21 @@ git clone --branch experiment/local-ai-first-run --single-branch https://github.
 cd software-factory/experiments/local-ai-first-run
 ```
 
-If the repository is already cloned, use `cd ~/Documents/software-factory`, then `git switch experiment/local-ai-first-run`, then `cd experiments/local-ai-first-run`.
+If already cloned: `cd ~/Documents/software-factory && git switch experiment/local-ai-first-run && cd experiments/local-ai-first-run`.
 
-## 1. Check the laptop before downloading a model
+## 1. Run the safety preflight first
 
 ```bash
 bash ./preflight.sh
 ```
 
-Do not continue if the script reports less than 5 GiB available RAM, less than 12 GiB free disk, or the machine is already swapping heavily / unresponsive. The historical profile was 15.4 GiB RAM and Intel Iris Xe integrated graphics; the current free memory and disk are unknown until this command runs.
+The script is read-only. It checks at least 5 GiB available RAM, at least 12 GiB free on the home filesystem, and samples swap activity for two seconds. If it exits with code 2 or reports STOP/CAUTION, do not continue. Close unnecessary applications, wait for the system to settle, and rerun it. A short quiet sample is not a guarantee that the system will remain healthy.
 
 ## 2. Install Ollama
 
-Official Linux instructions: https://ollama.com/download/linux
+Official instructions: https://ollama.com/download/linux
 
-Review the installer page, then run the official installer:
+Review the official installer before running it:
 
 ```bash
 curl -fsSL https://ollama.com/install.sh -o /tmp/ollama-install.sh
@@ -35,71 +33,64 @@ less /tmp/ollama-install.sh
 sh /tmp/ollama-install.sh
 ```
 
-This installs system software and may configure a system service; it requires sudo. If you prefer not to install a service, stop here and ask for the manual/no-service route. Verify:
+This installs system software and may configure a service; it requires sudo. Verify:
 
 ```bash
 ollama --version
 systemctl status ollama --no-pager
 ```
 
-## 3. Download and run the first model
+If you do not want a system service, stop and request a manual/no-service route.
 
-Start with the small text model Qwen2.5 1.5B (Q4_K_M, about 986 MB in the Ollama library). Official model page: https://ollama.com/library/qwen2.5:1.5b
+## 3. Download and test the small model
 
 ```bash
 ollama pull qwen2.5:1.5b
 ollama run qwen2.5:1.5b
 ```
 
-At the model prompt, paste:
+Paste the Arabic and English prompts in `prompts/first-chat.md`. Expected arithmetic: total 36; average 12. Type `/bye` to exit.
 
-```text
-أجب بالعربية: اشرح في ثلاث نقاط ما الفرق بين تشغيل نموذج محلياً واستخدام API سحابي.
-```
+## 4. Run the local evaluation harness
 
-Then test arithmetic:
-
-```text
-A shop sold 12 items Monday, 9 Tuesday, and 15 Wednesday. What is the total and daily average? Show the calculation.
-```
-
-Expected arithmetic: total 36; average 12. Type `/bye` to exit.
-
-## 4. Run the included CSV experiment (no coding)
-
-From this directory:
+Ensure Ollama is running and the model is downloaded, then from this directory:
 
 ```bash
 python3 scripts/csv_demo.py
 ```
 
-The script sends the included synthetic support tickets to the local Ollama API at 127.0.0.1 only, asks the model to classify them, and saves its raw response under `output/`. It does not read personal files or connect to Software Factory. Inspect the result manually; model output is not ground truth.
+The script reads only `data/sample_tickets.csv` and sends it to `http://127.0.0.1:11434`. It asks for constrained JSON, parses the response, and checks:
+- JSON shape and parseability
+- all expected ticket IDs exactly once (no missing/extra/duplicate IDs)
+- allowed categories and non-empty summaries
 
-## 5. Optional: verify local service and model
+It writes `output/run_report.json` locally. The report includes elapsed time and Ollama timing/token counters when available. Output is ignored by Git. A structural PASS is not an accuracy score; manually inspect every result.
 
-```bash
-ollama list
-curl --fail http://127.0.0.1:11434/api/tags
-```
+## 5. Record a reproducible run
 
-The API must remain bound to localhost for this experiment. Do not expose port 11434 to the LAN or internet.
+Keep a note of:
+- date, model tag and runner version
+- preflight outcome and whether the desktop stayed responsive
+- elapsed time and counters in `output/run_report.json`
+- structural check result
+- your manual quality notes (incorrect category, missing detail, invented claim)
+
+Do not compare models using different prompts or different hardware conditions.
 
 ## 6. Stop and clean up
 
-Exit the chat with `/bye`. To stop the background service:
+Exit the chat with `/bye`. To stop the service:
 
 ```bash
 sudo systemctl stop ollama
 ```
 
-To remove the downloaded model later (this deletes its local model files):
+To remove the model files later:
 
 ```bash
 ollama rm qwen2.5:1.5b
 ```
 
-Do not remove Ollama itself unless you explicitly want to uninstall the runner.
+## Scope and limitations
 
-## What success means
-
-Success means only that a small local text model runs and completes a tiny synthetic classification task. It does not prove 12B performance, reliable coding, agent/tool-use capability, or readiness for Software Factory integration. The laptop is CPU-first for this test; expect slower generation than a machine with a dedicated supported GPU.
+No customer data, source code, credentials, or Factory files. No agent framework, tool calling, shell execution, LAN exposure, automatic startup, or Factory integration. This phase does not evaluate coding or autonomous behavior. Do not download Gemma 4 12B in this experiment.
