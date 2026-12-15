@@ -43,4 +43,12 @@ if [ -r /proc/vmstat ]; then
   grep -E '^(pswpin|pswpout) ' /proc/vmstat || true
 fi
 echo
+echo
+echo "--- Disk gate ---"
+avail_kb=$(df -Pk "$HOME" | awk 'NR==2 {print $4}')
+if [ -n "${avail_kb:-}" ]; then
+  avail_gib=$(awk -v k="$avail_kb" 'BEGIN {printf "%.2f", k/1048576}')
+  echo "Free disk: ${avail_gib} GiB"
+  awk -v k="$avail_kb" 'BEGIN {if (k < 12*1048576) {print "GATE: STOP — less than 12 GiB free"; exit 1} else print "GATE: disk precheck passed"}' || true
+fi
 echo "This script is read-only. It does not install or launch a model."
