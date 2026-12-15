@@ -22,6 +22,10 @@ ALLOWED_CATEGORIES = {
 }
 EXPECTED_ITEM_KEYS = {"ticket_id", "category", "summary"}
 
+# Loopback-only opener: an empty ProxyHandler ignores HTTP(S)_PROXY variables,
+# so the request to 127.0.0.1 can never be routed through a proxy off-host.
+LOCAL_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
 def load_rows():
     source = ROOT / "data" / "sample_tickets.csv"
     with source.open(newline="", encoding="utf-8") as handle:
@@ -81,6 +85,20 @@ def validate_output(parsed, expected_ids):
         )
     return items, errors
 
+def parse_and_validate(raw, expected_ids):
+    """Parse untrusted model text as JSON and validate it. Never executes it.
+
+    Returns (valid_json, items, errors). Never raises on malformed input.
+    """
+    if not isinstance(raw, str):
+        return False, [], ["Model content is not a string."]
+    try:
+        parsed = json.loads(raw)
+    except (json.JSONDecodeError, RecursionError) as exc:
+        return False, [], [f"Invalid JSON: {exc}"]
+    items, errors = validate_output(parsed, expected_ids)
+    return True, items, errors
+
 def write_report(report):
     out_dir = ROOT / "output"
     out_dir.mkdir(exist_ok=True)
@@ -107,31 +125,38 @@ def main():
     )
     started = time.monotonic()
     try:
-        with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as response:
+        with LOCAL_OPENER.open(request, timeout=TIMEOUT_SECONDS) as response:
             result = json.loads(response.read().decode("utf-8"))
-    except urllib.error.URLError as exc:
+    except urllib.error.HTTPError as exc:
         raise SystemExit(
-            "Cannot reach Ollama at 127.0.0.1:11434. Start Ollama and ensure "
-            f"{MODEL} is installed. Details: {exc}"
+            f"Ollama returned HTTP {exc.code}. Ensure {MODEL} is pulled. Details: {exc}"
+        )
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
+        raise SystemExit(
+            "Cannot reach Ollama at 127.0.0.1:11434 or got an unreadable reply. "
+            f"Start Ollama and ensure {MODEL} is installed. Details: {exc}"
         )
     elapsed = time.monotonic() - started
-    raw = result.get("message", {}).get("content", "")
-    try:
-        parsed = json.loads(raw)
-    except json.JSONDecodeError as exc:
+    if not isinstance(result, dict):
+        result = {}
+    message = result.get("message")
+    raw = message.get("content", "") if isinstance(message, dict) else ""
+    valid_json, items, errors = parse_and_validate(raw, expected_ids)
+    if not valid_json:
         report = {
-            "harness_version": "1.1", "model": MODEL, "input_rows": len(rows),
+            "harness_version": "1.2", "model": MODEL, "input_rows": len(rows),
             "elapsed_seconds": round(elapsed, 2), "valid_json": False,
-            "checks_passed": False, "validation_errors": [f"Invalid JSON: {exc}"],
+            "done_reason": result.get("done_reason"),
+            "checks_passed": False, "validation_errors": errors,
             "raw_response": raw,
         }
         output = write_report(report)
         print(f"FAIL: invalid JSON. Report: {output.relative_to(ROOT)}")
         raise SystemExit(1)
 
-    items, errors = validate_output(parsed, expected_ids)
     report = {
-        "harness_version": "1.1",
+        "harness_version": "1.2",
+        "done_reason": result.get("done_reason"),
         "model": MODEL,
         "endpoint": API,
         "input_file": "data/sample_tickets.csv",
