@@ -22,6 +22,10 @@ Do **not** start with Gemma 4 12B. Google's own launch guidance highlights 16 GB
 
 Start with a small quantized 1.5B–3B model, only if the fresh preflight shows adequate available RAM and disk. Candidate for the first text-only chat: `qwen2.5:1.5b` in Ollama. A 3B model is a later comparison, not the starting requirement.
 
+## Start here
+
+Follow the complete copy/paste instructions in [`SETUP.md`](./SETUP.md). The guide installs Ollama, downloads the first small model, tests Arabic/English chat, and runs a synthetic CSV classification demo. No code editing is required.
+
 ## Safety sequence
 
 1. Run `./preflight.sh`. It is read-only and does not install, download, or change anything.
